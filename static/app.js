@@ -132,11 +132,20 @@
             try { await action(); } finally { busyActions.delete(key); }
         }
 
-        async function checkForUpdate() {
+        // force: the user's "check now" button, which also works with the automatic check off.
+        async function checkForUpdate(force = false) {
             const pill = byId('version-pill');
+            const help = byId('check-update-help');
             try {
-                const data = await fetchJson('/api/update');
-                if (data.update_available) {
+                const data = await fetchJson(force ? '/api/update?force=1' : '/api/update');
+                if (help) help.textContent = '';
+                if (data.check_disabled || data.check_failed) {
+                    // Not "latest": the app does not know, so it only states its own version.
+                    pill.className = 'status-pill';
+                    pill.querySelector('span').textContent = `v${data.current_version}`;
+                    pill.title = data.check_disabled ? 'Đã tắt tự kiểm tra bản mới (xem Thiết lập).' : 'Chưa kiểm tra được bản mới.';
+                    if (help && force) help.textContent = 'Chưa kiểm tra được: không kết nối được GitHub. Thử lại sau.';
+                } else if (data.update_available) {
                     automaticUpdateSupported = Boolean(data.automatic_update_supported);
                     pill.className = 'status-pill update';
                     pill.querySelector('span').textContent = `Có v${data.latest_version}`;
@@ -147,12 +156,16 @@
                     byId('update-btn').textContent = automaticUpdateSupported ? 'Tải & cài ngay →' : 'Mở trang tải →';
                     byId('update-banner').hidden = false;
                     showToast(`Có bản cập nhật v${data.latest_version}.`);
+                    if (help && force) help.textContent = `Có bản mới v${data.latest_version}.`;
                 } else {
                     pill.className = 'status-pill ready';
                     pill.querySelector('span').textContent = `v${data.current_version} · mới nhất`;
+                    pill.title = '';
+                    if (help && force) help.textContent = `Bạn đang dùng bản mới nhất (v${data.current_version}).`;
                 }
             } catch (_) {
                 pill.querySelector('span').textContent = `v${appVersion}`;
+                if (help && force) help.textContent = 'Chưa kiểm tra được bản mới. Thử lại sau.';
             }
         }
 
@@ -1236,6 +1249,7 @@
                 byId('setting-ocr-speed').value = data.ocr_model_mode || 'auto';
                 byId('setting-frames-skip').value = data.ocr_frames_to_skip == null ? '' : String(data.ocr_frames_to_skip);
                 byId('setting-edge-background').checked = data.edge_background !== false;
+                byId('setting-check-updates').checked = data.check_updates_on_start !== false;
                 byId('setting-auto-delete-source-video').checked = data.auto_delete_source_video === true;
                 byId('setting-generate-publish-metadata').checked = data.generate_publish_metadata === true;
                 if (byId('queue-auto-edit')) {
@@ -1269,7 +1283,7 @@
         async function saveSettingsNow(options = {}) {
             try {
                 const provider = byId('setting-translation-provider').value;
-                const payload = {translation_provider:provider, translation_instructions:byId('setting-translation-instructions').value.trim(), notebook_url:byId('setting-notebook').value.trim(), output_dir:byId('setting-output').value.trim(), ocr_lang:byId('ocr-lang').value, ocr_model_mode:byId('setting-ocr-speed').value, ocr_frames_to_skip:byId('setting-frames-skip').value === '' ? null : Number(byId('setting-frames-skip').value), edge_background:byId('setting-edge-background').checked};
+                const payload = {translation_provider:provider, translation_instructions:byId('setting-translation-instructions').value.trim(), notebook_url:byId('setting-notebook').value.trim(), output_dir:byId('setting-output').value.trim(), ocr_lang:byId('ocr-lang').value, ocr_model_mode:byId('setting-ocr-speed').value, ocr_frames_to_skip:byId('setting-frames-skip').value === '' ? null : Number(byId('setting-frames-skip').value), edge_background:byId('setting-edge-background').checked, check_updates_on_start:byId('setting-check-updates').checked};
                 payload.auto_delete_source_video = byId('setting-auto-delete-source-video').checked === true;
                 payload.generate_publish_metadata = byId('setting-generate-publish-metadata').checked === true;
                 if (byId('queue-auto-edit')) {
@@ -2272,6 +2286,8 @@
             byId('setting-browser-path').addEventListener('change', saveSettings);
             byId('choose-browser-path-btn').onclick=chooseBrowserExecutable;
             byId('create-shortcut-btn').onclick=createDesktopShortcut;
+            byId('setting-check-updates').addEventListener('change', saveSettings);
+            byId('check-update-btn').onclick=()=>runOnce('check-update', () => checkForUpdate(true));
             byId('health-btn').onclick=loadHealth;
             byId('refresh-sessions-btn').onclick=loadSourceSessions;
             byId('setting-source-cookie-site').addEventListener('change', updateSourceCookieHelp);

@@ -7132,8 +7132,21 @@ def show_edge():
     return jsonify({"ok": True})
 
 
+def update_check_enabled(config=None):
+    """Whether the app asks GitHub for a newer release by itself when it opens."""
+    return (load_app_config() if config is None else config).get("check_updates_on_start", True) is not False
+
+
 @app.route('/api/update')
 def check_update():
+    # ?force=1 is the user's "check now" button; it works even with the automatic check off.
+    if request.args.get("force") != "1" and not update_check_enabled():
+        return jsonify({
+            "current_version": APP_VERSION,
+            "latest_version": "",
+            "update_available": False,
+            "check_disabled": True,
+        })
     try:
         return jsonify(get_update_status())
     except (RuntimeError, ValueError, urllib.error.URLError):
@@ -7781,6 +7794,10 @@ def apply_settings_update(data):
             if not isinstance(data["edge_background"], bool):
                 raise ValueError("Tuỳ chọn chạy trình duyệt ẩn không hợp lệ.")
             config["edge_background"] = data["edge_background"]
+        if "check_updates_on_start" in data:
+            if not isinstance(data["check_updates_on_start"], bool):
+                raise ValueError("Tuỳ chọn tự kiểm tra bản mới phải là true hoặc false.")
+            config["check_updates_on_start"] = data["check_updates_on_start"]
         if "sakuga_vfx_enabled" in data:
             if type(data["sakuga_vfx_enabled"]) is not bool:
                 raise ValueError("Tuỳ chọn hiệu ứng chuyển động phải là true hoặc false.")
@@ -7925,6 +7942,7 @@ def handle_settings():
             "output_dir_synced": is_cloud_synced_path(effective_output_dir),
             **videocr_settings_fields(config),
             "edge_background": bool(config.get("edge_background", True)),
+            "check_updates_on_start": update_check_enabled(config),
             **workbench_settings_fields(config),
             **storage_settings_fields(config),
             **pipeline_settings_fields(config),

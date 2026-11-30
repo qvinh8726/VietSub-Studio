@@ -564,6 +564,15 @@
                         <small>Định dạng Netscape, dùng cho các nguồn tải bằng yt-dlp. Khi có file này, yt-dlp dùng nó thay cho cookie xuất tạm từ trình duyệt riêng của app.</small>
                     </div>
                     <div class="setting-field">
+                        <span class="setting-group-label">Cập nhật ứng dụng</span>
+                        <label class="toggle-setting" for="setting-check-updates">
+                            <input id="setting-check-updates" type="checkbox" checked>
+                            <span><strong>Tự kiểm tra bản mới khi mở app</strong><small>Mỗi lần mở, app hỏi GitHub xem có bản mới không. Tắt đi thì app không kết nối GitHub cho tới khi bạn bấm nút bên dưới.</small></span>
+                        </label>
+                        <button id="check-update-btn" class="btn-secondary" type="button">Kiểm tra bản mới ngay</button>
+                        <small id="check-update-help" aria-live="polite"></small>
+                    </div>
+                    <div class="setting-field">
                         <span class="setting-group-label">Shortcut mở nhanh</span>
                         <button id="create-shortcut-btn" class="btn-secondary" type="button">Tạo shortcut ngoài Desktop</button>
                         <small id="shortcut-help">Bản EXE sẽ tự tạo shortcut ở lần mở đầu tiên; có thể bấm đây để tạo lại.</small>

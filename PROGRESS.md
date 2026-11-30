@@ -367,3 +367,12 @@ Nhánh PR: `upgrade/v3-phase3`, xếp chồng lên `upgrade/v3-phase2`. Giai đo
 - Test: mới `tests/test_core_subtitle_ops.py` (8), `tests/test_editor_srt_tools.py` (7), thêm 1 test vào `tests/frontend/editor.test.mjs`. 972 test Python đạt (bỏ qua 7), 229 test Node đạt; cổng lint và pyright đạt.
 - **Chưa làm:** nút tách và gộp câu trên từng dòng của giao diện (API đã có), undo/redo, danh sách ảo hoá, xem song ngữ trong trình sửa, xuất ASS độc lập với render.
 - **[CHƯA KIỂM CHỨNG]** bảng nổi "Công cụ" trong cửa sổ WebView2 thật (mới thử trên Chromium).
+
+### GĐ3 — Công tắc kiểm tra cập nhật
+
+- Thiết lập có mục "Cập nhật ứng dụng": công tắc "Tự kiểm tra bản mới khi mở app" (mặc định bật, lưu vào `check_updates_on_start`) và nút "Kiểm tra bản mới ngay".
+- Khi tắt, `GET /api/update` trả `check_disabled` mà không gọi GitHub; `GET /api/update?force=1` (nút bấm) vẫn kiểm tra.
+- Sửa một chỗ sai có từ trước: khi không kiểm tra được (mất mạng), nhãn phiên bản vẫn ghi "mới nhất". Nay nhãn chỉ ghi số phiên bản khi app chưa biết.
+- Kiểm chứng bằng trình duyệt thật: bật mặc định gọi GitHub 1 lần; tắt rồi tải lại trang thì 0 lần gọi và nhãn là `v2.1.0`; bấm nút thì gọi đúng 1 lần và báo kết quả; không có lỗi console.
+- `SECURITY.md` và hướng dẫn sử dụng đã cập nhật câu nói về việc kết nối GitHub.
+- Test: mới `tests/test_update_toggle.py` (4).
