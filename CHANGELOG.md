@@ -9,6 +9,11 @@ All notable changes to VietSub Studio are documented here.
 - Trình duyệt tự động hoá không còn mở cổng DevTools cố định `9222` kèm `--remote-allow-origins=*`: trình duyệt tự chọn một cổng loopback ngẫu nhiên, app đọc lại cổng đó từ profile riêng, và lớp kiểm tra Origin của Chrome được giữ nguyên.
 - CSP không còn `'unsafe-inline'` cho style: hai thuộc tính `style` nội tuyến cuối cùng trong giao diện đã chuyển thành class CSS.
 
+### Dọn dẹp
+
+- Gỡ toàn bộ mã sidecar Douzy và lớp tương thích v1.5.x không còn được gọi (13 hàm, 308 dòng trong `app.py`). App vẫn đọc thư viện Douzy cũ để liệt kê và dùng lại video đã tải, nhưng không còn ghi vào cơ sở dữ liệu của Douzy.
+- Các lời gọi MD5 dùng để ký request theo giao thức CapCut được đánh dấu `usedforsecurity=False`; giá trị băm không đổi.
+
 ### Thiết lập
 
 - **Thư mục VideOCR:** app tự dò VideOCR ở các nơi cài thông dụng và cho chọn thư mục cài trong Thiết lập, thay cho đường dẫn khoá cứng `C:\Program Files\VideOCR`.

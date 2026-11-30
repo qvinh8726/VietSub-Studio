@@ -19,7 +19,7 @@
 | 7 | Tự dò và chọn đường dẫn VideOCR | Xong |
 | 8 | CDP: bỏ `--remote-allow-origins=*`, cổng ngẫu nhiên | Xong |
 | 9 | Bỏ inline style, gỡ `'unsafe-inline'` khỏi CSP | Xong |
-| 10 | Xoá mã chết Douzy, `usedforsecurity=False` cho MD5 | Chưa làm |
+| 10 | Xoá mã chết Douzy, `usedforsecurity=False` cho MD5 | Xong |
 | 11 | `requests>=2.33.0`, Dependabot, pip-audit, bandit, ruff baseline, `pyproject.toml` | Chưa làm |
 | 12 | Sửa test chập chờn `test_tts_progress` | Chưa làm |
 | 13 | `SECURITY.md`, link chết, `HUONG_DAN_SU_DUNG.txt` có dấu | Chưa làm |
@@ -126,3 +126,15 @@
 - QA trên Chromium thật với CSP mới: `workbench_qa`, `phase1_qa`, `phase2_qa`, `phase3_qa`, `system_qa` đều đạt, `csp_errors` và `console_errors` bằng 0.
 - Test: 879 test Python đạt (bỏ qua 6), 224 test Node đạt.
 - **[CHƯA KIỂM CHỨNG]** WebView2 thật (pywebview có thể tự chèn style riêng); cần mở app trên Windows và xem console.
+
+### Task 10 — Xoá mã chết Douzy, `usedforsecurity=False` cho MD5
+
+- `app.py` giảm 308 dòng (9.477 → 9.169). Đã xoá 13 hàm và 5 hằng không còn đường gọi nào ngoài test:
+  - Sidecar Douzy: `start_douzy_sidecar`, `trigger_download`, `poll_download_job`, `is_volatile_douzy_field`, `douzy_job_signature`, `should_move_douzy_source`; hằng `SIDECAR_BIN`, `DOUZY_CONFIG`, `DOUZY_STALL_TIMEOUT_SECONDS`, `DOUZY_MAX_DOWNLOAD_SECONDS`, `DOUZY_VOLATILE_FIELD_WORDS`.
+  - Lớp tương thích v1.5.x: `get_downloaded_video_file`, `wait_for_downloaded_video_file`, `validate_douyin_url`, `get_video_id`, `resolve_video_request`.
+  - `get_douzy_download_dir` cùng cả 3 nơi gọi, và `update_douzy_video_path`.
+- Thay đổi hành vi có chủ ý: app không còn **ghi** vào cơ sở dữ liệu của Douzy. Nhánh ghi cũ chỉ chạy khi thư mục xuất của VietSub nằm trong thư mục tải của Douzy, và khi đó thường chỉ sinh một dòng log lỗi thừa. Trường `download_dir` trong `GET /api/settings` (không nơi nào đọc) cũng được bỏ.
+- Giữ nguyên phần **đọc** thư viện Douzy cũ đang được dùng thật: `GET /api/history` (danh sách "Video cũ trong thư viện Douzy"), `find_legacy_douzy_video` và `get_video_title` (dùng lại video đã tải), `get_douzy_thumbnail_url`, `resolve_video_file_path`.
+- MD5: thêm `usedforsecurity=False` ở `vietsub/editor/capcut_tts.py` (2 chỗ) và `vietsub/editor/compat_signer.py` (1 chỗ). Giá trị băm không đổi, nên chữ ký request và khoá cache TTS giữ nguyên.
+- Bandit 1.9.4 trên `app.py automate.py vietsub tools`: trước 3 High + 4 Medium, sau 0 High + 2 Medium (một `urlopen` đã kiểm tra URL trước và sau chuyển hướng, một mẫu regex chứa `/tmp`).
+- Test: bỏ 10 test chỉ kiểm tra mã đã xoá; kiểm tra tên miền giả mạo Douyin vẫn được phủ ở `tests/test_sources.py`. Test `test_cached_downloads_move_into_the_project_without_touching_douzy_history` nay so sánh từng byte của file cơ sở dữ liệu Douzy trước và sau. 869 test Python đạt (bỏ qua 6), 224 test Node đạt.

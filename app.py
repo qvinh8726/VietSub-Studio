@@ -45,7 +45,7 @@ from vietsub.sources import registry as source_registry
 from vietsub.sources import sessions as session_sites
 from vietsub.sources import web as web_source
 from vietsub.sources import ytdlp_source
-from vietsub.sources.base import DownloadCancelledError, SourceError, find_urls, url_host
+from vietsub.sources.base import DownloadCancelledError, SourceError, url_host
 
 SOURCE_DIR = os.path.dirname(os.path.abspath(__file__))
 RESOURCE_DIR = getattr(sys, "_MEIPASS", SOURCE_DIR)
@@ -90,8 +90,6 @@ EXPLORER_EXE = os.path.join(WINDOWS_DIRECTORY, "explorer.exe")
 TASKKILL_EXE = os.path.join(WINDOWS_DIRECTORY, "System32", "taskkill.exe")
 NO_WINDOW_FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
 
-SIDECAR_BIN = os.path.join(LOCALAPPDATA, "Programs", "Douzy", "resources", "sidecar", "win32-x64", "douyin-dl-sidecar.exe")
-DOUZY_CONFIG = os.path.join(APPDATA, "douyin-downloader-desktop", "config.yml")
 DOUZY_DB = os.path.join(APPDATA, "douyin-downloader-desktop", "dy_downloader.db")
 
 VIDEOCR_CLI_NAME = "videocr-cli.exe"
@@ -135,13 +133,6 @@ VIDEOCR_PROCESS_TIMEOUT_SECONDS = 30 * 60
 VIDEOCR_UNKNOWN_SPAN_TIMEOUT_SECONDS = 4 * 60 * 60
 VIDEOCR_TRANSCODE_TIMEOUT_SECONDS = 15 * 60
 PROCESS_FAILURE_TAIL_LINES = 20
-# A Douzy download only times out when its job payload stops changing.
-DOUZY_STALL_TIMEOUT_SECONDS = 5 * 60
-DOUZY_MAX_DOWNLOAD_SECONDS = 6 * 60 * 60
-DOUZY_VOLATILE_FIELD_WORDS = {
-    "time", "timestamp", "ts", "at", "updated", "heartbeat", "elapsed",
-    "eta", "remaining", "now", "date", "uptime", "clock",
-}
 TRANSLATION_CHUNK_THRESHOLD_SECONDS = 45 * 60
 TRANSLATION_CHUNK_TARGET_SECONDS = 30 * 60
 TRANSLATION_CHUNK_MAX_BLOCKS = 400
@@ -800,37 +791,11 @@ def source_type_for_url(url, default="douyin"):
         return default
 
 
-def validate_douyin_url(value):
-    if not isinstance(value, str):
-        raise ValueError("Link Douyin không hợp lệ.")
-    # ASCII-only URL matching: Chinese text glued to a share link is not part of it.
-    candidates = find_urls(value.strip()) or [value.strip()]
-    for candidate in candidates:
-        # Share messages commonly put Chinese punctuation immediately after the URL.
-        candidate = candidate.rstrip(".,;:!?)]}，。！？、")
-        parsed = urlparse(candidate)
-        host = (parsed.hostname or "").lower()
-        if parsed.scheme not in {"http", "https"}:
-            continue
-        if host != "douyin.com" and not host.endswith(".douyin.com"):
-            continue
-        if parsed.path and parsed.path != "/":
-            return candidate
-    raise ValueError("Không tìm thấy link video Douyin trong nội dung đã dán.")
-
-
-def get_video_id(video_url):
-    match = re.search(r"/(?:video|note)/(\d+)", urlparse(video_url).path)
-    if not match:
-        raise ValueError("Không tìm thấy ID video trong link Douyin đã giải mã.")
-    return match.group(1)
-
-
 def stop_process(proc, name):
     """Stop a child process and, on Windows, every process it started.
 
     Popen.terminate() and kill() only end the direct child on Windows, so
-    VideOCR, FFmpeg or Douzy helpers could keep running and hold the GPU or files.
+    VideOCR or FFmpeg helpers could keep running and hold the GPU or files.
     A child that ignores the request is logged instead of raising, so the
     original error (cancel, timeout) is not replaced.
     """
@@ -996,7 +961,7 @@ def request_app_shutdown():
     if thread and thread.is_alive() and thread is not current:
         thread.join(timeout=5)
     # The worker checks shutdown_event before claiming another job; wait for it so a
-    # job that starts during shutdown cannot leave VideOCR or Douzy running.
+    # job that starts during shutdown cannot leave VideOCR running.
     worker = queue_worker_thread
     if worker and worker.is_alive() and worker is not current:
         worker.join(timeout=15)
@@ -1470,17 +1435,6 @@ def schedule_app_exit(delay_seconds=1.5, shutdown_timeout=10.0):
 
     Thread(target=exit_after_response, daemon=True).start()
 
-def get_douzy_download_dir():
-    if not os.path.exists(DOUZY_CONFIG):
-        return ""
-    try:
-        with open(DOUZY_CONFIG, "r", encoding="utf-8") as f:
-            for line in f:
-                if line.startswith("path:"):
-                    return line.split(":", 1)[1].strip().strip('"\'')
-    except (OSError, UnicodeError):
-        pass
-    return ""
 
 def write_durable_log(message):
     try:
@@ -2397,9 +2351,8 @@ def show_edge_for_login(notebook_url):
             page.bring_to_front()
     return True
 
-# Legacy Douzy sidecar integration (v1.5.x). Since v1.6.0 nothing calls the sidecar
-# functions below: downloads go through vietsub.sources. They stay for the existing
-# compatibility tests and for reading an old Douzy library, and can be removed later.
+
+
 def queue_process_output(stream, output_queue):
     try:
         for line in iter(stream.readline, ""):
@@ -2416,195 +2369,6 @@ def queue_process_output(stream, output_queue):
                     pass
     finally:
         stream.close()
-
-
-def start_douzy_sidecar():
-    check_cancel_requested()
-    if not os.path.exists(SIDECAR_BIN):
-        raise FileNotFoundError(f"Không tìm thấy sidecar Douzy tại: {SIDECAR_BIN}")
-    if not os.path.exists(DOUZY_CONFIG):
-        raise FileNotFoundError(f"Không tìm thấy file config Douzy tại: {DOUZY_CONFIG}")
-
-    token = str(uuid.uuid4())
-    env = os.environ.copy()
-    env["DOUYIN_SIDECAR_TOKEN"] = token
-    env["DOUYIN_SIDECAR_MODE"] = "free"
-    env["PYTHONIOENCODING"] = "utf-8"
-    env["PYTHONUTF8"] = "1"
-
-    log_to_app("Đang khởi chạy ngầm sidecar Douzy...")
-    proc = subprocess.Popen(
-        [SIDECAR_BIN, "--serve", "--serve-port", "0", "--config", DOUZY_CONFIG],
-        env=env,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-        encoding="utf-8",
-        errors="ignore",
-        creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
-    )
-    register_active_process("sidecar Douzy", proc)
-
-    output_queue = Queue(maxsize=1_000)
-    Thread(target=queue_process_output, args=(proc.stdout, output_queue), daemon=True).start()
-    recent_output = []
-    deadline = time.monotonic() + 15
-    port = None
-    try:
-        while time.monotonic() < deadline:
-            check_cancel_requested()
-            try:
-                line = output_queue.get(timeout=max(0.0, min(0.25, deadline - time.monotonic())))
-                recent_output.append(line.strip())
-                recent_output = recent_output[-20:]
-                match = re.match(r"^DOUYIN_SIDECAR_READY port=(\d+)", line.strip())
-                if match:
-                    port = int(match.group(1))
-                    break
-            except Empty:
-                pass
-
-            if proc.poll() is not None:
-                details = "\n".join(recent_output)
-                raise RuntimeError(f"Sidecar dừng đột ngột (code {proc.returncode}). {details}")
-
-        if port is None:
-            raise TimeoutError("Sidecar Douzy khởi động quá thời gian chờ (15s).")
-    except BaseException:
-        if proc.poll() is None:
-            try:
-                stop_process(proc, "sidecar Douzy")
-            except Exception:
-                pass
-        unregister_active_process("sidecar Douzy", proc)
-        raise
-
-    log_to_app(f"Sidecar Douzy đã chạy trên port {port} (PID: {proc.pid})")
-    return proc, port, token
-
-def trigger_download(port, token, video_url, scope="single"):
-    check_cancel_requested()
-    log_to_app(f"Gửi yêu cầu tải video đến sidecar...")
-    url = f"http://127.0.0.1:{port}/api/v1/download"
-    req_data = json.dumps({"url": video_url, "scope": scope}).encode("utf-8")
-
-    req = urllib.request.Request(url, data=req_data)
-    req.add_header("Content-Type", "application/json")
-    req.add_header("Authorization", f"Bearer {token}")
-
-    with urllib.request.urlopen(req, timeout=15) as response:
-        res = json.loads(response.read().decode("utf-8"))
-        job_id = res.get("job_id")
-        if not job_id:
-            raise RuntimeError(f"Gửi lệnh tải thất bại: {res}")
-        log_to_app(f"Đã tạo lệnh tải thành công. ID Job: {job_id}")
-        return job_id
-
-def is_volatile_douzy_field(key):
-    # Split snake_case and camelCase names, e.g. "updatedAt" -> ["updated", "at"].
-    words = re.findall(r"[a-z]+", re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", str(key)).lower())
-    return any(word in DOUZY_VOLATILE_FIELD_WORDS for word in words)
-
-
-def douzy_job_signature(job):
-    """Text form of a sidecar job payload without fields that change with the clock."""
-
-    def without_timing(value):
-        if isinstance(value, dict):
-            return {
-                str(key): without_timing(item)
-                for key, item in value.items()
-                if not is_volatile_douzy_field(key)
-            }
-        if isinstance(value, list):
-            return [without_timing(item) for item in value]
-        return value
-
-    return json.dumps(without_timing(job), sort_keys=True, ensure_ascii=False, default=str)
-
-
-def poll_download_job(port, token, job_id):
-    log_to_app("Đang chờ quá trình tải video hoàn tất...")
-    url = f"http://127.0.0.1:{port}/api/v1/jobs/{job_id}"
-    req = urllib.request.Request(url)
-    req.add_header("Authorization", f"Bearer {token}")
-
-    started_at = time.monotonic()
-    last_change_at = started_at
-    last_signature = None
-    consecutive_failures = 0
-    last_status = None
-    while True:
-        check_cancel_requested()
-        now = time.monotonic()
-        if now - started_at > DOUZY_MAX_DOWNLOAD_SECONDS:
-            raise TimeoutError("Tải video vượt quá giới hạn 6 giờ; đã dừng sidecar Douzy.")
-        if now - last_change_at > DOUZY_STALL_TIMEOUT_SECONDS:
-            raise TimeoutError(
-                "Douzy không báo tiến độ mới trong 5 phút; lượt tải có thể đã bị treo. "
-                "Hãy kiểm tra mạng rồi chạy lại."
-            )
-
-        try:
-            with urllib.request.urlopen(req, timeout=15) as response:
-                job = json.loads(response.read().decode("utf-8"))
-                consecutive_failures = 0
-                # Any change outside timing-only fields counts as progress.
-                signature = douzy_job_signature(job)
-                if signature != last_signature:
-                    last_signature = signature
-                    last_change_at = time.monotonic()
-                status = job.get("status")
-                if status != last_status:
-                    log_to_app(f"Trạng thái tải: {status}...")
-                    last_status = status
-                if status == "success":
-                    return job
-                elif status in ["failed", "cancelled"]:
-                    err = job.get("error", "Lỗi không xác định")
-                    raise RuntimeError(f"Tải video thất bại: {err}")
-        except urllib.error.HTTPError:
-            raise
-        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as e:
-            consecutive_failures += 1
-            if consecutive_failures >= 3:
-                raise RuntimeError(f"Mất kết nối sidecar Douzy: {e}") from e
-            log_to_app(f"Kết nối sidecar lỗi, đang thử lại ({consecutive_failures}/3): {e}", "error")
-            time.sleep(2)
-            continue
-
-        time.sleep(1.0)
-
-def get_downloaded_video_file(start_time_epoch, video_id, allow_existing=False):
-    log_to_app("Truy vấn đường dẫn lưu video từ cơ sở dữ liệu...")
-    if not os.path.exists(DOUZY_DB):
-        raise FileNotFoundError(f"Không tìm thấy file database tại: {DOUZY_DB}")
-
-    conn = sqlite3.connect(DOUZY_DB, timeout=2)
-    try:
-        query = "SELECT file_path FROM aweme WHERE aweme_id = ?"
-        parameters = [video_id]
-        if not allow_existing:
-            query += " AND download_time >= ?"
-            parameters.append(int(start_time_epoch))
-        query += " ORDER BY download_time DESC LIMIT 1"
-        cursor = conn.execute(query, parameters)
-        row = cursor.fetchone()
-        cursor.close()
-    finally:
-        conn.close()
-
-    if not row:
-        raise FileNotFoundError("Không tìm thấy bản ghi Douzy của đúng video vừa tải.")
-
-    stored_path = row[0]
-    video_file = resolve_video_file_path(stored_path)
-
-    if not os.path.exists(video_file):
-        raise FileNotFoundError(f"Không tìm thấy file video tại: {video_file}")
-
-    log_to_app(f"Đã tìm thấy file video: {video_file}")
-    return video_file
 
 
 def resolve_video_file_path(stored_path):
@@ -2793,25 +2557,6 @@ def prepare_project_thumbnail(source_video, video_id, project_dir, project_name)
     return ""
 
 
-def wait_for_downloaded_video_file(start_time_epoch, video_id, allow_existing=False, timeout=20):
-    deadline = time.monotonic() + timeout
-    last_error = None
-    while time.monotonic() < deadline:
-        check_cancel_requested()
-        try:
-            return get_downloaded_video_file(start_time_epoch, video_id, allow_existing=allow_existing)
-        except FileNotFoundError as error:
-            last_error = error
-            time.sleep(1)
-        except sqlite3.OperationalError as error:
-            if "locked" not in str(error).lower() and "busy" not in str(error).lower():
-                raise
-            last_error = error
-            log_to_app("Database Douzy đang bận, chờ ghi xong rồi thử lại.")
-            time.sleep(1)
-    raise last_error or TimeoutError("Douzy chưa ghi xong thông tin video tải về.")
-
-
 def allocate_project_directory(output_root, project_name):
     os.makedirs(output_root, exist_ok=True)
     for suffix in range(1, 1000):
@@ -2903,16 +2648,6 @@ def path_is_within(path, directory):
         return False
 
 
-def should_move_douzy_source(source_video):
-    """Legacy (v1.5.x) rule for Douzy downloads; v1.6 copies or links old Douzy files instead."""
-    download_root = get_douzy_download_dir()
-    source_dir = os.path.dirname(os.path.abspath(source_video))
-    return (
-        path_is_within(source_video, download_root)
-        and not os.path.isfile(os.path.join(source_dir, "project.json"))
-    )
-
-
 def get_download_cache_dir(config=None):
     """Folder where downloaded videos wait until their project is finished.
 
@@ -2973,36 +2708,6 @@ def project_asset_destination(source_path, source_video, project):
                 )
             return destination
     return os.path.join(project["project_dir"], filename)
-
-
-def update_douzy_video_path(video_id, destination_video):
-    if not video_id or not os.path.isfile(DOUZY_DB):
-        return False
-    try:
-        conn = sqlite3.connect(DOUZY_DB, timeout=3)
-        try:
-            cursor = conn.execute(
-                "UPDATE aweme SET file_path = ? WHERE id = "
-                "(SELECT id FROM aweme WHERE aweme_id = ? ORDER BY download_time DESC LIMIT 1)",
-                (destination_video, video_id),
-            )
-            conn.commit()
-            if cursor.rowcount != 1:
-                log_to_app("Douzy không có đúng một bản ghi để cập nhật đường dẫn video.", "error")
-                return False
-            row = conn.execute(
-                "SELECT file_path FROM aweme WHERE aweme_id = ? ORDER BY download_time DESC LIMIT 1",
-                (video_id,),
-            ).fetchone()
-            updated = bool(row and os.path.normcase(os.path.abspath(row[0])) == os.path.normcase(os.path.abspath(destination_video)))
-            if not updated:
-                log_to_app("Douzy chưa xác nhận đường dẫn video mới sau khi cập nhật.", "error")
-            return updated
-        finally:
-            conn.close()
-    except (OSError, sqlite3.Error, TypeError, ValueError) as error:
-        log_to_app(f"Không thể cập nhật đường dẫn mới trong lịch sử Douzy: {error}", "error")
-        return False
 
 
 def replace_source_video_references(old_path, new_path):
@@ -3095,9 +2800,6 @@ def finalize_project_assets(project, video_id=""):
     project["video"] = moved_video
     project["source_video"] = moved_video
     project["move_source_video"] = False
-    # Only a file that Douzy itself downloaded has a Douzy history record to update.
-    if path_is_within(source_video, get_douzy_download_dir()):
-        update_douzy_video_path(video_id, moved_video)
     replace_source_video_references(source_video, moved_video)
     log_to_app(f"Đã gom video và các file đi kèm vào: {project['project_dir']}")
     return project
@@ -5445,14 +5147,6 @@ def resolve_douyin_aweme_id(request, notebook_url=""):
     if not found:
         raise ValueError("Không thể giải mã link share Douyin thành link video.")
     return found[1]
-
-
-def resolve_video_request(video_url, notebook_url):
-    """Compatibility wrapper (v1.5.x): (source_url, is_short_url, aweme_id) for a Douyin link."""
-    request = detect_video_source(video_url)
-    if request.site != "douyin":
-        raise ValueError("Link này không phải video Douyin.")
-    return request.url, request.short_link, resolve_douyin_aweme_id(request, notebook_url)
 
 
 def get_js_runtime():
@@ -8711,7 +8405,6 @@ def handle_settings():
         except ValueError:
             translation_instructions = TRANSLATION_DEFAULT_INSTRUCTIONS
         crop = get_saved_crop_coords()
-        down_dir = get_douzy_download_dir()
         try:
             effective_output_dir = validate_output_dir(config.get("output_dir", ""))
         except ValueError:
@@ -8726,7 +8419,6 @@ def handle_settings():
                 pass
         return jsonify({
             "crop_coords": crop,
-            "download_dir": down_dir,
             "notebook_url": config.get("notebook_url"),
             "translation_provider": translation_provider,
             "translation_api_base_url": translation_api_base_url,
