@@ -97,7 +97,9 @@ class LaunchCommandTests(unittest.TestCase):
         self.assertFalse([flag for flag in command if flag.startswith("--remote-allow-origins")])
         # One blank start tab: callers open their own pages, so a launch never adds a second tab.
         self.assertEqual(command[-1], "about:blank")
-        self.assertNotIn("--start-minimized", browser.launch_command(CHROME, profile, background=False))
+        default = browser.launch_command(CHROME, profile, background=False)
+        self.assertNotIn("--start-minimized", default)
+        self.assertIn("--remote-debugging-port=0", default)
 
     def test_each_browser_kind_has_its_own_profile_folder_in_the_config_dir(self):
         self.assertEqual(app.browser_profile_dir("chrome"), os.path.join(app.CONFIG_DIR, "chrome_debug_profile"))
@@ -239,7 +241,8 @@ class EnsureBrowserTests(unittest.TestCase):
         with self.assertRaises(app.BrowserStartError) as raised:
             self.run_with(port, sleep, background=False)
         message = str(raised.exception)
-        self.assertIn("9222", message)
+        # The browser never reported the port it picked, so the message cannot name one.
+        self.assertNotIn("9222", message)
         self.assertIn("15 giây", message)
         self.assertAlmostEqual(sleep.call_count * 0.3, 15, delta=0.5)
 
@@ -283,21 +286,34 @@ class EnsureBrowserTests(unittest.TestCase):
         self.assertTrue(self.run_with(port, background=False))
         self.assertEqual(port.commands, [["already running"]])
 
-    def test_a_foreign_program_on_the_port_is_reported_and_never_replaced(self):
-        owner = {"pid": 42, "name": "python.exe", "path": r"C:\Python\python.exe",
-                 "command_line": "python -m http.server 9222"}
+    def test_a_foreign_program_on_the_legacy_port_is_left_alone_and_does_not_block_the_launch(self):
+        owner = {"pid": 42, "name": "chrome.exe", "path": CHROME,
+                 "command_line": f'"{CHROME}" --remote-debugging-port=9222 --user-data-dir="D:/work/dev-profile"'}
+        port = FakeDebugPort(polls_until_ready=1)
+        foreign = {"Browser": "Chrome/150.0", "webSocketDebuggerUrl": "ws://127.0.0.1:9222/devtools/browser/foreign"}
+        ours = {"Browser": "Chrome/150.0", "webSocketDebuggerUrl": "ws://127.0.0.1:51234/devtools/browser/ours"}
+
+        def payload():
+            # The foreign browser answers on the legacy port until the app's own browser is up on its port.
+            return dict(ours) if port.payload() else dict(foreign)
+
         with (
-            patch.object(app, "check_browser_status", return_value=False),
-            patch.object(app, "read_debug_payload", return_value=dict(CHROME_PAYLOAD)),
-            patch.object(app, "get_debug_port_owner", return_value=owner),
             patch.object(app, "resolve_browser_executable", return_value=CHROME),
-            patch.object(app.subprocess, "Popen") as popen,
+            patch.object(app, "read_debug_payload", side_effect=payload),
+            patch.object(app, "check_browser_status", side_effect=port.ours),
+            patch.object(app, "owned_browser_instance", side_effect=port.instance),
+            patch.object(app, "get_debug_port_owner", return_value=owner),
+            patch.object(app, "close_debug_browser") as close,
+            patch.object(app, "browser_profile_in_use", return_value=False),
+            patch.object(app, "read_devtools_active_port", side_effect=lambda profile: 51234 if port.commands else None),
+            patch.object(app, "clear_devtools_active_port"),
+            patch.object(app.subprocess, "Popen", side_effect=port.popen),
+            patch.object(app.time, "sleep"),
         ):
-            with self.assertRaises(app.BrowserStartError) as raised:
-                app.ensure_browser_running(background=False)
-        self.assertIn("9222", str(raised.exception))
-        self.assertIn("python.exe", str(raised.exception))
-        popen.assert_not_called()
+            self.assertTrue(app.ensure_browser_running(background=False))
+        close.assert_not_called()
+        self.assertEqual(len(port.commands), 1)
+        self.assertIn("--remote-debugging-port=0", port.commands[0])
 
     def test_an_old_debug_browser_of_this_app_is_closed_before_chrome_starts(self):
         old = {"pid": 7, "name": "msedge.exe", "path": r"C:\Edge\msedge.exe",

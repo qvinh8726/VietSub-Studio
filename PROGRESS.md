@@ -117,6 +117,7 @@
 - Test: cập nhật `tests/test_browser.py` (lệnh mở dùng cổng 0, không có cờ allow-origins) và thêm `DevToolsActivePortTests`. 879 test Python đạt (bỏ qua 6), 224 test Node đạt.
 - Chạy thật với Chromium 149 của Playwright qua đúng `launch_command(port=0)`: cổng ghi nhận 61310, `connect_over_cdp` kết nối được khi không có `--remote-allow-origins`.
 - **[CHƯA KIỂM CHỨNG]** Chrome và Edge bản ổn định cài trên máy người dùng, chế độ hiện cửa sổ để đăng nhập, và trường hợp nâng cấp khi trình duyệt của bản cũ còn đang chạy trên cổng 9222.
+- Bổ sung sau khi chạy thử bằng tiến trình thật (commit riêng, cùng giai đoạn): lần chạy thật `app.ensure_browser_running()` với Chromium làm trình duyệt tuỳ chọn cho thấy app vẫn từ chối khởi động nếu một chương trình khác đang giữ cổng 9222, dù cổng đó không còn cần nữa. Đã sửa `make_room_on_debug_port`: chỉ đóng trình duyệt tự động hoá cũ của chính app; chương trình khác thì để yên và app mở trình duyệt của mình trên cổng ngẫu nhiên. Các thông báo lỗi sau khi mở không còn nêu số cổng cũ. Chạy thật sau khi sửa: có Chromium lạ trên 9222, app mở trên cổng 55989, dùng lại được ở lần gọi sau, đóng đúng trình duyệt của mình; Chromium lạ vẫn sống và vẫn trả lời trên 9222. `launch_command` mặc định `port=0`.
 
 ### Task 9 — Bỏ inline style, gỡ `'unsafe-inline'` khỏi CSP
 

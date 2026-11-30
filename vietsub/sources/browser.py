@@ -8,6 +8,8 @@ Downloads, Gemini Notebook and the platform logins all use this one profile.
 import os
 from urllib.parse import urlparse
 
+# Fixed DevTools port of browsers started by v2.1.0 and older. New launches use port 0
+# (the browser picks a free one); this value only identifies a leftover old instance.
 DEBUG_PORT = 9222
 COLD_START_SECONDS = 15
 POLL_SECONDS = 0.3
@@ -103,8 +105,12 @@ def profile_dir(config_dir, kind):
     return os.path.join(config_dir, PROFILE_DIRNAMES[validate_kind(kind)])
 
 
-def launch_command(executable, profile, *, port=DEBUG_PORT, background=False, start_url="about:blank", headless=True):
+def launch_command(executable, profile, *, port=0, background=False, start_url="about:blank", headless=True):
     """Command line of the automation browser.
+
+    Port 0 lets the browser pick a free loopback port and record it in
+    <profile>/DevToolsActivePort. --remote-allow-origins is deliberately absent, so
+    Chrome keeps rejecting DevTools WebSocket connections that carry a foreign Origin.
 
     --user-data-dir is always set: Chrome refuses remote debugging on its default
     profile, and a separate profile keeps the user's own browser untouched. New

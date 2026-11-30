@@ -97,7 +97,7 @@
    "B023": 1,
    "PLR1711": 1,
    "RET501": 1,
-   "SIM117": 3
+   "SIM117": 2
   },
   "tests/test_browser_lifecycle.py": {
    "B023": 12,

@@ -2107,21 +2107,21 @@ def minimize_browser_window():
         pass
 
 
-def make_room_on_debug_port(label, port):
-    """Close an older automation browser of this app on the port; refuse anything else."""
+def make_room_on_debug_port(port):
+    """Close an older automation browser of this app that still answers on the port.
+
+    Anything else there is left alone: the new browser picks its own free port, so
+    another program's DevTools endpoint (for example on the legacy fixed port) is
+    neither needed nor touched.
+    """
     owner = get_debug_port_owner()
     profile = command_line_profile((owner or {}).get("command_line"))
-    if owner and profile and is_app_browser_profile(profile):
-        log_to_app(f"Đóng trình duyệt tự động hoá cũ ({owner.get('name') or 'không rõ'}) đang giữ cổng {port}...")
-        close_debug_browser(owner)
-        if wait_for_debug_port(lambda payload: payload is None, round(5 / browser_source.POLL_SECONDS)):
-            return
+    if not (owner and profile and is_app_browser_profile(profile)):
+        return
+    log_to_app(f"Đóng trình duyệt tự động hoá cũ ({owner.get('name') or 'không rõ'}) đang giữ cổng {port}...")
+    close_debug_browser(owner)
+    if not wait_for_debug_port(lambda payload: payload is None, round(5 / browser_source.POLL_SECONDS)):
         raise BrowserStartError(f"Không đóng được trình duyệt tự động hoá cũ đang giữ cổng {port}.")
-    name = (owner or {}).get("name") or "một chương trình khác"
-    raise BrowserStartError(
-        f"Cổng điều khiển {port} đang được {name} dùng, nên app chưa mở được {label}. "
-        f"Hãy đóng chương trình đó (hoặc tắt chế độ remote debugging của nó) rồi thử lại."
-    )
 
 
 @browser_lifecycle.leased()
@@ -2167,14 +2167,14 @@ def ensure_browser_running(background=None, config=None, *, headless=None, start
                 raise BrowserStartError(f"Chưa đóng được {label} để đổi chế độ; hãy thử lại.")
             browser_lifecycle.forget()
         if read_debug_payload() is not None:
-            make_room_on_debug_port(label, port)
+            make_room_on_debug_port(port)
         executable = resolve_browser_executable(config)
         if not executable:
             raise BrowserStartError(missing_browser_message(kind))
         profile = browser_profile_dir(kind)
         if browser_profile_in_use(profile):
             raise BrowserStartError(
-                f"{label} của VietSub Studio đang mở nhưng chưa bật cổng điều khiển {port}. "
+                f"{label} của VietSub Studio đang mở nhưng app không kết nối được cổng điều khiển của nó. "
                 f"Hãy đóng cửa sổ {label} đó rồi thử lại."
             )
         if background is None:
@@ -2193,9 +2193,10 @@ def ensure_browser_running(background=None, config=None, *, headless=None, start
                                    and is_valid_browser_debug_payload(payload, kind),
                                    BROWSER_COLD_START_POLLS):
             raise BrowserStartError(
-                f"{label} đã mở nhưng cổng điều khiển {port} không phản hồi sau "
+                f"{label} đã mở nhưng cổng điều khiển không phản hồi sau "
                 f"{browser_source.COLD_START_SECONDS} giây. Hãy đóng cửa sổ {label} của app rồi thử lại."
             )
+        port = get_browser_debug_port()
         if not check_browser_status(fresh=True):
             raise BrowserStartError(f"Cổng {port} đã phản hồi nhưng không thuộc {label} của VietSub Studio.")
         instance = owned_browser_instance(config)
@@ -2207,7 +2208,6 @@ def ensure_browser_running(background=None, config=None, *, headless=None, start
         browser_lifecycle.remember(instance)
         if background and not headless:
             minimize_browser_window()
-        port = get_browser_debug_port()
         log_to_app(f"Đã mở {label} và kết nối cổng điều khiển {port}.")
         return True
 
