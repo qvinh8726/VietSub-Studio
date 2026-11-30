@@ -68,6 +68,54 @@ class RenderIntegrationTests(unittest.TestCase):
         import sys
         self.assertNotIn('audio_separator.separator', sys.modules)
 
+    def test_render_leaves_filter_threading_to_ffmpeg(self):
+        from vietsub.editor import process
+        run, commands = process.run, []
+        def spy(command, **kwargs):
+            commands.append(list(command))
+            return run(command, **kwargs)
+        with patch.object(process, 'run', side_effect=spy):
+            self.execute('render', {'reframe': 'vertical', 'output_height': 720, 'font_size': 20, 'encoder': 'libx264'})
+        renders = [command for command in commands if '-filter_complex' in command]
+        self.assertEqual(len(renders), 1)
+        self.assertNotIn('-filter_complex_threads', renders[0])
+
+    def test_encoder_probe_uses_a_frame_every_nvenc_gpu_accepts(self):
+        from vietsub.editor import process
+        commands = []
+        def fake(command, **kwargs):
+            commands.append(list(command))
+            return ''
+        with patch.object(process, 'capture', side_effect=fake):
+            result = renderer.detect_encoders(FFMPEG, refresh=True)
+        self.assertEqual(result, {'libx264': True, 'h264_nvenc': True})
+        self.assertEqual([command[command.index('-c:v') + 1] for command in commands], ['libx264', 'h264_nvenc'])
+        for command in commands:
+            self.assertIn('color=c=black:s=256x256:r=1:d=1', command)
+        renderer.detect_encoders(FFMPEG, refresh=True)   # drop the faked result from the cache
+
+    def test_real_nvenc_hardware_is_detected_when_it_can_encode(self):
+        direct = subprocess.run([FFMPEG, '-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=black:s=256x256:r=1:d=1',
+                                 '-frames:v', '1', '-an', '-c:v', 'h264_nvenc', '-pix_fmt', 'yuv420p', '-f', 'null', '-'],
+                                capture_output=True, timeout=30)
+        if direct.returncode:
+            self.skipTest('No working NVENC encoder on this machine')
+        self.assertTrue(renderer.detect_encoders(FFMPEG, refresh=True)['h264_nvenc'])
+
+    def test_choose_encoder_matrix(self):
+        both, cpu = {'libx264': True, 'h264_nvenc': True}, {'libx264': True, 'h264_nvenc': False}
+        self.assertEqual(renderer.choose_encoder('auto', both, 1080, 1920), ('h264_nvenc', []))
+        self.assertEqual(renderer.choose_encoder('auto', both, 320, 180), ('libx264', []))
+        self.assertEqual(renderer.choose_encoder('auto', cpu, 1080, 1920), ('libx264', []))
+        self.assertEqual(renderer.choose_encoder('libx264', both, 1080, 1920), ('libx264', []))
+        self.assertEqual(renderer.choose_encoder('h264_nvenc', both, 320, 180), ('h264_nvenc', []))
+        encoder, warnings = renderer.choose_encoder('h264_nvenc', cpu, 1080, 1920)
+        self.assertEqual((encoder, warnings), ('libx264', ['NVENC không khả dụng; chuyển sang libx264.']))
+        with self.assertRaisesRegex(RuntimeError, 'encoder H.264'):
+            renderer.choose_encoder('auto', {'libx264': False, 'h264_nvenc': False}, 1080, 1920)
+        self.assertEqual(renderer._encoder_args('h264_nvenc'), ['-c:v', 'h264_nvenc', '-preset', 'p4', '-cq', '28'])
+        self.assertEqual(renderer._encoder_args('libx264'), ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20'])
+
     def test_nvenc_runtime_failure_falls_back_not_lists_only(self):
         from vietsub.editor import process
         capture = process.capture

@@ -4,6 +4,41 @@ All notable changes to VietSub Studio are documented here.
 
 ## [Unreleased]
 
+### Bảo mật
+
+- Trình duyệt tự động hoá không còn mở cổng DevTools cố định `9222` kèm `--remote-allow-origins=*`: trình duyệt tự chọn một cổng loopback ngẫu nhiên, app đọc lại cổng đó từ profile riêng, và lớp kiểm tra Origin của Chrome được giữ nguyên.
+- CSP không còn `'unsafe-inline'` cho style: hai thuộc tính `style` nội tuyến cuối cùng trong giao diện đã chuyển thành class CSS.
+
+### Phụ thuộc và CI
+
+- Nâng `requests` lên 2.34.2 (vá PYSEC-2026-2275), `playwright` lên 1.64.1, `pyinstaller` lên 6.22.3; các action `checkout`, `setup-python`, `upload-artifact` lên v7.
+- CI có thêm job `static-checks`: Ruff và Bandit chạy theo baseline (chỉ chặn phát hiện mới, chưa định dạng lại mã), `pip-audit` kiểm tra các phụ thuộc đã ghim. `pyproject.toml` khai báo `requires-python >= 3.12`.
+
+### Tài liệu
+
+- `HUONG_DAN_SU_DUNG.txt` được viết lại bằng tiếng Việt có dấu (UTF-8 kèm BOM). `SECURITY.md` mô tả đúng chuỗi kiểm tra của trình cập nhật, cổng DevTools ngẫu nhiên và giới hạn của token loopback. Bỏ một link chết trong `docs/AUTO_EDIT_GUIDE.md`.
+
+### Dọn dẹp
+
+- Gỡ toàn bộ mã sidecar Douzy và lớp tương thích v1.5.x không còn được gọi (13 hàm, 308 dòng trong `app.py`). App vẫn đọc thư viện Douzy cũ để liệt kê và dùng lại video đã tải, nhưng không còn ghi vào cơ sở dữ liệu của Douzy.
+- Các lời gọi MD5 dùng để ký request theo giao thức CapCut được đánh dấu `usedforsecurity=False`; giá trị băm không đổi.
+
+### Thiết lập
+
+- **Thư mục VideOCR:** app tự dò VideOCR ở các nơi cài thông dụng và cho chọn thư mục cài trong Thiết lập, thay cho đường dẫn khoá cứng `C:\Program Files\VideOCR`.
+
+### Giao diện
+
+- Thang cỡ chữ thống nhất 12/13/14/16 px thay cho 11 cỡ chữ lẻ (đa số 11–11,5 px); trạng thái disabled dễ nhận hơn; hàng đợi trống gọn hơn; rà lại nhãn; bỏ các nhãn nội bộ "Upload · Phase 3" và "WORKSPACE 0x" (PR #24).
+- Tương phản đạt WCAG AA: chữ trên nút chính đổi sang màu tối (5,92:1 thay cho 3,18:1), chữ phụ `--text-3` sáng hơn (4,59:1 trên bề mặt tối nhất). Cửa sổ native dùng cùng màu nền tối với giao diện để không chớp sáng lúc mở app.
+- Publish Hub và Auto Edit không còn để lộ dữ liệu kỹ thuật thô: giờ hẹn đăng hiện dạng ngày giờ Việt Nam thay cho số epoch, mã pha nội bộ được dịch, mã tác vụ 32 ký tự chuyển vào nút "Sao chép mã".
+
+### Hiệu năng
+
+- **Render khung dọc:** nền mờ của chế độ reframe 9:16 được tính trên bản thu nhỏ (1/4 hoặc 1/2 tuỳ độ mờ) rồi phóng lại đúng canvas, thay cho boxblur ở độ phân giải đầy đủ. Đo trên clip tổng hợp: nhanh hơn 2,1–2,8 lần, SSIM từ 0,992 trở lên so với kết quả cũ.
+- **Luồng filter khi render:** lệnh render video không còn ép `-filter_complex_threads 1`. Đầu ra filter trùng khớp từng bit với trước đây; thời gian render giảm 1,4–1,9 lần tuỳ kịch bản trên máy đo. Pipeline ghép audio TTS giữ nguyên cờ vì đo không thấy lợi.
+- **NVENC:** lệnh dò encoder dùng khung 256×256 thay cho 128×128, vốn bị GPU NVIDIA đời mới từ chối nên chế độ Tự động lặng lẽ rơi về CPU. Ô tiến độ Auto Edit hiện rõ đang mã hoá bằng `GPU NVENC` hay `CPU x264`. Mức chất lượng NVENC đổi từ `-cq 23` sang `-cq 28` để dung lượng file tương đương `libx264 -crf 20` ở cùng SSIM.
+
 ## [2.1.0] - 2026-11-25
 
 ### Bảo mật & Cập nhật 1-click

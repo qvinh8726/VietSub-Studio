@@ -1,0 +1,202 @@
+# PROGRESS — Nâng cấp VietSub Studio v2.1.0 → v3.0
+
+- Nhánh làm việc: `upgrade/v3-full`, tách từ `main` tại `4b14f8d`. Không push thẳng lên `main`; mỗi giai đoạn mở một PR.
+- Mỗi task là một commit. Sau mỗi task chạy `python -m unittest discover -s tests` và `node --test tests/*.js tests/frontend/*.test.mjs`.
+- Nhãn **[CHƯA KIỂM CHỨNG]**: phần chưa chạy được trên phần cứng, phần mềm hoặc footage thật.
+- Máy kiểm chứng: Windows 11, Python 3.14.3, Node 24.14.0, FFmpeg N-124279, NVIDIA RTX 5060 (driver 617.42), VideOCR cài sẵn.
+- `APP_VERSION` chưa đổi: việc tăng phiên bản, ký và phát hành do người bảo trì làm theo `RELEASING.md`.
+
+## Giai đoạn 1 (v2.1.1) — Quick wins và ổn định hoá
+
+| # | Task | Trạng thái |
+|---|---|---|
+| 1 | Làm mờ nền reframe dọc trên bản thu nhỏ | Xong |
+| 2 | Bỏ `-filter_complex_threads 1` ở renderer | Xong |
+| 3 | Dò NVENC 256×256, hiện encoder trên UI, cân `-cq` | Xong |
+| 4 | Tích hợp PR #24, xử lý PR #23 | Xong |
+| 5 | Tương phản WCAG AA, nền cửa sổ native | Xong |
+| 6 | Dữ liệu thô trên UI Publish Hub và Auto Edit | Xong |
+| 7 | Tự dò và chọn đường dẫn VideOCR | Xong |
+| 8 | CDP: bỏ `--remote-allow-origins=*`, cổng ngẫu nhiên | Xong |
+| 9 | Bỏ inline style, gỡ `'unsafe-inline'` khỏi CSP | Xong |
+| 10 | Xoá mã chết Douzy, `usedforsecurity=False` cho MD5 | Xong |
+| 11 | `requests>=2.33.0`, Dependabot, pip-audit, bandit, ruff baseline, `pyproject.toml` | Xong |
+| 12 | Sửa test chập chờn `test_tts_progress` | Xong |
+| 13 | `SECURITY.md`, link chết, `HUONG_DAN_SU_DUNG.txt` có dấu | Xong |
+
+### Task 1 — Làm mờ nền reframe dọc trên bản thu nhỏ
+
+- Sửa: `vietsub/editor/filters.py` (hàm mới `_background_blur`), test mới trong `tests/test_editor_filters.py`.
+- Cách làm: nền mờ được scale xuống (1/4 khi bán kính từ 4, 1/2 khi bán kính 2–3), boxblur với bán kính chia tương ứng, rồi scale lên đúng canvas. Bán kính 0–1 và canvas rất nhỏ giữ đường cũ. Hình học overlay không đổi.
+- Đo trên máy này, clip tổng hợp 10 giây, libx264, vẫn còn `-filter_complex_threads 1`:
+
+| Nguồn → 1080×1920 | Độ mờ | Trước | Sau | Nhanh hơn | SSIM | PSNR trung bình |
+|---|---|---|---|---|---|---|
+| testsrc2 1920×1080 | 8 (mặc định) | 10,05 s | 3,67 s | 2,74× | 0,9968 | 45,0 dB |
+| testsrc2 1920×1080 | 40 | 10,18 s | 3,64 s | 2,80× | 0,9980 | 49,2 dB |
+| testsrc2 1920×1080 | 3 | 9,97 s | 4,71 s | 2,12× | 0,9945 | 42,9 dB |
+| mandelbrot 1920×1080 | 8 | 10,21 s | 3,81 s | 2,68× | 0,9919 | 44,7 dB |
+| testsrc2 1080×1920 | 8 | 10,56 s | 4,55 s | 2,32× | 1,0000 | trùng khớp |
+
+- Test: 871 test Python đạt (bỏ qua 6), 218 test Node đạt.
+- **[CHƯA KIỂM CHỨNG]** soi bằng mắt trên footage thật (chỉ đo trên nguồn tổng hợp của FFmpeg).
+
+### Task 2 — Bỏ `-filter_complex_threads 1` ở renderer
+
+- Sửa: `vietsub/editor/renderer.py` (lệnh render không còn ép một luồng filter), test mới `test_render_leaves_filter_threading_to_ffmpeg` trong `tests/test_editor_render.py`.
+- Giữ nguyên cờ này ở `vietsub/editor/tts_pipeline.py`: đo `tools/benchmark_tts.py` hai lần mỗi cấu hình, không thấy lợi (chế độ dùng cache 1,16–1,24 s khi có cờ, 1,17–1,29 s khi bỏ cờ).
+- So khung hình: 120 khung đầu của đầu ra filter trùng khớp từng bit giữa hai chế độ (so `framemd5`), ở cả hai kịch bản dưới đây.
+- Đo trên máy này, clip tổng hợp 30 giây, trung vị 3 lần, đã gồm thay đổi của Task 1:
+
+| Kịch bản | Encoder | Một luồng filter | Mặc định FFmpeg | Nhanh hơn |
+|---|---|---|---|---|
+| Ngang 1920×1080 → dọc 1080×1920, che chữ, phụ đề tĩnh | libx264 | 15,60 s | 8,69 s | 1,79× |
+| Ngang 1920×1080 → dọc 1080×1920, che chữ, phụ đề tĩnh | h264_nvenc | 15,02 s | 7,94 s | 1,89× |
+| Giữ khung 1080×1920, che chữ, `word_pop` | libx264 | 7,75 s | 5,58 s | 1,39× |
+| Giữ khung 1080×1920, che chữ, `word_pop` | h264_nvenc | 7,02 s | 4,70 s | 1,49× |
+
+- `tools/phase2_qa.py`: đạt ở 1280×720, 1440×900, 1920×1080 (render thật, trộn TTS thật, `issues` rỗng).
+- Test: 872 test Python đạt (bỏ qua 6), 218 test Node đạt.
+- **[CHƯA KIỂM CHỨNG]** máy ít nhân CPU và footage thật; lý do ban đầu của cờ không được ghi lại trong repo.
+
+### Task 3 — Dò NVENC đúng, hiện encoder trên UI, cân `-cq`
+
+- Sửa: `vietsub/editor/renderer.py` (`ENCODER_PROBE_SIZE = 256`, `NVENC_CQ = 28`, hàm mới `choose_encoder`), `static/editor.js` (ô tốc độ khung hình hiện thêm "GPU NVENC" hoặc "CPU x264"), test mới trong `tests/test_editor_render.py` và `tests/frontend/editor.test.mjs`.
+- Dò encoder: trên máy này `detect_encoders()` trước đây trả `h264_nvenc: False`, nay trả `True`. Chế độ Tự động chỉ chọn NVENC khi cả hai chiều đầu ra từ 256 px; khung nhỏ hơn đi thẳng libx264 thay vì thất bại rồi mới chuyển.
+- Render thật qua `renderer.execute`, nguồn 1920×1080 → dọc 1080×1920, clip 10 giây: Tự động dùng `h264_nvenc`, không cảnh báo.
+- Cân `-cq` so với libx264 veryfast crf 20 trên đầu ra reframe dọc 1080×1920 (bitrate và SSIM so với bản không nén):
+
+| Nội dung | libx264 crf 20 | NVENC cq 23 (cũ) | NVENC cq 26 | NVENC cq 28 (chọn) | NVENC cq 30 |
+|---|---|---|---|---|---|
+| testsrc2 | 1.852 kbps, 0,9846 | ×2,85, 0,9855 | ×2,12, 0,9852 | ×1,69, 0,9848 | ×1,37, 0,9843 |
+| mandelbrot | 4.582 kbps, 0,9872 | ×1,76, 0,9886 | ×1,26, 0,9878 | ×0,99, 0,9872 | ×0,77, 0,9863 |
+| smptehdbars + nhiễu nhẹ | 1.147 kbps, 0,9942 | ×0,47, 0,9946 | ×0,21, 0,9945 | ×0,08, 0,9943 | ×0,04, 0,9941 |
+
+- Test: 875 test Python đạt (bỏ qua 6), 219 test Node đạt.
+- **[CHƯA KIỂM CHỨNG]** GPU NVIDIA đời khác (ngưỡng kích thước tối thiểu khác nhau), và `-cq 28` trên footage thật; cần soi mắt trước khi phát hành.
+
+### Task 4 — Tích hợp PR #24, xử lý PR #23
+
+- PR #24 (`devin/1795593443-ui-polish-steps-1-2-3-8`, 2 commit, 4 file): đã rà soát và merge vào nhánh này bằng merge commit, không merge thẳng vào `main` để giữ đúng quy tắc "không đẩy trực tiếp lên main". Khi PR của Giai đoạn 1 được merge, GitHub sẽ tự đánh dấu PR #24 là đã merge.
+- Nội dung PR #24: thang cỡ chữ 4 token (12/13/14/16 px), trạng thái disabled rõ hơn, hàng đợi trống gọn hơn, rà nhãn, sidebar không bị cắt ở cửa sổ nhỏ; đồng thời đã bỏ nhãn "Upload · Phase 3" và "WORKSPACE 0x".
+- PR #23 (`fix/analysis-findings`, mở 09/11): tách từ `de36318`, xung đột với `main` (riêng `app.py` +1.093/−2.143 dòng trên một file đã lớn thêm 3.700 dòng). Phần chính của nó (thay Douzy bằng bộ tải tích hợp, tách gói `vietsub/`) đã vào `main` theo cách khác ở v1.5.4 và v1.6.0 (`29e49e3`, `d6344cb`). Đã đóng PR kèm ghi chú; nhánh vẫn được giữ. Hai thứ chưa có trên `main`: Ruff trong CI (làm lại ở Task 11) và `docs/IMPROVEMENT_PLAN.md`.
+- QA giao diện sau khi merge: `tools/workbench_qa.py` (104 kiểm tra), `phase1_qa.py`, `phase3_qa.py`, `system_qa.py` đều đạt, `issues` rỗng.
+- Test: 875 test Python đạt (bỏ qua 6), 219 test Node đạt.
+
+### Task 5 — Tương phản WCAG AA, nền cửa sổ native
+
+- Sửa: `static/style.css` (`--on-accent` thành `#0a0b0d`, `--text-3` thành `#8a92a1`, token mới `--switch-knob` giữ núm công tắc màu sáng), `app.py` (hằng `WINDOW_BACKGROUND_COLOR = "#111214"` dùng cho cửa sổ pywebview).
+- Test mới `tests/frontend/contrast.test.mjs`: tính tương phản WCAG từ token; chữ `text-1/2/3` trên 5 bề mặt và chữ trên nền accent ở 3 trạng thái đều phải từ 4,5:1; màu nền cửa sổ native phải trùng `--surface-0`.
+- Kết quả tính: chữ nút chính 5,92:1 (hover 7,09:1, active 4,66:1); `--text-3` trên `surface-3` 4,59:1.
+- `tools/workbench_qa.py` đạt. Test: 875 test Python đạt (bỏ qua 6), 222 test Node đạt.
+- **[CHƯA KIỂM CHỨNG]** hiện tượng chớp sáng khi mở cửa sổ WebView2 thật (chỉ sửa theo mã, chưa quan sát bằng mắt).
+
+### Task 6 — Dữ liệu thô trên UI Publish Hub và Auto Edit
+
+- Sửa `static/uploader.js`: giờ hẹn đăng hiện dạng "Hẹn đăng lúc 12:34 30/11/2026 (giờ Việt Nam)" thay cho số epoch; mã pha (`waiting`, `snapshot`, `committing`…) được dịch qua bảng `phaseLabels`, mã lạ thì ẩn; mã tác vụ 32 ký tự không còn in ra màn hình mà nằm sau nút "Sao chép mã"; dòng chi tiết phiên đăng nhập bỏ mã thô.
+- Sửa `static/editor.js`: dòng trạng thái Auto Edit dịch mã pha ("Render video", "Xử lý âm thanh giọng đọc"…); pha kết thúc không còn lặp kiểu "Hoàn tất · done".
+- Nhãn "Upload · Phase 3" và "WORKSPACE 0x" đã bỏ từ PR #24 (Task 4).
+- Test: thêm 2 test frontend (`uploader.test.mjs`, `editor.test.mjs`), cập nhật 3 khẳng định cũ trong `tests/editor_tts.test.js` vốn khoá mã pha thô. 875 test Python đạt (bỏ qua 6), 224 test Node đạt.
+- QA: `tools/phase3_qa.py` đạt; `tools/system_qa.py` đạt ở lần chạy lại (lần đầu hết 30 giây chờ video sẵn sàng, không liên quan thay đổi này).
+- **[CHƯA KIỂM CHỨNG]** nút "Sao chép mã" trong WebView2 thật (clipboard phụ thuộc quyền của WebView).
+
+### Task 7 — Tự dò và chọn đường dẫn VideOCR
+
+- Sửa `app.py`: hàm mới `videocr_candidate_paths`, `validate_videocr_path`, `resolve_videocr_cli`, `videocr_settings_fields`, `apply_videocr_setting`; khoá cấu hình mới `videocr_path`; `DesktopApi.select_videocr_directory` mở hộp thoại chọn thư mục. Mọi nơi gọi CLI (dựng lệnh OCR, kiểm tra trước khi chạy, `/api/health`) dùng đường dẫn đã phân giải.
+- Thứ tự phân giải: `VIDEOCR_CLI` nếu bị ghi đè (test, bản portable) → thư mục người dùng đã chọn → nơi cài thông dụng (`Program Files`, `Program Files (x86)`, `%LOCALAPPDATA%\Programs`, `%LOCALAPPDATA%`, PATH). Lựa chọn đã lưu mà biến mất thì tự quay về dò.
+- Giao diện: Thiết lập > Chung & Hệ thống có hàng "Thư mục VideOCR" với nút "Chọn thư mục…" và "Tự dò lại", kèm dòng trạng thái cho biết đang dùng đường dẫn nào (`templates/index.html`, `static/app.js`).
+- Test mới trong `tests/test_app.py` (lưu, từ chối đường dẫn sai, xoá lựa chọn, thứ tự phân giải). 877 test Python đạt (bỏ qua 6), 224 test Node đạt. `tools/workbench_qa.py` và `tools/phase1_qa.py` đạt.
+- Trên máy này: tự dò ra `C:\Program Files\VideOCR\videocr-cli.exe`.
+- **[CHƯA KIỂM CHỨNG]** hộp thoại chọn thư mục trong cửa sổ WebView2 thật, và VideOCR cài ở ổ đĩa hoặc thư mục khác mặc định.
+
+### Task 8 — CDP: bỏ `--remote-allow-origins=*`, cổng ngẫu nhiên
+
+- Sửa `vietsub/sources/browser.py`: lệnh mở trình duyệt không còn `--remote-allow-origins=*`.
+- Sửa `app.py`: trình duyệt được mở với `--remote-debugging-port=0`; app đọc lại cổng từ file `DevToolsActivePort` trong profile riêng của mình (`read_devtools_active_port`, `clear_devtools_active_port`, `get_browser_debug_port`). Khi chờ trình duyệt khởi động, app chỉ chấp nhận phản hồi sau khi file cổng đã xuất hiện, nên không nhận nhầm một trình duyệt lạ đang giữ cổng 9222. Cổng 9222 chỉ còn là cổng dự phòng để nhận diện và đóng trình duyệt do bản 2.1.0 trở về trước mở.
+- Logic kiểm tra chủ sở hữu (PID, file thực thi, profile, phiên CDP) giữ nguyên; chỉ nguồn của số cổng thay đổi.
+- Test: cập nhật `tests/test_browser.py` (lệnh mở dùng cổng 0, không có cờ allow-origins) và thêm `DevToolsActivePortTests`. 879 test Python đạt (bỏ qua 6), 224 test Node đạt.
+- Chạy thật với Chromium 149 của Playwright qua đúng `launch_command(port=0)`: cổng ghi nhận 61310, `connect_over_cdp` kết nối được khi không có `--remote-allow-origins`.
+- **[CHƯA KIỂM CHỨNG]** Chrome và Edge bản ổn định cài trên máy người dùng, chế độ hiện cửa sổ để đăng nhập, và trường hợp nâng cấp khi trình duyệt của bản cũ còn đang chạy trên cổng 9222.
+- Bổ sung sau khi chạy thử bằng tiến trình thật (commit riêng, cùng giai đoạn): lần chạy thật `app.ensure_browser_running()` với Chromium làm trình duyệt tuỳ chọn cho thấy app vẫn từ chối khởi động nếu một chương trình khác đang giữ cổng 9222, dù cổng đó không còn cần nữa. Đã sửa `make_room_on_debug_port`: chỉ đóng trình duyệt tự động hoá cũ của chính app; chương trình khác thì để yên và app mở trình duyệt của mình trên cổng ngẫu nhiên. Các thông báo lỗi sau khi mở không còn nêu số cổng cũ. Chạy thật sau khi sửa: có Chromium lạ trên 9222, app mở trên cổng 55989, dùng lại được ở lần gọi sau, đóng đúng trình duyệt của mình; Chromium lạ vẫn sống và vẫn trả lời trên 9222. `launch_command` mặc định `port=0`.
+
+### Task 9 — Bỏ inline style, gỡ `'unsafe-inline'` khỏi CSP
+
+- Sửa `static/app.js`: hai chuỗi HTML của nút "Đang tải preview" và "Đang nạp video" dùng class `btn-busy-label` thay cho thuộc tính `style`; thêm class này vào `static/style.css`.
+- Sửa `app.py`: CSP còn `style-src 'self'`, không còn `'unsafe-inline'`. Test trong `tests/test_app.py` khoá điều này.
+- Đếm lại thuộc tính `style="` trong `templates/index.html` và 5 file JS: 0.
+- QA trên Chromium thật với CSP mới: `workbench_qa`, `phase1_qa`, `phase2_qa`, `phase3_qa`, `system_qa` đều đạt, `csp_errors` và `console_errors` bằng 0.
+- Test: 879 test Python đạt (bỏ qua 6), 224 test Node đạt.
+- **[CHƯA KIỂM CHỨNG]** WebView2 thật (pywebview có thể tự chèn style riêng); cần mở app trên Windows và xem console.
+
+### Task 10 — Xoá mã chết Douzy, `usedforsecurity=False` cho MD5
+
+- `app.py` giảm 308 dòng (9.477 → 9.169). Đã xoá 13 hàm và 5 hằng không còn đường gọi nào ngoài test:
+  - Sidecar Douzy: `start_douzy_sidecar`, `trigger_download`, `poll_download_job`, `is_volatile_douzy_field`, `douzy_job_signature`, `should_move_douzy_source`; hằng `SIDECAR_BIN`, `DOUZY_CONFIG`, `DOUZY_STALL_TIMEOUT_SECONDS`, `DOUZY_MAX_DOWNLOAD_SECONDS`, `DOUZY_VOLATILE_FIELD_WORDS`.
+  - Lớp tương thích v1.5.x: `get_downloaded_video_file`, `wait_for_downloaded_video_file`, `validate_douyin_url`, `get_video_id`, `resolve_video_request`.
+  - `get_douzy_download_dir` cùng cả 3 nơi gọi, và `update_douzy_video_path`.
+- Thay đổi hành vi có chủ ý: app không còn **ghi** vào cơ sở dữ liệu của Douzy. Nhánh ghi cũ chỉ chạy khi thư mục xuất của VietSub nằm trong thư mục tải của Douzy, và khi đó thường chỉ sinh một dòng log lỗi thừa. Trường `download_dir` trong `GET /api/settings` (không nơi nào đọc) cũng được bỏ.
+- Giữ nguyên phần **đọc** thư viện Douzy cũ đang được dùng thật: `GET /api/history` (danh sách "Video cũ trong thư viện Douzy"), `find_legacy_douzy_video` và `get_video_title` (dùng lại video đã tải), `get_douzy_thumbnail_url`, `resolve_video_file_path`.
+- MD5: thêm `usedforsecurity=False` ở `vietsub/editor/capcut_tts.py` (2 chỗ) và `vietsub/editor/compat_signer.py` (1 chỗ). Giá trị băm không đổi, nên chữ ký request và khoá cache TTS giữ nguyên.
+- Bandit 1.9.4 trên `app.py automate.py vietsub tools`: trước 3 High + 4 Medium, sau 0 High + 2 Medium (một `urlopen` đã kiểm tra URL trước và sau chuyển hướng, một mẫu regex chứa `/tmp`).
+- Test: bỏ 10 test chỉ kiểm tra mã đã xoá; kiểm tra tên miền giả mạo Douyin vẫn được phủ ở `tests/test_sources.py`. Test `test_cached_downloads_move_into_the_project_without_touching_douzy_history` nay so sánh từng byte của file cơ sở dữ liệu Douzy trước và sau. 869 test Python đạt (bỏ qua 6), 224 test Node đạt.
+
+### Task 11 — Phụ thuộc, Dependabot, cổng kiểm tra tĩnh trong CI
+
+- `requirements.txt`: `requests` 2.32.5 → 2.34.2 (hết PYSEC-2026-2275), `playwright` 1.61.0 → 1.64.1 (PR #22). `requirements-build.txt`: `pyinstaller` 6.21.0 → 6.22.3 (PR #19).
+- `.github/workflows/tests.yml`: `actions/checkout` v4 → v7 (PR #10), `actions/setup-python` v5 → v7 (PR #12), `actions/upload-artifact` v4 → v7 (PR #11). Đã đọc ghi chú phát hành của các bản major: thay đổi chính là chạy trên Node 24; các input đang dùng không đổi.
+- Năm PR Dependabot được gộp vào nhánh này thay vì merge thẳng vào `main`; Dependabot sẽ tự đóng chúng khi PR Giai đoạn 1 được merge.
+- Mới: `pyproject.toml` (`requires-python = ">=3.12"`, cấu hình Ruff và Bandit), `requirements-dev.txt` (ruff 0.17.6, bandit 1.9.4, pip-audit 2.10.1), `tools/lint_baseline.py`, `tools/lint-baseline.json`, `tests/test_lint_baseline.py`.
+- Cách hoạt động của baseline: file JSON ghi số phát hiện theo từng cặp (file, luật). Kiểm tra chỉ thất bại khi một cặp tăng, kể cả file mới hoặc luật mới. Dùng số đếm thay cho số dòng nên việc dịch chuyển mã không làm hỏng baseline. Hiện đóng băng 706 phát hiện Ruff (bộ luật mặc định) và 63 phát hiện Bandit; chưa chạy `ruff format`.
+- Bandit: bỏ qua B404 và B603 (mọi lời gọi subprocess dạng argv), bỏ qua B101 riêng trong `tools/` (script QA dùng `assert` để kiểm tra). Sau Task 10 không còn phát hiện mức High; còn 2 mức Medium nằm trong baseline.
+- CI: job mới `static-checks` chạy `python tools/lint_baseline.py` và `python -m pip_audit -r requirements-build.txt`. `CONTRIBUTING.md` có hướng dẫn chạy tại máy.
+- Kiểm chứng trên máy này:
+  - Môi trường ảo Python 3.12.10 với các bản ghim mới: 879 test Python đạt (bỏ qua 6). Python 3.14.3: 879 test đạt. 224 test Node đạt.
+  - Playwright 1.64.1 + Chromium 156: 2 test DOM thật và cả 5 script QA đạt; `connect_over_cdp` qua cổng ngẫu nhiên vẫn kết nối được.
+  - PyInstaller 6.22.3 (Python 3.14): build được EXE portable; `--self-check-crypto` in "Ed25519 RFC 8032 OK (keys=47fad5684b02ccba)"; chế độ `--server` trả HTTP 200 với CSP mới; `tools/make_release.py` và 12 test hợp đồng phát hành đạt trên gói vừa build.
+  - `pip-audit` trên cả hai file requirements: không có lỗ hổng đã biết.
+  - Cổng lint: đạt trên cây hiện tại ở cả Python 3.12 và 3.14; thử thêm một file vi phạm thì thất bại đúng như mong đợi (kể cả `shell=True` mức High), xoá file thì đạt lại.
+- **[CHƯA KIỂM CHỨNG]** workflow mới trên GitHub Actions (sẽ biết khi mở PR) và bản build bằng Python 3.12 của CI.
+
+### Task 12 — Sửa test chập chờn `test_tts_progress`
+
+- Sửa `tests/test_tts_progress.py`, test `test_unresponsive_poll_hits_hard_deadline_then_edge_finishes_track`: bỏ khẳng định `elapsed < 1` theo đồng hồ thật. Test nay dùng `threading.Event`: sau khi track chạy xong, lệnh đọc HTTP bị treo phải đã được gọi và vẫn **chưa** trả về. Đó chính là điều test cần chứng minh (worker không chờ lệnh đọc bị treo), không phụ thuộc tốc độ máy.
+- Kiểm chứng:
+  - 30 lần chạy riêng: 0 lần hỏng.
+  - Dưới tải CPU (48 tiến trình bận trên máy 16 luồng): bản cũ hỏng 6/8 lần, bản mới 0/8.
+  - Kiểm tra đột biến: giả lập worker chờ lệnh đọc bị treo thì test thất bại đúng ý ("a blocked HTTP read must not hold the queued SRT worker").
+- Test: 879 test Python đạt (bỏ qua 6), 224 test Node đạt; cổng lint đạt.
+- Ghi chú: còn 15 khẳng định ngưỡng thời gian thật ở các file test khác (`tests/test_capcut_poll.py`, `tests/test_capcut_pool.py`, `tests/test_tts_parallel.py`, `tests/test_downloads.py`, `tests/test_app.py`, `tests/test_editor_tts.py`). Chưa thấy cái nào hỏng trong hơn 20 lần chạy toàn bộ ở phiên này nên chưa đụng tới.
+
+### Task 13 — `SECURITY.md`, link chết, hướng dẫn có dấu
+
+- `SECURITY.md`: mô tả đúng trình cập nhật (checksum, kích thước và digest của GitHub, `SHA256.txt` bên trong, chữ ký Ed25519 bằng khoá ngoại tuyến; nêu rõ phần không được bảo vệ là lần tải đầu và Authenticode); cổng DevTools ngẫu nhiên, không còn `--remote-allow-origins`; thêm mô hình đe doạ của token loopback (chặn trang web lạ, không chặn tiến trình khác trên cùng máy) và cổng cố định 5000 của chế độ `--server`.
+- `docs/AUTO_EDIT_GUIDE.md`: bỏ link tới `artifacts/phase2-live-hardened/report.json` (thư mục bị gitignore), thay bằng lệnh tạo lại báo cáo.
+- `HUONG_DAN_SU_DUNG.txt`: viết lại bằng tiếng Việt có dấu, UTF-8 kèm BOM để mọi bản Notepad đọc đúng. Đã so với bản cũ sau khi bỏ dấu: chỉ khác ở các chỗ cập nhật có chủ ý (thư mục VideOCR, cổng điều khiển ngẫu nhiên, chữ ký Ed25519 khi cập nhật, SmartScreen và Authenticode, thư viện Douzy chỉ đọc). 41/47 nhãn trong ngoặc kép khớp nguyên văn với giao diện; 6 nhãn còn lại là lệnh hoặc nhãn ghép lúc chạy.
+- `README.md`: hai chỗ nói về đường dẫn VideOCR được cập nhật theo Task 7.
+- Test mới trong `tests/test_release_contract.py`: file hướng dẫn phải giữ BOM, không có CR, dòng đầu khớp `APP_VERSION`.
+- Test: 880 test Python đạt (bỏ qua 6), 224 test Node đạt; cổng lint đạt.
+- Ghi chú về độ ổn định: trong các lần chạy toàn bộ ở task này có 1 lần hỏng 1 test mà không ghi lại được tên; 5 lần chạy ngay sau đó đều đạt. Chạy dưới tải CPU (16 tiến trình bận) thì 2 test nhạy thời gian hỏng ở 1 trong 2 lần: `test_tts_parallel.ParallelTTSTests.test_track_deadline_stops_parallel_workers_and_preserves_good_output` và `test_capcut_poll.CapCutPollTests.test_running_poll_expires_within_sentence_budget`. Chưa sửa hai test này (ngoài phạm vi Task 12).
+
+### Tổng kết Giai đoạn 1
+
+- 13/13 task xong, mỗi task một commit; thêm một commit sửa bổ sung cho Task 8 (`4542a7c`).
+- Kiểm chứng trên cây cuối của giai đoạn:
+  - Python 3.12.10 với các bản ghim mới: 880 test đạt (bỏ qua 6). Python 3.14.3: 880 test đạt. Node: 224 test đạt.
+  - 2 test Playwright trên DOM thật và 5 script QA (`workbench_qa`, `phase1_qa`, `phase2_qa`, `phase3_qa`, `system_qa`) đạt với Playwright 1.64.1 + Chromium 156.
+  - Cổng lint (`tools/lint_baseline.py`) đạt; `pip-audit` không báo lỗ hổng.
+- Render thật qua `renderer.execute`, nguồn ngang 1920×1080 dài 30 giây → dọc 1080×1920, có che chữ, phụ đề và audio (lấy lần nhanh hơn trong 2 lần):
+
+| Bản | Encoder được dùng | Thời gian | So với thời gian thực |
+|---|---|---|---|
+| v2.1.0 (`main`), Tự động | libx264 (NVENC bị dò sai) | 35,1 s | 0,85× |
+| Nhánh này, Tự động | h264_nvenc | 8,2 s | 3,67× |
+| Nhánh này, ép libx264 | libx264 | 9,1 s | 3,30× |
+
+  Nhanh hơn 4,3 lần ở chế độ Tự động và 3,8 lần khi cùng dùng libx264. Kế hoạch đặt mục tiêu 6,7 lần (69,4 s → 10,3 s); thời gian tuyệt đối đạt mục tiêu (8,2–9,1 s), nhưng mốc 69,4 s của bản cũ không tái lập được hôm nay (đo được 35,1 s), nên tỉ lệ thấp hơn.
+- Các mục **[CHƯA KIỂM CHỨNG]** cần kiểm trên máy Windows thật:
+  1. Soi bằng mắt chất lượng nền mờ và mức `-cq 28` của NVENC trên footage thật (Task 1, 3). Trên nội dung tổng hợp ít chi tiết, file NVENC lớn hơn libx264 khoảng 1,6 lần.
+  2. Dò NVENC trên GPU NVIDIA đời khác; máy ít nhân CPU khi bỏ giới hạn luồng filter (Task 2, 3).
+  3. Cửa sổ WebView2 thật: không chớp sáng lúc mở (Task 5), nút "Sao chép mã" (Task 6), hộp thoại chọn thư mục VideOCR (Task 7), CSP không còn `'unsafe-inline'` (Task 9).
+  4. Trình duyệt tự động hoá với Chrome và Edge bản ổn định, kể cả cửa sổ đăng nhập, và trường hợp trình duyệt của bản 2.1.0 còn đang chạy trên cổng 9222 lúc nâng cấp (Task 8).
+  5. Workflow GitHub Actions mới và bản build bằng Python 3.12 của CI (Task 11).
+- Việc để lại cho người bảo trì: tăng `APP_VERSION` lên 2.1.1, ký và phát hành theo `RELEASING.md`.

@@ -365,47 +365,6 @@ class ValidationTests(unittest.TestCase):
         browser_fallback.assert_called_once_with()
         release_lock.assert_called_once_with()
 
-    def test_only_fresh_douzy_downloads_are_moved(self):
-        with tempfile.TemporaryDirectory() as temporary_dir:
-            download_root = Path(temporary_dir) / "douzy"
-            source_folder = download_root / "video-id"
-            source_folder.mkdir(parents=True)
-            source = source_folder / "video-id.mp4"
-            source.write_bytes(b"video")
-
-            with patch.object(app, "get_douzy_download_dir", return_value=str(download_root)):
-                self.assertTrue(app.should_move_douzy_source(str(source)))
-                (source_folder / "project.json").write_text("{}", encoding="utf-8")
-                self.assertFalse(app.should_move_douzy_source(str(source)))
-
-    def test_sidecar_startup_cleans_process_when_cancelled(self):
-        process = Mock()
-        process.poll.return_value = None
-        process.stdout = Mock()
-        process.stdout.readline.return_value = ""
-        with tempfile.TemporaryDirectory() as temporary_dir:
-            sidecar = Path(temporary_dir) / "sidecar.exe"
-            config = Path(temporary_dir) / "config.yml"
-            sidecar.write_bytes(b"exe")
-            config.write_text("path: test", encoding="utf-8")
-            with (
-                patch.object(app, "SIDECAR_BIN", str(sidecar)),
-                patch.object(app, "DOUZY_CONFIG", str(config)),
-                patch.object(app.subprocess, "Popen", return_value=process),
-                patch.object(
-                    app,
-                    "check_cancel_requested",
-                    side_effect=[None, app.WorkflowCancelled("cancelled")],
-                ),
-                patch.object(app, "stop_process") as stop_process,
-            ):
-                with self.assertRaises(app.WorkflowCancelled):
-                    app.start_douzy_sidecar()
-
-        stop_process.assert_called_once_with(process, "sidecar Douzy")
-        with app.active_process_lock:
-            self.assertNotIn("sidecar Douzy", app.active_processes)
-
     def test_douzy_asset_matching_does_not_move_prefix_siblings(self):
         with tempfile.TemporaryDirectory() as temporary_dir:
             directory = Path(temporary_dir)
@@ -560,24 +519,6 @@ class ValidationTests(unittest.TestCase):
         self.assertEqual(snapshot["log_base_index"], 1)
         self.assertEqual(snapshot["next_log_index"], 3)
         self.assertEqual(app.progress_snapshot(2)["logs"], ["[*] three"])
-
-    def test_accepts_douyin_subdomains_only(self):
-        self.assertEqual(
-            app.validate_douyin_url("https://www.douyin.com/video/123"),
-            "https://www.douyin.com/video/123",
-        )
-        self.assertEqual(
-            app.validate_douyin_url("https://v.douyin.com/abc/"),
-            "https://v.douyin.com/abc/",
-        )
-        self.assertEqual(
-            app.validate_douyin_url(
-                "3.21 Copy this text https://v.douyin.com/AbCdEfG/ 09/12"
-            ),
-            "https://v.douyin.com/AbCdEfG/",
-        )
-        with self.assertRaises(ValueError):
-            app.validate_douyin_url("https://douyin.com.attacker.test/video/123")
 
     def test_rejects_invalid_notebook_urls_and_languages(self):
         with self.assertRaises(ValueError):
@@ -1444,81 +1385,6 @@ class ValidationTests(unittest.TestCase):
 
 
 class DownloadLookupTests(unittest.TestCase):
-    def test_updates_douzy_history_after_moving_the_video(self):
-        with tempfile.TemporaryDirectory() as temporary_dir:
-            directory = Path(temporary_dir)
-            database = directory / "douzy.db"
-            destination = directory / "project.mp4"
-            destination.write_bytes(b"video")
-
-            connection = sqlite3.connect(database)
-            try:
-                connection.execute(
-                    "CREATE TABLE aweme (id INTEGER PRIMARY KEY, aweme_id TEXT, download_time INTEGER, file_path TEXT)"
-                )
-                connection.execute(
-                    "INSERT INTO aweme (aweme_id, download_time, file_path) VALUES (?, ?, ?)",
-                    ("target", 101, "old-folder"),
-                )
-                connection.commit()
-            finally:
-                connection.close()
-
-            with patch.object(app, "DOUZY_DB", str(database)):
-                app.update_douzy_video_path("target", str(destination))
-
-            connection = sqlite3.connect(database)
-            try:
-                saved_path = connection.execute(
-                    "SELECT file_path FROM aweme WHERE aweme_id = ?", ("target",)
-                ).fetchone()[0]
-            finally:
-                connection.close()
-            self.assertEqual(saved_path, str(destination))
-
-    def test_looks_up_the_requested_video_id_only(self):
-        with tempfile.TemporaryDirectory() as temporary_dir:
-            directory = Path(temporary_dir)
-            database = directory / "douzy.db"
-            video = directory / "target.mp4"
-            video.write_bytes(b"video")
-
-            connection = sqlite3.connect(database)
-            try:
-                connection.execute(
-                    "CREATE TABLE aweme (id INTEGER PRIMARY KEY, aweme_id TEXT, download_time INTEGER, file_path TEXT)"
-                )
-                connection.execute(
-                    "INSERT INTO aweme (aweme_id, download_time, file_path) VALUES (?, ?, ?)",
-                    ("target", 101, str(video)),
-                )
-                connection.execute(
-                    "INSERT INTO aweme (aweme_id, download_time, file_path) VALUES (?, ?, ?)",
-                    ("other", 102, str(video)),
-                )
-                connection.commit()
-            finally:
-                connection.close()
-
-            with patch.object(app, "DOUZY_DB", str(database)):
-                self.assertEqual(app.get_downloaded_video_file(100, "target"), str(video))
-                self.assertEqual(
-                    app.get_downloaded_video_file(200, "target", allow_existing=True), str(video)
-                )
-                with self.assertRaises(FileNotFoundError):
-                    app.get_downloaded_video_file(100, "missing")
-
-    def test_retries_when_douzy_database_is_locked(self):
-        with (
-            patch.object(
-                app,
-                "get_downloaded_video_file",
-                side_effect=[sqlite3.OperationalError("database is locked"), "video.mp4"],
-            ),
-            patch.object(app.time, "sleep"),
-        ):
-            self.assertEqual(app.wait_for_downloaded_video_file(100, "target"), "video.mp4")
-
     def test_resolves_an_mp4_inside_a_douzy_folder(self):
         with tempfile.TemporaryDirectory() as temporary_dir:
             directory = Path(temporary_dir)
@@ -1882,6 +1748,9 @@ class SecurityBoundaryTests(unittest.TestCase):
         self.assertEqual(response.headers["X-Frame-Options"], "DENY")
         self.assertIn("frame-ancestors 'none'", response.headers["Content-Security-Policy"])
         self.assertNotIn("script-src 'self' 'unsafe-inline'", response.headers["Content-Security-Policy"])
+        # Neither scripts nor styles may be inline: the UI ships no style attributes.
+        self.assertNotIn("unsafe-inline", response.headers["Content-Security-Policy"])
+        self.assertIn("style-src 'self';", response.headers["Content-Security-Policy"])
         with self.client.get("/static/app.js") as script_response:
             self.assertEqual(script_response.status_code, 200)
         with self.client.get("/static/style.css") as style_response:
@@ -2133,6 +2002,61 @@ class ApiTests(unittest.TestCase):
                 response = self.client.post("/api/settings", json={"notebook_url": ""})
                 self.assertEqual(response.status_code, 200)
                 self.assertEqual(app.load_app_config()["notebook_url"], "")
+
+    def test_settings_store_a_chosen_videocr_folder_and_fall_back_to_auto_detection(self):
+        with tempfile.TemporaryDirectory() as temporary_dir:
+            config_path = str(Path(temporary_dir) / "app_config.json")
+            install = Path(temporary_dir) / "Công cụ" / "VideOCR"
+            install.mkdir(parents=True)
+            cli = install / "videocr-cli.exe"
+            cli.write_bytes(b"MZ")
+            missing = str(Path(temporary_dir) / "nowhere" / "videocr-cli.exe")
+            with (
+                patch.object(app, "CONFIG_PATH", config_path),
+                patch.object(app, "videocr_candidate_paths", return_value=[missing]),
+                # The machine running the tests may really have VideOCR at the default path.
+                patch.object(app, "DEFAULT_VIDEOCR_CLI", missing),
+                patch.object(app, "VIDEOCR_CLI", missing),
+            ):
+                first = self.client.get("/api/settings").get_json()
+                self.assertEqual((first["videocr_path"], first["videocr_found"]), ("", False))
+
+                saved = self.client.post("/api/settings", json={"videocr_path": str(install)})
+                self.assertEqual(saved.status_code, 200)
+                self.assertEqual(saved.get_json()["videocr_path"], str(cli))
+                self.assertTrue(saved.get_json()["videocr_found"])
+                self.assertEqual(app.load_app_config()["videocr_path"], str(cli))
+                self.assertEqual(app.resolve_videocr_cli(), str(cli))
+                self.assertNotIn("VideOCR", app.missing_runtime_dependencies(["local"]))
+
+                for bad in ("relative/VideOCR", str(Path(temporary_dir) / "nowhere"), str(Path(temporary_dir) / "other.exe")):
+                    with self.subTest(bad=bad):
+                        rejected = self.client.post("/api/settings", json={"videocr_path": bad})
+                        self.assertEqual(rejected.status_code, 400)
+                        self.assertEqual(app.load_app_config()["videocr_path"], str(cli))
+
+                cleared = self.client.post("/api/settings", json={"videocr_path": ""}).get_json()
+                self.assertEqual((cleared["videocr_path"], cleared["videocr_found"]), ("", False))
+                self.assertEqual(cleared["videocr_resolved_path"], app.DEFAULT_VIDEOCR_CLI)
+                self.assertIn("VideOCR", app.missing_runtime_dependencies(["local"]))
+
+    def test_videocr_resolution_order_is_override_then_saved_choice_then_search(self):
+        with tempfile.TemporaryDirectory() as temporary_dir:
+            found = Path(temporary_dir) / "found" / "videocr-cli.exe"
+            found.parent.mkdir()
+            found.write_bytes(b"MZ")
+            chosen = Path(temporary_dir) / "chosen" / "videocr-cli.exe"
+            chosen.parent.mkdir()
+            chosen.write_bytes(b"MZ")
+            with patch.object(app, "videocr_candidate_paths", return_value=[str(Path(temporary_dir) / "gone.exe"), str(found)]):
+                self.assertEqual(app.resolve_videocr_cli({}), str(found))
+                self.assertEqual(app.resolve_videocr_cli({"videocr_path": str(chosen)}), str(chosen))
+                # A saved choice that disappeared falls back to the search instead of failing.
+                self.assertEqual(app.resolve_videocr_cli({"videocr_path": str(Path(temporary_dir) / "old" / "videocr-cli.exe")}), str(found))
+                with patch.object(app, "VIDEOCR_CLI", "X:/portable/videocr-cli.exe"):
+                    self.assertEqual(app.resolve_videocr_cli({"videocr_path": str(chosen)}), "X:/portable/videocr-cli.exe")
+            self.assertEqual(app.validate_videocr_path(str(chosen.parent)), str(chosen))
+            self.assertEqual(len(app.videocr_candidate_paths()), len({os.path.normcase(path) for path in app.videocr_candidate_paths()}))
 
     def test_settings_persist_and_validate_ocr_speed_options(self):
         with tempfile.TemporaryDirectory() as temporary_dir:
@@ -3092,7 +3016,6 @@ class ApiTests(unittest.TestCase):
                 patch.object(app, "load_app_config", return_value={
                     "notebook_url": "https://gemini.google.com/notebook/test-id"
                 }),
-                patch.object(app, "start_douzy_sidecar", side_effect=AssertionError("Douzy must not run")),
                 patch.object(app.douyin_source, "resolve_short_link", return_value="123") as resolve,
                 patch.object(app, "resolve_url_via_browser") as edge_resolve,
                 patch.object(app, "download_douyin_via_share_page",
@@ -3621,77 +3544,6 @@ class ProcessLifecycleTests(unittest.TestCase):
         self.assertTrue(seen.get("cancel_set"))
 
 
-class DouzyPollingTests(unittest.TestCase):
-    def poll_with_fake_clock(self, payloads, seconds_per_poll=60):
-        clock = {"now": 1_000.0}
-
-        def fake_sleep(seconds):
-            clock["now"] += seconds
-
-        def fake_urlopen(_request, timeout):
-            clock["now"] += seconds_per_poll
-            return io.BytesIO(json.dumps(next(payloads)).encode("utf-8"))
-
-        with (
-            patch.object(app.time, "monotonic", side_effect=lambda: clock["now"]),
-            patch.object(app.time, "sleep", side_effect=fake_sleep),
-            patch.object(app.urllib.request, "urlopen", side_effect=fake_urlopen),
-        ):
-            return app.poll_download_job(1234, "token", "job-1")
-
-    def test_a_long_download_that_keeps_progressing_is_not_cancelled(self):
-        payloads = [
-            {"status": "downloading", "progress": index, "updated_at": 5_000 + index}
-            for index in range(12)
-        ] + [{"status": "success", "progress": 100}]
-        # Twelve one-minute polls: the old fixed limit stopped at five minutes.
-        job = self.poll_with_fake_clock(iter(payloads))
-        self.assertEqual(job["status"], "success")
-
-    def test_a_stalled_download_times_out_with_a_specific_reason(self):
-        payloads = (
-            {
-                "status": "downloading",
-                "progress": 40,
-                "updated_at": 5_000 + index,
-                "updatedAt": f"2026-11-17T10:{index:02d}:00",
-                "elapsedSeconds": index * 60,
-            }
-            for index in range(100)
-        )
-        with self.assertRaisesRegex(TimeoutError, "5 phút"):
-            self.poll_with_fake_clock(payloads)
-
-    def test_downloads_have_an_absolute_six_hour_limit(self):
-        payloads = ({"status": "downloading", "progress": index} for index in range(10_000))
-        with self.assertRaisesRegex(TimeoutError, "6 giờ"):
-            self.poll_with_fake_clock(payloads)
-
-    def test_sidecar_startup_never_waits_with_a_negative_timeout(self):
-        process = Mock()
-        process.poll.return_value = None
-        process.stdout = io.StringIO("")
-        readings = iter([100.0, 100.0, 200.0])
-
-        def fake_monotonic():
-            return next(readings, 200.0)
-
-        with tempfile.TemporaryDirectory() as temporary_dir:
-            sidecar = Path(temporary_dir) / "sidecar.exe"
-            config = Path(temporary_dir) / "config.yml"
-            sidecar.write_bytes(b"exe")
-            config.write_text("path: test", encoding="utf-8")
-            with (
-                patch.object(app, "SIDECAR_BIN", str(sidecar)),
-                patch.object(app, "DOUZY_CONFIG", str(config)),
-                patch.object(app.subprocess, "Popen", return_value=process),
-                patch.object(app.time, "monotonic", side_effect=fake_monotonic),
-                patch.object(app, "stop_process"),
-            ):
-                with self.assertRaises(TimeoutError):
-                    app.start_douzy_sidecar()
-
-
 class TestSandboxTests(unittest.TestCase):
     def test_machine_specific_paths_point_into_the_test_sandbox(self):
         for name in (
@@ -3702,9 +3554,7 @@ class TestSandboxTests(unittest.TestCase):
             "INSTANCE_LOCK_PATH",
             "LOG_PATH",
             "VIDEOCR_CONFIG",
-            "DOUZY_CONFIG",
             "DOUZY_DB",
-            "SIDECAR_BIN",
             "USER_DATA_DIR_DEBUG",
         ):
             with self.subTest(name=name):

@@ -17,11 +17,11 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           architecture: x64
@@ -32,7 +32,7 @@ jobs:
         run: python -m pip check
       - name: Compile
         run: |
-          python -m py_compile app.py automate.py tools/make_release.py tools/sign_release.py tools/workbench_qa.py tools/phase1_qa.py tools/phase2_qa.py tools/phase3_qa.py tools/system_qa.py tools/editor_live_smoke.py tools/editor_portable_smoke.py
+          python -m py_compile app.py automate.py tools/make_release.py tools/sign_release.py tools/workbench_qa.py tools/phase1_qa.py tools/phase2_qa.py tools/phase3_qa.py tools/system_qa.py tools/editor_live_smoke.py tools/editor_portable_smoke.py tools/lint_baseline.py
           python -m compileall -q vietsub
       - name: Run unit tests
         run: python -m unittest discover -s tests -v
@@ -46,16 +46,38 @@ jobs:
       - name: Run frontend tests
         run: node --test tests/*.js tests/frontend/*.test.mjs
 
+  static-checks:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          architecture: x64
+          cache: pip
+      - name: Install lint and audit tools
+        run: python -m pip install -r requirements-dev.txt
+      # Ruff and Bandit findings that predate this gate are frozen in
+      # tools/lint-baseline.json; only new findings fail.
+      - name: Lint and security scan against the baseline
+        env:
+          PYTHONUTF8: "1"
+        run: python tools/lint_baseline.py
+      # requirements-build.txt includes requirements.txt, so this covers the shipped set.
+      - name: Audit pinned dependencies for known vulnerabilities
+        run: python -m pip_audit -r requirements-build.txt
+
   desktop-ui:
     needs: unit-tests
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           architecture: x64
@@ -79,7 +101,7 @@ jobs:
         env:
           VIETSUB_REQUIRE_BROWSER_TESTS: "1"
         run: python -m unittest discover -s tests -p "test_*_dom_playwright.py" -v
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: VietSub-Studio-workbench-qa-${{ github.sha }}
@@ -100,7 +122,7 @@ jobs:
     env:
       NEXT_TELEMETRY_DISABLED: "1"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
@@ -120,11 +142,11 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           architecture: x64
@@ -283,12 +305,12 @@ jobs:
         env:
           RELEASE_DIR: release
         run: python -m unittest discover -s tests -p test_release_contract.py -v
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: VietSub-Studio-Portable-v${{ steps.release.outputs.version }}-release-assets
           path: release/*
           if-no-files-found: error
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: VietSub-Studio-build-info-${{ github.sha }}
           path: |

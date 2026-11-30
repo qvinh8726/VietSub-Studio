@@ -1569,6 +1569,15 @@
         }
     }
     // Old saved tasks may still carry provider boilerplate. Real errors/fallbacks remain visible.
+    // Shown beside the frame rate so "Tự động" never hides whether the GPU or the CPU encodes.
+    const encoderLabels = {h264_nvenc: 'GPU NVENC', libx264: 'CPU x264'};
+    // Worker phase codes are translated; terminal phases repeat the status and unknown codes stay hidden.
+    const phaseLabels = Object.freeze({
+        queued: '', prepare: 'Chuẩn bị', extract_audio: 'Trích âm thanh', separation: 'Tách giọng và nhạc nền',
+        tts: 'Tạo giọng đọc', tts_preview: 'Tạo bản nghe thử giọng đọc', tts_audio: 'Xử lý âm thanh giọng đọc',
+        audio_preview: 'Tạo bản nghe thử âm thanh', render: 'Render video', encode: 'Mã hoá video',
+        interrupted: 'Bị gián đoạn', done: '', cancelled: '', error: '',
+    });
     function actionableWarnings(values) {
         return Array.isArray(values) ? values.filter(value => typeof value === 'string' &&
             !/^CapCut uses an unofficial internal API; live entitlement and protocol stability are not guaranteed\.$/.test(value) &&
@@ -1579,10 +1588,13 @@
         const percent = task?.status === 'success' ? 100 : finite(task?.percent) ? clamp(task.percent, 0, 100) : 0;
         const phase = task?.phase || task?.stage || '';
         // Callback messages belong to synthesis; later FFmpeg phases can retain the last message in the task snapshot.
-        const detail = active && String(phase).startsWith('tts') && phase !== 'tts_audio' && typeof task?.message === 'string' && task.message.trim() ? task.message : phase;
+        const phaseText = Object.hasOwn(phaseLabels, phase) ? phaseLabels[phase] : '';
+        const detail = active && String(phase).startsWith('tts') && phase !== 'tts_audio' && typeof task?.message === 'string' && task.message.trim() ? task.message : phaseText;
         $('editor-task-stage').textContent = task ? `${statuses[task.status]}${detail ? ` · ${String(detail)}` : ''}` : 'Chưa có tác vụ';
         $('editor-task-percent').textContent = `${Math.round(percent)}%`;
-        $('editor-task-fps').textContent = finite(task?.fps) ? `${Number(task.fps.toFixed(1))} fps` : '— fps';
+        const encoderLabel = Object.hasOwn(encoderLabels, task?.encoder) ? encoderLabels[task.encoder] : '';
+        $('editor-task-fps').textContent = `${finite(task?.fps) ? `${Number(task.fps.toFixed(1))} fps` : '— fps'}${encoderLabel ? ` · ${encoderLabel}` : ''}`;
+        $('editor-task-fps').title = encoderLabel ? `Bộ mã hoá đang dùng: ${task.encoder}` : '';
         $('editor-task-progress').setAttribute('aria-valuenow', String(Number(percent.toFixed(1))));
         $('editor-task-progress').setAttribute('aria-valuetext', `${Math.round(percent)}% · ${detail || statuses[task?.status] || 'Chưa có tác vụ'}`);
         $('editor-task-fill').style.width = `${percent}%`; $('editor-task-panel').setAttribute('aria-busy', String(active));

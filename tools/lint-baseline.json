@@ -1,0 +1,498 @@
+{
+ "bandit": {
+  "app.py": {
+   "B105": 1,
+   "B110": 13,
+   "B310": 1
+  },
+  "vietsub/editor/capcut_tts.py": {
+   "B110": 1,
+   "B406": 1
+  },
+  "vietsub/editor/jobs.py": {
+   "B110": 3
+  },
+  "vietsub/editor/process.py": {
+   "B110": 1
+  },
+  "vietsub/redaction.py": {
+   "B108": 1
+  },
+  "vietsub/sources/browser.py": {
+   "B110": 2,
+   "B112": 2
+  },
+  "vietsub/sources/browser_capture.py": {
+   "B110": 7
+  },
+  "vietsub/sources/douyin.py": {
+   "B110": 5,
+   "B112": 1
+  },
+  "vietsub/sources/http_download.py": {
+   "B110": 4
+  },
+  "vietsub/uploader/adapters.py": {
+   "B110": 3
+  },
+  "vietsub/uploader/api.py": {
+   "B105": 1,
+   "B110": 2
+  },
+  "vietsub/uploader/browser.py": {
+   "B110": 4,
+   "B112": 1
+  },
+  "vietsub/uploader/queue.py": {
+   "B110": 1
+  },
+  "vietsub/uploader/youtube_api.py": {
+   "B105": 3,
+   "B106": 1,
+   "B110": 4
+  }
+ },
+ "ruff": {
+  "app.py": {
+   "BLE001": 42,
+   "F401": 1,
+   "FURB188": 2,
+   "I001": 3,
+   "PLW1510": 2,
+   "RUF007": 1,
+   "RUF059": 1,
+   "S110": 13,
+   "SIM102": 2,
+   "SIM115": 3,
+   "TRY004": 10,
+   "UP012": 1
+  },
+  "automate.py": {
+   "I001": 1
+  },
+  "tests/test_app.py": {
+   "F401": 2,
+   "I001": 1,
+   "PLW1510": 1,
+   "RUF012": 3,
+   "RUF015": 1,
+   "SIM117": 12,
+   "UP012": 2
+  },
+  "tests/test_audio_speed.py": {
+   "B023": 1,
+   "I001": 1,
+   "RUF007": 1,
+   "RUF059": 1
+  },
+  "tests/test_audit_wave_a1.py": {
+   "F401": 2,
+   "F841": 1,
+   "I001": 1,
+   "RUF059": 1,
+   "RUF100": 1,
+   "SIM117": 3
+  },
+  "tests/test_browser.py": {
+   "B023": 1,
+   "PLR1711": 1,
+   "RET501": 1,
+   "SIM117": 2
+  },
+  "tests/test_browser_lifecycle.py": {
+   "B023": 12,
+   "F401": 1,
+   "I001": 1,
+   "RUF012": 1,
+   "SIM117": 4
+  },
+  "tests/test_capcut_draft.py": {
+   "F401": 1,
+   "I001": 1,
+   "PLR1711": 1,
+   "RET501": 1
+  },
+  "tests/test_capcut_poll.py": {
+   "B023": 14,
+   "BLE001": 1,
+   "I001": 1
+  },
+  "tests/test_capcut_pool.py": {
+   "I001": 1,
+   "SIM117": 1
+  },
+  "tests/test_downloads.py": {
+   "F401": 1,
+   "I001": 2,
+   "RUF007": 1,
+   "RUF012": 3,
+   "RUF100": 1
+  },
+  "tests/test_editor.py": {
+   "F401": 3,
+   "I001": 2,
+   "RUF100": 1
+  },
+  "tests/test_editor_compat.py": {
+   "I001": 2,
+   "SIM117": 1
+  },
+  "tests/test_editor_filters.py": {
+   "C401": 2,
+   "I001": 1,
+   "PLW1510": 5,
+   "SIM117": 1
+  },
+  "tests/test_editor_render.py": {
+   "F401": 2,
+   "I001": 2,
+   "PLW1510": 1
+  },
+  "tests/test_editor_tts.py": {
+   "F401": 3,
+   "I001": 1,
+   "RUF007": 1,
+   "SIM117": 3
+  },
+  "tests/test_manifest.py": {
+   "F401": 1,
+   "I001": 1,
+   "RUF100": 1,
+   "SIM117": 2
+  },
+  "tests/test_phase3_1.py": {
+   "F401": 1,
+   "I001": 1,
+   "PLW1510": 4
+  },
+  "tests/test_phase3_2.py": {
+   "F401": 2,
+   "I001": 2,
+   "PLW1510": 1
+  },
+  "tests/test_release_contract.py": {
+   "RUF100": 1
+  },
+  "tests/test_security_phase1.py": {
+   "RUF059": 4,
+   "RUF100": 1,
+   "SIM117": 3
+  },
+  "tests/test_source_integration.py": {
+   "SIM117": 5
+  },
+  "tests/test_sources.py": {
+   "F401": 3,
+   "ISC004": 1,
+   "RUF100": 1
+  },
+  "tests/test_storage_publish.py": {
+   "I001": 1,
+   "RUF100": 1,
+   "SIM117": 1
+  },
+  "tests/test_tts_parallel.py": {
+   "I001": 3,
+   "RUF007": 2
+  },
+  "tests/test_tts_pitch_scope.py": {
+   "I001": 1
+  },
+  "tests/test_tts_progress.py": {
+   "B023": 3,
+   "I001": 3
+  },
+  "tests/test_uploader_adapters.py": {
+   "B023": 50,
+   "F841": 1,
+   "I001": 1,
+   "PLW1510": 1,
+   "RUF012": 1,
+   "RUF059": 1,
+   "SIM117": 1,
+   "UP031": 1
+  },
+  "tests/test_uploader_api.py": {
+   "F401": 3,
+   "I001": 3,
+   "RUF059": 2,
+   "UP017": 2
+  },
+  "tests/test_uploader_browser.py": {
+   "I001": 1,
+   "PLW1510": 1,
+   "SIM117": 4
+  },
+  "tests/test_uploader_phase2.py": {
+   "F401": 3,
+   "F841": 1,
+   "I001": 2,
+   "PLW1510": 1,
+   "SIM117": 1,
+   "UP017": 2
+  },
+  "tests/test_uploader_profiles.py": {
+   "BLE001": 1,
+   "I001": 1,
+   "PLW1510": 1,
+   "SIM117": 7
+  },
+  "tests/test_uploader_queue.py": {
+   "BLE001": 1,
+   "F401": 1,
+   "F841": 1,
+   "I001": 1,
+   "SIM117": 2,
+   "UP017": 2
+  },
+  "tests/test_v203_dom_playwright.py": {
+   "I001": 1,
+   "RUF100": 1
+  },
+  "tests/test_v203_regressions.py": {
+   "F401": 1,
+   "I001": 1,
+   "RUF059": 1,
+   "RUF100": 1
+  },
+  "tests/test_wave_a2_dom_playwright.py": {
+   "I001": 1,
+   "RUF100": 1
+  },
+  "tests/test_workbench.py": {
+   "BLE001": 1,
+   "I001": 1,
+   "RUF100": 1
+  },
+  "tools/benchmark_tts.py": {
+   "B023": 3,
+   "I001": 1
+  },
+  "tools/editor_live_smoke.py": {
+   "I001": 2
+  },
+  "tools/editor_portable_smoke.py": {
+   "I001": 1
+  },
+  "tools/make_release.py": {
+   "RUF100": 1
+  },
+  "tools/phase1_qa.py": {
+   "B023": 5,
+   "I001": 2
+  },
+  "tools/phase2_qa.py": {
+   "B023": 3,
+   "F401": 1,
+   "I001": 3
+  },
+  "tools/phase3_qa.py": {
+   "B023": 3,
+   "F401": 1,
+   "I001": 2,
+   "UP017": 1
+  },
+  "tools/run_desktop_checks.py": {
+   "I001": 1,
+   "PLW1510": 1
+  },
+  "tools/sign_release.py": {
+   "RUF100": 1
+  },
+  "tools/system_qa.py": {
+   "B023": 9,
+   "I001": 2
+  },
+  "tools/workbench_qa.py": {
+   "B023": 19,
+   "F841": 1,
+   "I001": 1,
+   "RUF059": 1,
+   "SIM114": 1
+  },
+  "vietsub/capcut_draft.py": {
+   "I001": 1
+  },
+  "vietsub/channel_presets.py": {
+   "I001": 1,
+   "RUF022": 1,
+   "SIM102": 1,
+   "TRY004": 5,
+   "UP017": 1
+  },
+  "vietsub/editor/alignment.py": {
+   "UP035": 1
+  },
+  "vietsub/editor/api.py": {
+   "B023": 18,
+   "BLE001": 2,
+   "F401": 3,
+   "I001": 1,
+   "TRY004": 1,
+   "UP012": 1
+  },
+  "vietsub/editor/capcut_tts.py": {
+   "BLE001": 3,
+   "F401": 1,
+   "I001": 2,
+   "S110": 1
+  },
+  "vietsub/editor/filters.py": {
+   "I001": 1,
+   "ISC004": 2,
+   "TRY004": 4
+  },
+  "vietsub/editor/jobs.py": {
+   "B023": 1,
+   "BLE001": 5,
+   "F401": 1,
+   "I001": 1,
+   "S110": 3
+  },
+  "vietsub/editor/process.py": {
+   "BLE001": 1,
+   "F401": 1,
+   "I001": 1,
+   "PLW1510": 1,
+   "S110": 1,
+   "UP022": 1
+  },
+  "vietsub/editor/providers.py": {
+   "I001": 1
+  },
+  "vietsub/editor/renderer.py": {
+   "I001": 2
+  },
+  "vietsub/editor/runtime.py": {
+   "BLE001": 1,
+   "F401": 1
+  },
+  "vietsub/editor/separation.py": {
+   "I001": 1
+  },
+  "vietsub/editor/subtitles.py": {
+   "I001": 1,
+   "PIE810": 1
+  },
+  "vietsub/editor/tts.py": {
+   "I001": 1,
+   "TRY004": 1
+  },
+  "vietsub/editor/tts_pipeline.py": {
+   "F401": 1,
+   "I001": 3
+  },
+  "vietsub/glossary.py": {
+   "I001": 1,
+   "RUF022": 1,
+   "SIM102": 1,
+   "TRY004": 3,
+   "UP017": 1
+  },
+  "vietsub/media_cache.py": {
+   "I001": 1
+  },
+  "vietsub/publish.py": {
+   "TRY004": 3
+  },
+  "vietsub/sources/browser.py": {
+   "BLE001": 4,
+   "S110": 2,
+   "S112": 2
+  },
+  "vietsub/sources/browser_capture.py": {
+   "BLE001": 12,
+   "FURB167": 1,
+   "S110": 7
+  },
+  "vietsub/sources/browser_lifecycle.py": {
+   "BLE001": 2,
+   "I001": 1
+  },
+  "vietsub/sources/cookies.py": {
+   "TRY004": 1
+  },
+  "vietsub/sources/douyin.py": {
+   "BLE001": 13,
+   "FURB167": 2,
+   "I001": 1,
+   "S110": 5,
+   "S112": 1,
+   "TRY004": 1
+  },
+  "vietsub/sources/http_download.py": {
+   "BLE001": 5,
+   "S110": 4
+  },
+  "vietsub/sources/sessions.py": {
+   "I001": 1
+  },
+  "vietsub/sources/web.py": {
+   "I001": 1,
+   "TRY004": 1
+  },
+  "vietsub/sources/ytdlp_source.py": {
+   "PLW1510": 1
+  },
+  "vietsub/srt_utils.py": {
+   "I001": 1,
+   "RUF022": 1,
+   "TRY004": 4
+  },
+  "vietsub/updater.py": {
+   "TRY004": 2
+  },
+  "vietsub/uploader/adapters.py": {
+   "B023": 6,
+   "BLE001": 11,
+   "I001": 1,
+   "RUF022": 1,
+   "RUF059": 1,
+   "S110": 3
+  },
+  "vietsub/uploader/api.py": {
+   "BLE001": 7,
+   "C401": 1,
+   "F401": 2,
+   "FURB162": 1,
+   "I001": 3,
+   "RUF059": 1,
+   "S110": 2,
+   "SIM102": 1,
+   "TRY004": 1,
+   "UP012": 3
+  },
+  "vietsub/uploader/browser.py": {
+   "BLE001": 20,
+   "F401": 1,
+   "I001": 1,
+   "S110": 4,
+   "S112": 1
+  },
+  "vietsub/uploader/profiles.py": {
+   "I001": 1,
+   "SIM117": 1,
+   "TRY004": 4,
+   "UP017": 1
+  },
+  "vietsub/uploader/queue.py": {
+   "BLE001": 3,
+   "F401": 1,
+   "FURB162": 1,
+   "I001": 1,
+   "S110": 1,
+   "SIM102": 1,
+   "TRY004": 1
+  },
+  "vietsub/uploader/selector_store.py": {
+   "TRY004": 3
+  },
+  "vietsub/uploader/youtube_api.py": {
+   "BLE001": 7,
+   "I001": 1,
+   "S110": 4,
+   "TRY004": 2,
+   "UP017": 1
+  }
+ }
+}

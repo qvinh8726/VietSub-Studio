@@ -645,7 +645,7 @@ class CapCutClient:
         trace = uuid.uuid4().hex
         headers = {"content-type": "application/json", "appvr": device["appvr"], "ch": device["channel"],
                    "device-time": timestamp, "lan": device["lan"], "loc": device["loc"], "pf": device["pf"],
-                   "sign-ver": "1", "tdid": device["tdid"], "x-ss-stub": hashlib.md5(raw).hexdigest(),
+                   "sign-ver": "1", "tdid": device["tdid"], "x-ss-stub": hashlib.md5(raw, usedforsecurity=False).hexdigest(),
                    "x-ss-dp": device["aid"], "x-khronos": timestamp, "x-tt-trace-id": f"00-{trace}-{trace[:16]}-01",
                    "user-agent": "Cronet/TTNetVersion:1d7cc3b1 2025-07-16 QuicVersion:52c2b40d 2025-04-03",
                    "accept-encoding": "identity", "store-country-code": device["loc"].lower(),
@@ -653,7 +653,7 @@ class CapCutClient:
                    "app-sdk-version": device["appvr"], "appid": device["aid"]}
         # Exact observed upstream header formula; not the separate payload sign.
         material = f"9e2c|{path[-7:]}|3|{device['appvr']}|{timestamp}|{device['tdid']}|11ac"
-        headers["sign"] = hashlib.md5(material.encode("utf-8")).hexdigest()
+        headers["sign"] = hashlib.md5(material.encode("utf-8"), usedforsecurity=False).hexdigest()
         headers.update(self.headers)
         return Request(url, data=raw, headers=headers, method="POST")
 

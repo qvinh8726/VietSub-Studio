@@ -166,7 +166,7 @@ Có thể tái lập bằng [script benchmark](<tools/benchmark_tts.py>): `pytho
 |---|---|---|
 | **Windows 10/11 x64** | Ứng dụng desktop/portable | Các tích hợp hiện tại tập trung Windows; không công bố hỗ trợ macOS/Linux |
 | **WebView2 Runtime** | Cửa sổ desktop native | Cài [runtime chính thức của Microsoft](<https://developer.microsoft.com/microsoft-edge/webview2/>) nếu máy thiếu; chế độ browser có thể dùng để chẩn đoán |
-| **VideOCR CLI** | OCR chữ trong video | Mặc định app tìm `C:\Program Files\VideOCR\videocr-cli.exe`; cài và cấu hình theo hướng dẫn của VideOCR |
+| **VideOCR CLI** | OCR chữ trong video | App tự dò `videocr-cli.exe` ở các nơi cài thông dụng (mặc định `C:\Program Files\VideOCR`); nếu cài chỗ khác, chọn thư mục ở **Thiết lập > Thư mục VideOCR**. Cài và cấu hình theo hướng dẫn của VideOCR |
 | **FFmpeg và FFprobe trong PATH** | Auto Edit, TTS alignment, extract/render; nên có cho OCR video dài | FFmpeg cần filter/encoder liên quan như ASS/libass và libx264. Không đóng gói trong portable hiện tại |
 | **Chrome / Edge / Chromium phù hợp** | Notebook, nguồn tải cần browser, Publish Hub | Cài trình duyệt và chọn đường dẫn trong Thiết lập khi cần; dùng profile riêng của app |
 | **Gemini Notebook + Google login** hoặc **API dịch** | Dịch SRT và tạo metadata AI | Notebook URL dạng `https://gemini.google.com/notebook/<id>`; API cần Base URL/model/key hợp lệ |
@@ -437,7 +437,7 @@ Core có thể xử lý file local bằng các công cụ đã cài; dịch onli
 
 ### Thiếu VideOCR hoặc FFmpeg thì làm gì?
 
-Kiểm tra đường dẫn VideOCR mặc định và mở thử CLI theo tài liệu của nó. Với FFmpeg, chạy `ffmpeg -version` và `ffprobe -version` trong terminal, rồi mở lại app sau khi sửa PATH. Auto Edit và TTS alignment cần cả hai. GPU không có NVENC vẫn có thể dùng libx264 CPU.
+Mở **Thiết lập > Thư mục VideOCR**: dòng trạng thái cho biết app đang dùng `videocr-cli.exe` nào. Nếu VideOCR cài ở nơi khác, bấm **Chọn thư mục…**; sau đó mở thử CLI theo tài liệu của nó. Với FFmpeg, chạy `ffmpeg -version` và `ffprobe -version` trong terminal, rồi mở lại app sau khi sửa PATH. Auto Edit và TTS alignment cần cả hai. GPU không có NVENC vẫn có thể dùng libx264 CPU.
 
 ### YouTube báo thiếu JavaScript runtime?
 

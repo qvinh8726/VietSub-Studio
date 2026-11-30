@@ -241,6 +241,17 @@ class ReleaseMetadataTests(unittest.TestCase):
         self.assertEqual(versions, sorted(versions, reverse=True), "newest release must come first")
         self.assertEqual(len(versions), len(set(versions)), "a version is listed twice")
 
+    def test_the_bundled_guide_is_vietnamese_utf8_that_every_notepad_can_read(self):
+        raw = (REPO_ROOT / "HUONG_DAN_SU_DUNG.txt").read_bytes()
+        # Without the BOM, Notepad before Windows 10 1903 opens the file as ANSI and garbles it.
+        self.assertTrue(raw.startswith(b"\xef\xbb\xbf"), "the guide must keep its UTF-8 BOM")
+        text = raw.decode("utf-8-sig")
+        self.assertNotIn("\r", text)
+        self.assertNotIn("\ufeff", text)
+        self.assertTrue(text.startswith(f"VIETSUB STUDIO v{app.APP_VERSION} "))
+        for heading in ("1. CHẠY APP", "3. THIẾT LẬP LẦN ĐẦU", "6. QUYỀN RIÊNG TƯ"):
+            self.assertIn(heading, text)
+
     def test_embedded_release_public_keys_match_key_id_contract(self):
         self.assertTrue(
             app.app_updater.RELEASE_PUBLIC_KEYS,

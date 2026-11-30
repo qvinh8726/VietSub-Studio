@@ -118,6 +118,40 @@ class GraphTests(unittest.TestCase):
         self.assertIn("boxblur=luma_radius=9", graph)
         self.assertIn("crop={width}:{height}:{x}:{y}".format(**pixel_crop(CROP, 320, 180, 2)), graph)
 
+    def test_vertical_background_blurs_on_a_reduced_copy(self):
+        """The cover blur is a low-pass filter: compute it small, then scale back up."""
+        def background(dims, **changes):
+            graph = build_video_graph(*dims, _opts(reframe="vertical", output_height=1920, **changes))["filter_complex"]
+            return next(part for part in graph.split(";") if part.endswith("[bg]"))
+
+        default = background((1920, 1080))
+        self.assertTrue(default.startswith("[bgsource]crop=608:1080:(iw-ow)/2:(ih-oh)/2,"), default)
+        self.assertIn("scale=270:480:flags=bilinear,setsar=1,"
+                      "boxblur=luma_radius=2:luma_power=2:chroma_radius=2:chroma_power=2,"
+                      "scale=1080:1920:flags=bilinear,setsar=1[bg]", default)
+        # The reduction follows the strength: 1/4 from radius 4, 1/2 from radius 2, else full size.
+        self.assertIn("scale=270:480:flags=bilinear,setsar=1,boxblur=luma_radius=10:", background((1920, 1080), blur_strength=40))
+        self.assertIn("scale=540:960:flags=bilinear,setsar=1,boxblur=luma_radius=2:", background((1920, 1080), blur_strength=3))
+        weak = background((1920, 1080), blur_strength=1)
+        self.assertIn("scale=1080:1920:flags=bicubic,setsar=1,boxblur=luma_radius=1:", weak)
+        self.assertEqual(weak.count("scale="), 1)
+        # Every variant ends on the exact output canvas, so the overlay geometry is unchanged.
+        for dims in [(1920, 1080), (720, 1280), (4096, 2160), (99, 333)]:
+            for requested in [32, 319, 720, 1280, 1920]:
+                for strength in [1, 2, 3, 4, 8, 40]:
+                    with self.subTest(dims=dims, requested=requested, strength=strength):
+                        result = build_video_graph(*dims, _opts(reframe="vertical", output_height=requested,
+                                                                blur_strength=strength))
+                        chain = next(part for part in result["filter_complex"].split(";") if part.endswith("[bg]"))
+                        canvas = f"scale={result['width']}:{result['height']}:flags="
+                        self.assertEqual(chain.count(canvas), 1)
+                        self.assertTrue(chain.endswith(",setsar=1[bg]") or "flags=bicubic,setsar=1,boxblur=" in chain)
+                        blurred = re.findall(r"scale=(\d+):(\d+):flags=\w+,setsar=1,boxblur=luma_radius=(\d+)", chain)
+                        self.assertEqual(len(blurred), 1)
+                        width, height, radius = (int(value) for value in blurred[0])
+                        self.assertLessEqual(radius, min(width, height) // 2)
+                        self.assertEqual((width % 2, height % 2), (0, 0))
+
     def test_validation_rejects_expression_and_label_injection(self):
         bad = [("mask_mode", "none;movie=evil"), ("solid_color", "red:enable=1"),
                ("text_color", "#fff"), ("back_color", "#000000\n"), ("blur_strength", "8"),
