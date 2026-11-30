@@ -35,6 +35,7 @@ from vietsub import manifest as project_manifest
 from vietsub import srt_utils
 from vietsub import updater as app_updater
 from vietsub.core import fsio
+from vietsub.core.cache import TtlCache
 from vietsub.services.ocr import videocr as ocr_videocr
 from vietsub.services.translate import prompts as translate_prompts
 from vietsub.services.translate import chunking as translate_chunking
@@ -5498,6 +5499,43 @@ def job_disk_bytes(job, keep_srt=True):
         return 0
 
 
+# A queue snapshot used to walk the files of every job on every change: about 0.5 s
+# for 500 jobs. Finished jobs now reuse their sizes while their files look unchanged.
+# The time limit covers what the key cannot see, such as hard-link counts.
+DISK_USAGE_CACHE = TtlCache(30.0)
+DISK_USAGE_PATH_KEYS = (*storage.VIDEO_KEYS, "raw_srt", "translated_srt")
+
+
+def job_disk_cache_key(job):
+    """What the cached sizes of a finished job depend on: its recorded files (size and
+    modification time) and the folders that hold them (adding, removing or renaming an
+    entry changes a folder's modification time)."""
+    result = job.get("result") if isinstance(job.get("result"), dict) else {}
+    values = (job.get("source_video"), *(result.get(key) for key in DISK_USAGE_PATH_KEYS))
+    paths = sorted({value for value in values if isinstance(value, str) and value})
+    fingerprint = []
+    for path in (*paths, *sorted({os.path.dirname(path) for path in paths})):
+        try:
+            info = os.stat(path, follow_symlinks=False)
+            fingerprint.append((path, info.st_size, info.st_mtime_ns))
+        except OSError:
+            fingerprint.append((path, None, None))
+    return (job.get("id"), job.get("status"), job.get("finished_at"), tuple(fingerprint))
+
+
+def job_disk_sizes(job):
+    """(bytes freed when keeping the SRTs, bytes freed when deleting them too) for the queue view.
+
+    Deleting recomputes from the disk; these numbers are only what the list shows.
+    """
+    def measure():
+        return job_disk_bytes(job), job_disk_bytes(job, keep_srt=False)
+
+    if job.get("status") not in {"success", "error", "cancelled"}:
+        return measure()                  # a running job's files change all the time
+    return DISK_USAGE_CACHE.get_or_compute(job_disk_cache_key(job), measure)
+
+
 def _reserve_pipeline_job(job_id, paths=()):
     if not job_id:
         return
@@ -5617,6 +5655,7 @@ def bulk_delete_jobs(ids, *, delete_files=False, keep_srt=True, dry_run=False):
         file_errors = []
         if items:
             freed_bytes, file_errors = storage.delete_inventory(items)
+            DISK_USAGE_CACHE.clear()
         failed_paths = {entry["path"] for entry in file_errors}
         for job in selected:
             job_id = job["id"]
@@ -5671,8 +5710,7 @@ def serialize_job(job):
         and bool(job.get("result_ready"))
         and project_files_present(serialized.get("result"))
     )
-    serialized["disk_bytes"] = job_disk_bytes(job)
-    serialized["disk_bytes_with_srt"] = job_disk_bytes(job, keep_srt=False)
+    serialized["disk_bytes"], serialized["disk_bytes_with_srt"] = job_disk_sizes(job)
     return serialized
 
 
@@ -6457,6 +6495,7 @@ def auto_cleanup_source_video(project, config):
         paths = storage.video_paths({"result": project}) - protected
         items = storage.inventory(paths)
         freed, errors = storage.delete_inventory(items)
+        DISK_USAGE_CACHE.clear()
         project["source_video_deleted"] = not os.path.isfile(project["video"])
         project["source_cleanup_bytes"] = freed
         project["source_cleanup_errors"] = errors

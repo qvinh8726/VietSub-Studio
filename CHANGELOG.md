@@ -4,6 +4,10 @@ All notable changes to VietSub Studio are documented here.
 
 ## [Unreleased]
 
+### Hiệu năng
+
+- Hàng đợi VietSub không còn kiểm kê lại file của mọi job mỗi lần thay đổi: dung lượng của job đã kết thúc được dùng lại khi file không đổi. Với 500 job, mỗi lần chụp hàng đợi giảm từ khoảng 0,49 giây xuống 0,02 giây.
+
 ### Auto Edit
 
 - Lịch sử tác vụ Auto Edit được ghi bền vào `jobs.sqlite3` trong thư mục cấu hình. Tác vụ đang chạy lúc app bị đóng được ghi nhận là "bị gián đoạn" ở lần mở sau. API mới `GET /api/editor/history` trả danh sách tác vụ gần đây (không kèm đường dẫn file); giao diện cho danh sách này sẽ có ở bản sau.

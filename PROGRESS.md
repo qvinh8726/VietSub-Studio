@@ -216,7 +216,7 @@ Nhánh PR: `upgrade/v3-phase2`, xếp chồng lên `upgrade/v3-phase1`. Nguyên 
 | 7 | Tách các hàm hạng F theo pha; `options.normalize` theo schema khai báo | Chưa làm |
 | 8 | `vietsub/api/`: blueprint theo workspace và kiểm tra schema | Chưa làm |
 | 9 | `JobEngine` SQLite WAL, tự di chuyển dữ liệu JSON cũ, khoá theo nhóm tài nguyên | Một phần: có `JobStore`, `ResourceLocks` và lịch sử Auto Edit bền; hàng đợi VietSub và Publish Hub vẫn dùng JSON |
-| 10 | Kênh SSE, tiến độ thật và ETA, phân trang hàng đợi, dung lượng đĩa tính lười | Chưa làm |
+| 10 | Kênh SSE, tiến độ thật và ETA, phân trang hàng đợi, dung lượng đĩa tính lười | Một phần: đã có cache dung lượng đĩa; SSE, ETA và phân trang chưa làm |
 | 11 | Chuẩn kiểm thử: ngưỡng coverage, test hợp đồng cho nhánh 0%, ruff + pyright nghiêm ngặt | Một phần: có ngưỡng coverage, pyright strict và test FFmpeg thật; chưa có fixture HTTP/CDP ghi lại |
 
 ### GĐ2 Task 1 — `vietsub/core/fsio.py`
@@ -311,3 +311,12 @@ Nhánh PR: `upgrade/v3-phase2`, xếp chồng lên `upgrade/v3-phase1`. Nguyên 
 - Test: 945 test Python đạt (bỏ qua 7), 228 test Node đạt, cổng lint đạt, pyright 0 lỗi.
 - **Chưa làm:** test hợp đồng bằng fixture HTTP/CDP ghi lại cho `translate_srt_via_gemini_edge` và `download_via_browser_capture`. Fixture loại này phải được ghi từ phiên thật đã đăng nhập Gemini và nền tảng video trên máy của người bảo trì; tôi không tự tạo dữ liệu "ghi lại" giả.
 - **[CHƯA KIỂM CHỨNG]** hai bước CI mới (`coverage report`, `pyright`) trên runner GitHub; sẽ thấy kết quả khi PR Giai đoạn 2 chạy CI.
+
+### GĐ2 Task 10 (một phần) — Cache dung lượng đĩa cho hàng đợi
+
+- Vấn đề đã đo ở báo cáo phân tích (D5): mỗi lần hàng đợi thay đổi, `queue_snapshot()` kiểm kê file của mọi job (2 lần tính dung lượng mỗi job).
+- Mới: `vietsub/core/cache.py` (`TtlCache`, có kiểm tra kiểu strict) và `job_disk_sizes()` trong `app.py`. Job đã kết thúc dùng lại dung lượng đã tính trong tối đa 30 giây, với khoá cache gồm kích thước và thời điểm sửa của từng file đã ghi nhận cùng thời điểm sửa của thư mục chứa chúng. File bị xoá, bị ghi đè hay có file tạm mới xuất hiện thì được tính lại ngay. Job đang chạy không bao giờ dùng cache. Hai luồng xoá của app (xoá hàng loạt, dọn video nguồn) xoá sạch cache. Thao tác xoá vẫn tính lại từ đĩa, nên con số trong cache chỉ ảnh hưởng phần hiển thị.
+- Đo trên 500 job giả có file thật (cùng dữ liệu, trước và sau): lần chụp tiếp theo từ 487 ms còn 22 ms (trung vị 7 lần, nhanh khoảng 22 lần); lần chụp đầu tiên 467 ms → 526 ms (chậm hơn một chút vì tính thêm khoá cache); tổng dung lượng trả về giống nhau; xoá một video thì con số của job đó đổi ngay.
+- Giới hạn đã biết: thay đổi mà khoá không nhìn thấy (số hard link bị đổi từ bên ngoài, ổ exFAT không cập nhật thời điểm sửa thư mục) được hiển thị chậm tối đa 30 giây.
+- Test: mới `tests/test_core_cache.py` (6) và `tests/test_queue_disk_cache.py` (6). 957 test Python đạt (bỏ qua 7), 228 test Node đạt, cổng lint và pyright đạt.
+- **Chưa làm** trong Task 10: kênh SSE thay polling, tiến độ thật kèm ETA, log JSON có cấu trúc, phân trang hàng đợi. Phân trang và SSE đòi hỏi sửa cả giao diện hàng đợi (`static/app.js`), nên sẽ làm cùng phần giao diện hàng đợi của Giai đoạn 3.
