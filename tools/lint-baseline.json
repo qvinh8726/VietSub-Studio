@@ -59,11 +59,10 @@
    "FURB188": 2,
    "I001": 3,
    "PLW1510": 2,
-   "RUF059": 1,
    "S110": 13,
    "SIM102": 2,
    "SIM115": 3,
-   "TRY004": 10,
+   "TRY004": 7,
    "UP012": 1
   },
   "automate.py": {
@@ -401,6 +400,15 @@
   },
   "vietsub/publish.py": {
    "TRY004": 3
+  },
+  "vietsub/services/ocr/videocr.py": {
+   "TRY004": 2
+  },
+  "vietsub/services/translate/chunking.py": {
+   "RUF059": 1
+  },
+  "vietsub/services/translate/prompts.py": {
+   "TRY004": 1
   },
   "vietsub/sources/browser.py": {
    "BLE001": 4,

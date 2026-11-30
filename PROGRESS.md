@@ -212,7 +212,7 @@ Nhánh PR: `upgrade/v3-phase2`, xếp chồng lên `upgrade/v3-phase1`. Nguyên 
 | 3 | Chuyển `manifest`, `storage`, `redaction`, `srt_utils` vào `vietsub/core/` | Xong |
 | 4 | `AppContext`: `EditorAPI`, `UploaderAPI` không còn nhận module `app`; bỏ `globals().get` | Xong |
 | 5 | `vietsub/desktop/`: `platform_win`, `SecretStore`, token qua `js_api`, updater | Xong |
-| 6 | `vietsub/services/`: tách OCR và dịch khỏi `app.py` | Chưa làm |
+| 6 | `vietsub/services/`: tách OCR và dịch khỏi `app.py` | Một phần: đã tách phần thuần; phần điều phối có trạng thái còn trong `app.py` |
 | 7 | Tách các hàm hạng F theo pha; `options.normalize` theo schema khai báo | Chưa làm |
 | 8 | `vietsub/api/`: blueprint theo workspace và kiểm tra schema | Chưa làm |
 | 9 | `JobEngine` SQLite WAL, tự di chuyển dữ liệu JSON cũ, khoá theo nhóm tài nguyên | Chưa làm |
@@ -269,3 +269,15 @@ Nhánh PR: `upgrade/v3-phase2`, xếp chồng lên `upgrade/v3-phase1`. Nguyên 
 - Test: mới `tests/test_desktop_secrets.py` (6), `tests/test_desktop_token.py` (3), `tests/frontend/api-token.test.mjs` (4). 910 test Python đạt (bỏ qua 7), 228 test Node đạt, cổng lint đạt.
 - Còn lại cho Giai đoạn 4: chuyển các phần Windows khác của `app.py` (bảng TCP, dòng lệnh tiến trình, thu nhỏ cửa sổ, shortcut, thư mục hệ thống) vào `platform_win.py`.
 - **[CHƯA KIỂM CHỨNG]** bản EXE đóng gói ở chế độ cửa sổ với token qua cầu nối (mới thử khi chạy từ mã nguồn).
+
+### GĐ2 Task 6 — `vietsub/services/`: tách phần thuần của dịch và OCR khỏi `app.py`
+
+- Mới: gói `vietsub/services/` (được import `vietsub.core`, không import Flask hay tầng desktop).
+  - `services/translate/validation.py`: các kiểm tra và sửa bản dịch (`validate_translation_language`, `validate_translated_srt`, `normalize_translated_srt`, `extract_api_translated_srt`, `extract_gemini_translated_srt`, `translation_language_stats`) cùng 4 mẫu regex ngôn ngữ.
+  - `services/translate/chunking.py`: `split_srt_for_translation` và 4 hằng số chia đoạn.
+  - `services/translate/prompts.py`: hướng dẫn dịch mặc định, `validate_translation_instructions`, các hàm dựng prompt.
+  - `services/ocr/videocr.py`: kiểm tra tuỳ chọn OCR, tính vùng crop, bộ lọc chuẩn hoá, thời hạn chạy VideOCR.
+- 37 tên (hàm và hằng) được chuyển **nguyên văn** bằng một script kiểm tra trước khi chuyển: hàm phải là hàm thuần (chỉ dùng thư viện, hằng số và các hàm cùng cụm), và không được gọi nội bộ một tên mà test đang patch trên `app`. `app.py` giữ mọi tên cũ dưới dạng bí danh, nên 649 chỗ patch `app.*` và mọi nơi gọi cũ không đổi. Heuristic `validate_translation_language` không bị sửa một dòng.
+- `app.py`: 9.169 → 8.638 dòng (so với 9.348 dòng ở v2.1.0).
+- Chưa tách được ở task này: phần điều phối có trạng thái (`run_videocr`, `execute_videocr_command`, `transcode_videocr_chunk`, `translate_srt_via_api`, `translate_api_chunk`, `translate_srt_via_gemini_edge`, `translate_gemini_chunk`). Chúng gọi `log_to_app`, `check_cancel_requested`, sổ đăng ký tiến trình và các hàm trình duyệt mà test đang patch trên `app`, nên phải chuyển cùng lúc với việc đổi các test đó sang patch qua context. `vietsub/publish.py` vì vậy vẫn nhận module chủ.
+- Test: mới `tests/test_services_layout.py` (3 test, gồm kiểm tra quy tắc phân tầng: `core` không import tầng trên, `services` không import Flask hay desktop). 913 test Python đạt (bỏ qua 7), 228 test Node đạt, cổng lint đạt.

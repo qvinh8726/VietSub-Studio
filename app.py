@@ -35,6 +35,10 @@ from vietsub import manifest as project_manifest
 from vietsub import srt_utils
 from vietsub import updater as app_updater
 from vietsub.core import fsio
+from vietsub.services.ocr import videocr as ocr_videocr
+from vietsub.services.translate import prompts as translate_prompts
+from vietsub.services.translate import chunking as translate_chunking
+from vietsub.services.translate import validation as translate_validation
 from vietsub.core.context import LateBoundContext
 from vietsub.desktop import secrets as desktop_secrets
 from vietsub.sources import browser as browser_source
@@ -125,20 +129,19 @@ LOG_PATH = os.path.join(CONFIG_DIR, "vietsub-studio.log")
 DOWNLOAD_DIR_OVERRIDE = os.environ.get("VIETSUB_STUDIO_DOWNLOAD_DIR", "").strip()
 DOWNLOAD_CACHE_DIRNAME = ".vietsub-downloads"
 
-SUPPORTED_OCR_LANGS = {"ch", "en", "ja", "ko", "vi"}
-SUPPORTED_OCR_MODEL_MODES = {"auto", "fast", "accurate"}
-MAX_OCR_FRAMES_TO_SKIP = 10
+SUPPORTED_OCR_LANGS = ocr_videocr.SUPPORTED_OCR_LANGS
+SUPPORTED_OCR_MODEL_MODES = ocr_videocr.SUPPORTED_OCR_MODEL_MODES
+MAX_OCR_FRAMES_TO_SKIP = ocr_videocr.MAX_OCR_FRAMES_TO_SKIP
 VIDEOCR_CHUNK_SECONDS = 10 * 60
 VIDEOCR_CHUNK_THRESHOLD_SECONDS = 45 * 60
-# Minimum wall-clock limit for one VideOCR process; longer spans get more time.
-VIDEOCR_PROCESS_TIMEOUT_SECONDS = 30 * 60
-VIDEOCR_UNKNOWN_SPAN_TIMEOUT_SECONDS = 4 * 60 * 60
+VIDEOCR_PROCESS_TIMEOUT_SECONDS = ocr_videocr.VIDEOCR_PROCESS_TIMEOUT_SECONDS
+VIDEOCR_UNKNOWN_SPAN_TIMEOUT_SECONDS = ocr_videocr.VIDEOCR_UNKNOWN_SPAN_TIMEOUT_SECONDS
 VIDEOCR_TRANSCODE_TIMEOUT_SECONDS = 15 * 60
 PROCESS_FAILURE_TAIL_LINES = 20
-TRANSLATION_CHUNK_THRESHOLD_SECONDS = 45 * 60
-TRANSLATION_CHUNK_TARGET_SECONDS = 30 * 60
-TRANSLATION_CHUNK_MAX_BLOCKS = 400
-TRANSLATION_CHUNK_MAX_CHARS = 24_000
+TRANSLATION_CHUNK_THRESHOLD_SECONDS = translate_chunking.TRANSLATION_CHUNK_THRESHOLD_SECONDS
+TRANSLATION_CHUNK_TARGET_SECONDS = translate_chunking.TRANSLATION_CHUNK_TARGET_SECONDS
+TRANSLATION_CHUNK_MAX_BLOCKS = translate_chunking.TRANSLATION_CHUNK_MAX_BLOCKS
+TRANSLATION_CHUNK_MAX_CHARS = translate_chunking.TRANSLATION_CHUNK_MAX_CHARS
 # Socket timeout for each read; the whole request also has an overall deadline.
 TRANSLATION_API_TIMEOUT_SECONDS = 180
 TRANSLATION_API_REQUEST_DEADLINE_SECONDS = 30 * 60
@@ -146,7 +149,7 @@ TRANSLATION_API_MAX_ATTEMPTS = 3
 TRANSLATION_API_RETRY_DELAYS = (2, 4, 8)
 TRANSLATION_API_MAX_RETRY_AFTER_SECONDS = 120
 TRANSLATION_API_MAX_RESPONSE_BYTES = 16 * 1024 * 1024
-MAX_TRANSLATION_INSTRUCTIONS_CHARS = 16_000
+MAX_TRANSLATION_INSTRUCTIONS_CHARS = translate_prompts.MAX_TRANSLATION_INSTRUCTIONS_CHARS
 TRANSLATION_PROMPT_VERSION = "vi-v5-source-language"
 SUPPORTED_TRANSLATION_PROVIDERS = {"notebook", "deepseek", "openrouter", "custom"}
 TRANSLATION_PROVIDER_PRESETS = {
@@ -695,32 +698,13 @@ def validate_translation_api_key(value, allow_empty=True):
     return normalized
 
 
-def validate_ocr_lang(value):
-    if not isinstance(value, str) or value not in SUPPORTED_OCR_LANGS:
-        raise ValueError("Ngôn ngữ OCR này chưa được hỗ trợ.")
-    return value
+validate_ocr_lang = ocr_videocr.validate_ocr_lang
 
 
-def validate_ocr_model_mode(value):
-    if value in (None, ""):
-        return "auto"
-    if not isinstance(value, str) or value not in SUPPORTED_OCR_MODEL_MODES:
-        raise ValueError("Chế độ model OCR không hợp lệ.")
-    return value
+validate_ocr_model_mode = ocr_videocr.validate_ocr_model_mode
 
 
-def validate_ocr_frames_to_skip(value):
-    if value in (None, ""):
-        return None
-    if isinstance(value, bool):
-        raise ValueError("Số khung hình bỏ qua phải là số nguyên.")
-    try:
-        number = int(value)
-    except (TypeError, ValueError):
-        raise ValueError("Số khung hình bỏ qua phải là số nguyên.")
-    if not 0 <= number <= MAX_OCR_FRAMES_TO_SKIP:
-        raise ValueError(f"Số khung hình bỏ qua phải từ 0 đến {MAX_OCR_FRAMES_TO_SKIP}.")
-    return number
+validate_ocr_frames_to_skip = ocr_videocr.validate_ocr_frames_to_skip
 
 
 def validate_output_dir(value):
@@ -734,24 +718,7 @@ def validate_output_dir(value):
     return os.path.abspath(expanded)
 
 
-def validate_crop_coords(value, allow_none=True):
-    if value is None and allow_none:
-        return None
-    if not isinstance(value, dict):
-        raise ValueError("Vùng OCR không hợp lệ.")
-    required = ("crop_x", "crop_y", "crop_width", "crop_height")
-    try:
-        coords = {key: round(float(value[key]), 6) for key in required}
-    except (KeyError, TypeError, ValueError):
-        raise ValueError("Vùng OCR phải có đủ tọa độ x, y, rộng và cao.")
-    if not (
-        0 <= coords["crop_x"] < 1
-        and 0 <= coords["crop_y"] < 1
-        and 0 < coords["crop_width"] <= 1 - coords["crop_x"] + 1e-6
-        and 0 < coords["crop_height"] <= 1 - coords["crop_y"] + 1e-6
-    ):
-        raise ValueError("Vùng OCR phải nằm hoàn toàn bên trong khung video.")
-    return coords
+validate_crop_coords = ocr_videocr.validate_crop_coords
 
 
 def validate_video_resolution(value, allow_none=True):
@@ -2897,9 +2864,7 @@ def read_videocr_gui_settings():
     return settings
 
 
-def videocr_ini_flag(settings, key, default="true"):
-    value = str(settings.get(key, default)).strip().lower()
-    return value if value in {"true", "false"} else default
+videocr_ini_flag = ocr_videocr.videocr_ini_flag
 
 
 def get_videocr_crop_coords():
@@ -3065,56 +3030,16 @@ def get_video_duration_seconds(video_path):
         return None
 
 
-def format_videocr_time(seconds):
-    total_seconds = max(0, int(seconds))
-    hours, remainder = divmod(total_seconds, 3600)
-    minutes, secs = divmod(remainder, 60)
-    return f"{hours:02d}:{minutes:02d}:{secs:02d}"
+format_videocr_time = ocr_videocr.format_videocr_time
 
 
 format_srt_timestamp = srt_utils.format_timestamp_clamped
 
 
-def align_crop_for_h264(pixel_crop, resolution):
-    if not pixel_crop or not resolution:
-        return None
-    crop_x, crop_y, crop_width, crop_height = pixel_crop
-    frame_width, frame_height = resolution
-    left = max(0, crop_x - (crop_x % 2))
-    top = max(0, crop_y - (crop_y % 2))
-    right = min(frame_width, crop_x + crop_width)
-    bottom = min(frame_height, crop_y + crop_height)
-    right -= right % 2
-    bottom -= bottom % 2
-    if right - left < 2 or bottom - top < 2:
-        return None
-    return left, top, right - left, bottom - top
+align_crop_for_h264 = ocr_videocr.align_crop_for_h264
 
 
-def build_videocr_normalization_filter(normalized_crop, pixel_crop, resolution):
-    if normalized_crop and pixel_crop and resolution:
-        target_crop = align_crop_for_h264(pixel_crop, resolution)
-        if target_crop:
-            _, _, target_width, target_height = target_crop
-            crop_x = normalized_crop["crop_x"]
-            crop_y = normalized_crop["crop_y"]
-            crop_width = normalized_crop["crop_width"]
-            crop_height = normalized_crop["crop_height"]
-            return (
-                f"crop=w='max(2,trunc(iw*{crop_width:.9f}/2)*2)'"
-                f":h='max(2,trunc(ih*{crop_height:.9f}/2)*2)'"
-                f":x='trunc(iw*{crop_x:.9f}/2)*2'"
-                f":y='trunc(ih*{crop_y:.9f}/2)*2',"
-                f"scale={target_width}:{target_height}:flags=bilinear,setsar=1"
-            )
-    if resolution:
-        target_width = resolution[0] - (resolution[0] % 2)
-        target_height = resolution[1] - (resolution[1] % 2)
-        return (
-            f"scale={target_width}:{target_height}:force_original_aspect_ratio=decrease:flags=bilinear,"
-            f"pad={target_width}:{target_height}:(ow-iw)/2:(oh-ih)/2,setsar=1"
-        )
-    return ""
+build_videocr_normalization_filter = ocr_videocr.build_videocr_normalization_filter
 
 
 def build_videocr_command(
@@ -3222,19 +3147,7 @@ def videocr_settings_fields(config):
     }
 
 
-def videocr_timeout_seconds(span_seconds):
-    """Wall-clock limit for one VideOCR run that scans span_seconds of video.
-
-    CPU-only machines OCR slower than real time, so the limit grows with the span
-    (3x plus 10 minutes of model start-up) and never drops below 30 minutes.
-    """
-    try:
-        span = float(span_seconds)
-    except (TypeError, ValueError):
-        span = 0.0
-    if not math.isfinite(span) or span <= 0:
-        return VIDEOCR_UNKNOWN_SPAN_TIMEOUT_SECONDS
-    return max(VIDEOCR_PROCESS_TIMEOUT_SECONDS, math.ceil(span * 3) + 600)
+videocr_timeout_seconds = ocr_videocr.videocr_timeout_seconds
 
 
 def write_process_failure_tail(name, lines):
@@ -3666,20 +3579,7 @@ SRT_TIMECODE_PATTERN = srt_utils.TIMECODE_PATTERN
 SRT_TIMECODE_LINE_PATTERN = srt_utils.TIMECODE_LINE_PATTERN
 
 
-# Default instructions for community builds: neutral rules for any kind of video.
-TRANSLATION_DEFAULT_INSTRUCTIONS = """\
-Bạn là biên dịch viên phụ đề chuyên nghiệp, dịch sang tiếng Việt.
-
-QUY TẮC:
-- Dịch tự nhiên, sát nghĩa và đúng ngữ cảnh của cả đoạn; không dịch word-by-word.
-- Chọn đại từ nhân xưng theo quan hệ và sắc thái nhân vật (tôi/bạn, anh/em, tao/mày,
-  ngài/tôi...) và giữ cách xưng hô nhất quán trong toàn bộ đoạn.
-- Giữ tên riêng, thương hiệu và thuật ngữ chuyên ngành ở cách gọi phổ biến nhất với người
-  Việt; nếu không chắc, giữ nguyên cách viết gốc.
-- Câu ngắn gọn, dễ đọc trên màn hình; mỗi block không quá 2 dòng.
-- Giữ nguyên tuyệt đối số thứ tự và timestamp của từng block.
-- Chỉ trả về đúng một block SRT; không thêm lời giải thích hay ghi chú.
-""".strip()
+TRANSLATION_DEFAULT_INSTRUCTIONS = translate_prompts.TRANSLATION_DEFAULT_INSTRUCTIONS
 
 # Optional preset for Delta Force game videos (the v1.5.3 default glossary).
 TRANSLATION_PRESET_DELTA_FORCE = """\
@@ -3731,101 +3631,22 @@ TRANSLATION_INSTRUCTION_PRESETS = {
 }
 
 
-def validate_translation_instructions(value):
-    if value in (None, ""):
-        return TRANSLATION_DEFAULT_INSTRUCTIONS
-    if not isinstance(value, str):
-        raise ValueError("Cách dịch mong muốn không hợp lệ.")
-    normalized = value.replace("\r\n", "\n").replace("\r", "\n").strip()
-    if not normalized:
-        return TRANSLATION_DEFAULT_INSTRUCTIONS
-    if len(normalized) > MAX_TRANSLATION_INSTRUCTIONS_CHARS:
-        raise ValueError(
-            f"Cách dịch mong muốn không được vượt quá {MAX_TRANSLATION_INSTRUCTIONS_CHARS:,} ký tự."
-        )
-    if any(ord(character) < 32 and character not in "\n\t" for character in normalized):
-        raise ValueError("Cách dịch mong muốn chứa ký tự điều khiển không hợp lệ.")
-    return normalized
+validate_translation_instructions = translate_prompts.validate_translation_instructions
 
 
-SOURCE_LANGUAGE_NAMES = {
-    "ch": "tiếng Trung",
-    "en": "tiếng Anh",
-    "ja": "tiếng Nhật",
-    "ko": "tiếng Hàn",
-    "vi": "tiếng Việt",
-}
+SOURCE_LANGUAGE_NAMES = translate_prompts.SOURCE_LANGUAGE_NAMES
 
 
-def source_language_name(source_lang):
-    return SOURCE_LANGUAGE_NAMES.get(source_lang, SOURCE_LANGUAGE_NAMES["ch"])
+source_language_name = translate_prompts.source_language_name
 
 
-def build_translation_task_rules(source_lang="ch"):
-    if source_lang == "vi":
-        return (
-            "ĐẦU VÀO LÀ PHỤ ĐỀ TIẾNG VIỆT NHẬN DẠNG BẰNG OCR. ĐẦU RA BẮT BUỘC LÀ TIẾNG VIỆT.\n"
-            "Chỉ sửa lỗi chính tả, dấu và chữ nhận dạng sai; giữ nguyên ý và cách xưng hô.\n"
-            "Giữ nguyên số thứ tự và timestamp; chỉ sửa phần nội dung phụ đề.\n"
-            "Đặt toàn bộ SRT đã sửa trong đúng một block code srt.\n\n"
-            "Hãy sửa SRT sau đây, không được bỏ sót block nào:\n\n"
-        )
-    if source_lang == "ch":
-        language_rules = (
-            "ĐẦU VÀO LÀ TIẾNG TRUNG. ĐẦU RA BẮT BUỘC LÀ TIẾNG VIỆT.\n"
-            "Mỗi block chỉ được có nội dung tiếng Việt tự nhiên.\n"
-            "Tuyệt đối không chép lại câu tiếng Trung và không xuất song ngữ Trung-Việt.\n"
-        )
-    else:
-        name = source_language_name(source_lang)
-        language_rules = (
-            f"ĐẦU VÀO LÀ {name.upper()}. ĐẦU RA BẮT BUỘC LÀ TIẾNG VIỆT.\n"
-            "Mỗi block chỉ được có nội dung tiếng Việt tự nhiên.\n"
-            f"Tuyệt đối không chép lại câu {name} gốc và không xuất song ngữ.\n"
-        )
-    return (
-        language_rules
-        + "Giữ nguyên số thứ tự và timestamp; chỉ dịch phần nội dung phụ đề.\n"
-        + "Đặt toàn bộ SRT đã dịch trong đúng một block code srt.\n\n"
-        + "Hãy dịch SRT sau đây, không được bỏ sót block nào:\n\n"
-    )
+build_translation_task_rules = translate_prompts.build_translation_task_rules
 
 
-def build_translation_prompt(srt_content, translation_instructions=None, source_lang="ch", glossary=None):
-    instructions = validate_translation_instructions(translation_instructions)
-    glossary_block = translation_glossary.format_prompt_block(glossary, source_text=srt_content)
-    prefix = f"{instructions}\n\n{glossary_block}" if glossary_block else instructions
-    return (
-        prefix
-        + "\n\n"
-        + build_translation_task_rules(source_lang)
-        + "```srt\n"
-        + f"{srt_content}\n"
-        + "```"
-    )
+build_translation_prompt = translate_prompts.build_translation_prompt
 
 
-def build_translation_system_prompt(source_lang="ch"):
-    if source_lang == "vi":
-        return (
-            "Bạn là biên tập viên phụ đề tiếng Việt chuyên nghiệp. Đầu vào là phụ đề tiếng Việt "
-            "nhận dạng bằng OCR; hãy sửa lỗi chính tả, dấu và chữ nhận sai mà không đổi ý. "
-            "Tuân thủ quy tắc trong yêu cầu người dùng. Giữ nguyên số thứ tự và timestamp, "
-            "đặt SRT trong đúng một block code srt."
-        )
-    if source_lang == "ch":
-        direction = "Trung sang Việt"
-        echo_rule = "tuyệt đối không chép lại tiếng Trung và không xuất song ngữ"
-    else:
-        name = source_language_name(source_lang)
-        direction = f"{name[len('tiếng '):].capitalize()} sang Việt"
-        echo_rule = f"tuyệt đối không chép lại câu {name} gốc và không xuất song ngữ"
-    name = source_language_name(source_lang)
-    return (
-        f"Bạn là biên dịch viên phụ đề {direction} chuyên nghiệp. Đầu vào là {name}, đầu ra chỉ "
-        f"được là tiếng Việt; {echo_rule}. Tuân thủ từ điển và quy tắc trong yêu cầu người dùng. "
-        "Giữ nguyên số thứ tự và timestamp, đặt SRT trong đúng một block code srt."
-    )
+build_translation_system_prompt = translate_prompts.build_translation_system_prompt
 
 
 def get_translation_runtime_config(config=None, require_ready=False, *, glossary_id=None):
@@ -4119,232 +3940,28 @@ def call_openai_compatible_api(
     return extract_chat_completion_content(payload)
 
 
-def extract_api_translated_srt(content, source_srt, source_lang=None):
-    fenced_blocks = re.findall(
-        r"```(?:srt)?\s*\n?(.*?)```",
-        content,
-        flags=re.IGNORECASE | re.DOTALL,
-    )
-    candidates = fenced_blocks or [content]
-    translated_srt = max(candidates, key=lambda value: len(SRT_TIMECODE_PATTERN.findall(value)))
-    return normalize_translated_srt(source_srt, translated_srt.strip(), source_lang=source_lang)
+extract_api_translated_srt = translate_validation.extract_api_translated_srt
 
 
 format_srt_blocks = srt_utils.format_blocks
 
 
-def split_srt_for_translation(srt_content, video_duration_seconds=None):
-    blocks = parse_srt_blocks(srt_content)
-    if not blocks:
-        raise ValueError("SRT gốc không có cấu trúc block hợp lệ.")
-    validate_srt_structure(srt_content, "SRT gốc")
-    end_milliseconds = max(
-        srt_timestamp_milliseconds(SRT_TIMECODE_PATTERN.fullmatch(timecode).group(2))
-        for _, timecode, _ in blocks
-    )
-    try:
-        declared_duration = float(video_duration_seconds)
-    except (TypeError, ValueError):
-        declared_duration = None
-    if declared_duration is None or not math.isfinite(declared_duration) or declared_duration <= 0:
-        declared_duration = end_milliseconds / 1000
-    # Size limits apply to every video so a dense SRT never exceeds one request's
-    # output budget; the 30-minute time boundary only applies to long videos.
-    use_time_boundaries = declared_duration > TRANSLATION_CHUNK_THRESHOLD_SECONDS
-    if not use_time_boundaries and (
-        len(blocks) <= TRANSLATION_CHUNK_MAX_BLOCKS
-        and len(format_srt_blocks(blocks)) <= TRANSLATION_CHUNK_MAX_CHARS
-    ):
-        return [srt_content], False
-
-    chunks = []
-    current = []
-    current_chars = 0
-    chunk_start_milliseconds = None
-    next_time_boundary = None
-    target_chunk_milliseconds = TRANSLATION_CHUNK_TARGET_SECONDS * 1000
-
-    for block in blocks:
-        _, timecode, text = block
-        start_milliseconds = srt_timestamp_milliseconds(
-            SRT_TIMECODE_PATTERN.fullmatch(timecode).group(1)
-        )
-        # Count the blank-line separator too, so a joined chunk stays within the limit.
-        block_chars = len(format_srt_blocks([block])) + 1
-        reached_time_boundary = (
-            current
-            and next_time_boundary is not None
-            and start_milliseconds >= next_time_boundary
-        )
-        reached_size_boundary = current and (
-            len(current) >= TRANSLATION_CHUNK_MAX_BLOCKS
-            or current_chars + block_chars > TRANSLATION_CHUNK_MAX_CHARS
-        )
-        if reached_time_boundary or reached_size_boundary:
-            chunks.append(format_srt_blocks(current))
-            current = []
-            current_chars = 0
-            chunk_start_milliseconds = None
-            next_time_boundary = None
-
-        if chunk_start_milliseconds is None:
-            chunk_start_milliseconds = start_milliseconds
-            if use_time_boundaries:
-                next_time_boundary = chunk_start_milliseconds + target_chunk_milliseconds
-        current.append(block)
-        current_chars += block_chars
-
-    if current:
-        chunks.append(format_srt_blocks(current))
-    return chunks, True
+split_srt_for_translation = translate_chunking.split_srt_for_translation
 
 
-def validate_translated_srt(source_srt, translated_srt, source_lang=None):
-    validate_srt_structure(source_srt, "SRT gốc")
-    validate_srt_structure(translated_srt, "SRT dịch")
-    source_timecodes = SRT_TIMECODE_PATTERN.findall(source_srt)
-    translated_timecodes = SRT_TIMECODE_PATTERN.findall(translated_srt)
-    if not source_timecodes:
-        raise ValueError("SRT gốc không có mốc thời gian hợp lệ.")
-    if source_timecodes != translated_timecodes:
-        raise ValueError(
-            "Phản hồi Gemini không phải SRT đầy đủ hoặc đã thay đổi mốc thời gian; không lưu file."
-        )
-    validate_translation_language(source_srt, translated_srt, source_lang=source_lang)
-    return translated_srt
+validate_translated_srt = translate_validation.validate_translated_srt
 
 
-CJK_CHAR_PATTERN = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
-KANA_CHAR_PATTERN = re.compile(r"[\u3040-\u309f\u30a0-\u30ff\u31f0-\u31ff]")
-HANGUL_CHAR_PATTERN = re.compile(r"[\uac00-\ud7af\u1100-\u11ff\u3130-\u318f]")
-VIETNAMESE_DIACRITIC_PATTERN = re.compile(
-    r"[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ"
-    r"ÀÁẠẢÃÂẦẤẬẨẪĂẰẮẶẲẴÈÉẸẺẼÊỀẾỆỂỄÌÍỊỈĨÒÓỌỎÕÔỒỐỘỔỖƠỜỚỢỞỠÙÚỤỦŨƯỪỨỰỬỮỲÝỴỶỸĐ]"
-)
+CJK_CHAR_PATTERN = translate_validation.CJK_CHAR_PATTERN
+KANA_CHAR_PATTERN = translate_validation.KANA_CHAR_PATTERN
+HANGUL_CHAR_PATTERN = translate_validation.HANGUL_CHAR_PATTERN
+VIETNAMESE_DIACRITIC_PATTERN = translate_validation.VIETNAMESE_DIACRITIC_PATTERN
 
 
-def translation_language_stats(srt_content):
-    """Return CJK/word counts used to catch an API echoing the Chinese source."""
-    blocks = parse_srt_blocks(srt_content)
-    texts = [text for _, _, text in blocks]
-    joined = "\n".join(texts)
-    cjk_count = len(CJK_CHAR_PATTERN.findall(joined))
-    word_count = sum(character.isalnum() for character in joined)
-    cjk_lines = sum(bool(CJK_CHAR_PATTERN.search(text)) for text in texts)
-    return cjk_count, word_count, cjk_lines, len(texts)
+translation_language_stats = translate_validation.translation_language_stats
 
 
-def validate_translation_language(source_srt, translated_srt, source_lang=None):
-    """Reject unchanged or bilingual source output before it reaches the result file."""
-    if source_lang == "vi":
-        return translated_srt
-
-    source_blocks = parse_srt_blocks(source_srt)
-    translated_blocks = parse_srt_blocks(translated_srt)
-    source_texts = [text for _, _, text in source_blocks]
-    translated_texts = [text for _, _, text in translated_blocks]
-    source_joined = "\n".join(source_texts)
-    translated_joined = "\n".join(translated_texts)
-    source_text = re.sub(r"\s+", "", source_joined)
-    translated_text = re.sub(r"\s+", "", translated_joined)
-    unchanged = bool(source_text) and source_text == translated_text
-
-    source_cjk, source_words, _, _ = translation_language_stats(source_srt)
-    translated_cjk, translated_words, translated_cjk_lines, translated_lines = (
-        translation_language_stats(translated_srt)
-    )
-
-    # Japanese (Kana; may also include Kanji)
-    source_kana = len(KANA_CHAR_PATTERN.findall(source_joined))
-    if source_kana >= 4 and (source_kana / max(1, source_words) >= 0.15 or source_lang == "ja"):
-        translated_kana = len(KANA_CHAR_PATTERN.findall(translated_joined))
-        translated_kana_lines = sum(bool(KANA_CHAR_PATTERN.search(text)) for text in translated_texts)
-        kana_ratio = translated_kana / max(1, translated_words)
-        kana_line_ratio = translated_kana_lines / max(1, translated_lines)
-        kana_bilingual = (
-            translated_kana >= max(6, int(source_kana * 0.2))
-            and (kana_ratio >= 0.08 or kana_line_ratio >= 0.30)
-        )
-        if unchanged or kana_ratio >= 0.15 or kana_bilingual:
-            raise ValueError(
-                "Model vẫn trả về tiếng Nhật hoặc song ngữ Nhật-Việt; "
-                "hãy chạy lại bước dịch hoặc chọn model dịch mạnh hơn."
-            )
-
-    # Korean (Hangul)
-    source_hangul = len(HANGUL_CHAR_PATTERN.findall(source_joined))
-    if source_hangul >= 4 and (source_hangul / max(1, source_words) >= 0.25 or source_lang == "ko"):
-        translated_hangul = len(HANGUL_CHAR_PATTERN.findall(translated_joined))
-        translated_hangul_lines = sum(bool(HANGUL_CHAR_PATTERN.search(text)) for text in translated_texts)
-        hangul_ratio = translated_hangul / max(1, translated_words)
-        hangul_line_ratio = translated_hangul_lines / max(1, translated_lines)
-        hangul_bilingual = (
-            translated_hangul >= max(6, int(source_hangul * 0.2))
-            and (hangul_ratio >= 0.10 or hangul_line_ratio >= 0.30)
-        )
-        if unchanged or hangul_ratio >= 0.25 or hangul_bilingual:
-            raise ValueError(
-                "Model vẫn trả về tiếng Hàn hoặc song ngữ Hàn-Việt; "
-                "hãy chạy lại bước dịch hoặc chọn model dịch mạnh hơn."
-            )
-
-    # Chinese (CJK)
-    if source_cjk >= 4 and source_cjk / max(1, source_words) >= 0.25:
-        translated_ratio = translated_cjk / max(1, translated_words)
-        translated_line_ratio = translated_cjk_lines / max(1, translated_lines)
-        bilingual = (
-            translated_cjk >= max(8, int(source_cjk * 0.2))
-            and (translated_ratio >= 0.12 or translated_line_ratio >= 0.30)
-        )
-        if unchanged or translated_ratio >= 0.35 or bilingual:
-            raise ValueError(
-                "Model vẫn trả về tiếng Trung hoặc song ngữ Trung-Việt; "
-                "hãy chạy lại bước dịch hoặc chọn model dịch mạnh hơn."
-            )
-        return translated_srt
-
-    # English (or Latin-script untranslated echo when source has no CJK/Kana/Hangul/Vietnamese diacritics)
-    source_vi = len(VIETNAMESE_DIACRITIC_PATTERN.findall(source_joined))
-    source_latin_words = len(re.findall(r"[A-Za-z]{2,}", source_joined))
-    is_english_source = (
-        source_lang == "en"
-        or (
-            source_lang is None
-            and source_vi == 0
-            and source_cjk == 0
-            and source_kana == 0
-            and source_hangul == 0
-            and source_latin_words >= 4
-        )
-    )
-    if is_english_source:
-        comparable = [
-            (" ".join(src.lower().split()), " ".join(dst.lower().split()))
-            for src, dst in zip(source_texts, translated_texts)
-            if len(re.findall(r"[A-Za-z]", src)) >= 4
-        ]
-        if comparable:
-            identical = sum(1 for src, dst in comparable if src == dst)
-            translated_vi = len(VIETNAMESE_DIACRITIC_PATTERN.findall(translated_joined))
-            translated_alpha = len(re.findall(r"[A-Za-zÀ-ỹ]", translated_joined))
-            too_much_echo = (
-                (len(comparable) >= 2 and identical / len(comparable) >= 0.75)
-                or (
-                    len(comparable) == 1
-                    and identical == 1
-                    and len(re.findall(r"[A-Za-z]{2,}", comparable[0][0])) >= 4
-                )
-            )
-            long_without_vietnamese = (
-                len(comparable) >= 6 and translated_alpha >= 120 and translated_vi == 0
-            )
-            if too_much_echo or long_without_vietnamese:
-                raise ValueError(
-                    "Model vẫn trả về nguyên văn tiếng Anh hoặc chưa dịch sang tiếng Việt; "
-                    "hãy chạy lại bước dịch hoặc chọn model dịch mạnh hơn."
-                )
-
-    return translated_srt
+validate_translation_language = translate_validation.validate_translation_language
 
 
 parse_srt_blocks = srt_utils.parse_blocks
@@ -4359,38 +3976,7 @@ validate_srt_structure = srt_utils.validate_blocks
 srt_block_times = srt_utils.block_times
 
 
-def normalize_translated_srt(source_srt, translated_srt, source_lang=None):
-    """Rebuild a translation on the source indexes and timecodes, block by block.
-
-    Models sometimes renumber a chunk from 1 or rewrite timecodes. When the block
-    count matches and either the indexes or the times still line up, the source
-    values are restored. Glued blocks (a missing blank line) and missing blocks
-    are rejected, so a bad chunk is never cached as a resumable part.
-    """
-    source_blocks = parse_srt_blocks(source_srt)
-    translated_blocks = parse_srt_blocks(translated_srt)
-    if not source_blocks:
-        validate_srt_structure(source_srt, "SRT gốc")
-    if not translated_blocks:
-        raise ValueError("Phản hồi dịch không phải SRT đầy đủ; không lưu file.")
-    for _, _, text in translated_blocks:
-        if any(SRT_TIMECODE_LINE_PATTERN.fullmatch(line) for line in text.splitlines()):
-            raise ValueError("Bản dịch có block bị dính nhau (thiếu dòng trống giữa hai block).")
-    if len(translated_blocks) != len(source_blocks):
-        raise ValueError(
-            f"Bản dịch có {len(translated_blocks)}/{len(source_blocks)} block so với SRT gốc."
-        )
-    same_indexes = [block[0] for block in source_blocks] == [block[0] for block in translated_blocks]
-    same_times = srt_block_times(source_blocks) == srt_block_times(translated_blocks)
-    if not same_indexes and not same_times:
-        raise ValueError("Bản dịch lệch cả số thứ tự lẫn mốc thời gian so với SRT gốc.")
-    rebuilt = "\n\n".join(
-        f"{source_index}\n{source_timecode}\n{translated_text}"
-        for (source_index, source_timecode, _), (_, _, translated_text) in zip(
-            source_blocks, translated_blocks
-        )
-    )
-    return validate_translated_srt(source_srt, rebuilt, source_lang=source_lang)
+normalize_translated_srt = translate_validation.normalize_translated_srt
 
 
 def validate_project_result(result, *, allow_manual_srt=True):
@@ -4504,26 +4090,7 @@ def stop_gemini_generation(page):
     return False
 
 
-def extract_gemini_translated_srt(response, source_srt, source_lang=None):
-    if not response:
-        raise RuntimeError("Không tìm thấy câu trả lời của AI để trích xuất phụ đề.")
-    code_blocks = response.locator("pre")
-    if code_blocks.count() == 0:
-        code_blocks = response.locator("code")
-    # Keep only code blocks that contain subtitles (a term list is ignored) and join
-    # them with a blank line so a reply split over two blocks stays valid SRT.
-    subtitle_blocks = [
-        text.strip()
-        for text in (code_blocks.all_inner_texts() if code_blocks.count() > 0 else [])
-        if SRT_TIMECODE_PATTERN.search(text)
-    ]
-    if subtitle_blocks:
-        translated_srt = "\n\n".join(subtitle_blocks) + "\n"
-    else:
-        translated_srt = response.inner_text()
-    translated_srt = re.sub(r'^```[a-zA-Z0-9]*\n', '', translated_srt, flags=re.MULTILINE)
-    translated_srt = re.sub(r'\n```$', '', translated_srt)
-    return normalize_translated_srt(source_srt, translated_srt.strip(), source_lang=source_lang)
+extract_gemini_translated_srt = translate_validation.extract_gemini_translated_srt
 
 
 def translate_gemini_chunk(
