@@ -33,6 +33,7 @@ show_missing = true
 # Strict type checking for the layers written during the v3 refactor. Modules moved
 # verbatim from app.py are added here as they gain type hints.
 include = [
+    "vietsub/api/openapi.py",
     "vietsub/core/cache.py",
     "vietsub/core/context.py",
     "vietsub/core/fsio.py",

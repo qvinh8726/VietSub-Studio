@@ -163,7 +163,9 @@ jobs:
       - name: Install build dependencies
         run: python -m pip install -r requirements-build.txt
       - name: Build portable executable
-        run: python -m PyInstaller --noconfirm --clean --distpath dist_portable --workpath build_portable "VietSub Studio Portable.spec"
+        env:
+          VIETSUB_BUILD_LAYOUT: onefile
+        run: python -m PyInstaller --noconfirm --clean --distpath dist_portable --workpath build_portable "VietSub Studio.spec"
       - name: Generate build manifest and dependency inventory
         shell: pwsh
         run: |

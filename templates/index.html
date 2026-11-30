@@ -651,6 +651,11 @@
                             <button id="setting-glossary-new-btn" class="btn-ghost" type="button">+ Bộ mới</button>
                             <button id="setting-glossary-delete-btn" class="btn-ghost" type="button" disabled>Xoá bộ</button>
                         </div>
+                        <div class="glossary-transfer-row">
+                            <button id="setting-glossary-export-btn" class="btn-ghost" type="button" title="Ghi mọi bộ từ điển có nội dung vào một file JSON để chép sang máy khác">Xuất ra file</button>
+                            <button id="setting-glossary-import-btn" class="btn-ghost" type="button" title="Thêm các bộ từ điển trong file đã xuất; bộ đang có không bị thay đổi">Nhập từ file…</button>
+                            <input id="setting-glossary-import-file" type="file" accept="application/json,.json" hidden>
+                        </div>
                         <label class="glossary-sublabel" for="setting-glossary-name">Tên bộ từ điển<input id="setting-glossary-name" class="text-input" maxlength="80" placeholder="Ví dụ: Tiên Hiệp, Game, Mặc định"></label>
                         <label class="glossary-sublabel" for="setting-glossary-style">Ghi chú văn phong / xưng hô<textarea id="setting-glossary-style" class="glossary-style-input" rows="2" maxlength="600" placeholder="Ví dụ: xưng hô ta–ngươi, giữ nguyên tên chiêu thức Hán-Việt"></textarea></label>
                         <div class="glossary-entries-head">
