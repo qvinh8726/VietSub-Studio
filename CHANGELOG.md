@@ -4,6 +4,10 @@ All notable changes to VietSub Studio are documented here.
 
 ## [Unreleased]
 
+### Từ điển
+
+- Thiết lập → Dịch thuật & Từ điển có hai nút "Xuất ra file" và "Nhập từ file…" để chép các bộ từ điển sang máy khác. Nhập chỉ thêm bộ mới (tên trùng được đánh số), không bao giờ sửa bộ đang có; file sai thì không có gì được lưu.
+
 ### Tự động hoá
 
 - Thêm mô tả OpenAPI của API cục bộ, sinh từ bảng route: `GET /api/openapi.json` và bản lưu `docs/openapi.json` (83 đường dẫn, 94 thao tác). Tài liệu liệt kê đường dẫn, phương thức, tham số và header token; chưa mô tả nội dung request và response.

@@ -432,3 +432,13 @@ Nhánh PR: `upgrade/v3-phase4`, xếp chồng lên `upgrade/v3-phase3`.
 - Phục vụ tại `GET /api/openapi.json` (cần token như mọi route khác: không token trả 403). Bản lưu `docs/openapi.json` do `python tools/generate_openapi.py` ghi; `--check` và một test báo lỗi nếu bản lưu lệch với route thật, nên thay đổi API sẽ hiện trong diff của PR. Số phiên bản app không tính vào phép so sánh để không cản việc phát hành.
 - Giới hạn, nói thẳng: tài liệu **không mô tả nội dung request và response**, vì các route kiểm tra dữ liệu bằng tay và không có schema để sinh ra. Phần lớn route chưa có docstring nên tóm tắt của chúng chỉ là tên hàm.
 - Test: mới `tests/test_openapi.py` (5). 988 test Python đạt (bỏ qua 7), 229 test Node đạt; cổng lint và pyright đạt.
+
+### GĐ4 — Xuất và nhập từ điển
+
+- Mới trong `vietsub/glossary.py`: `export_profiles()` (bản chép di động của mọi bộ từ điển có nội dung, không kèm id hay thời điểm) và `import_profiles()` (thêm các bộ trong file thành bộ mới). Nhập theo nguyên tắc được cả hoặc không gì cả: một hồ sơ sai, sai định dạng, hay vượt giới hạn 50 bộ thì không có gì được lưu. Bộ đang có không bao giờ bị sửa; tên trùng (không phân biệt hoa thường) được thêm số, vẫn trong giới hạn 80 ký tự.
+- Route: `POST /api/glossaries/export` ghi file `glossaries-<ngày-giờ>.json` vào thư mục `exports` của thư mục cấu hình; `POST /api/glossaries/import` nhận nội dung file.
+- Giao diện: Thiết lập → "Dịch thuật & Từ điển" có nút "Xuất ra file" và "Nhập từ file…".
+- Kiểm chứng bằng trình duyệt thật: xuất ghi đúng file; nhập lại file đó tạo "Tiên hiệp (2)" và giữ nguyên bộ cũ; chọn file không phải JSON thì báo lỗi và không đổi gì; không có lỗi console.
+- `docs/openapi.json` được sinh lại (85 đường dẫn). Trước khi sinh lại, `--check` báo lệch đúng như thiết kế.
+- Test: mới `tests/test_glossary_transfer.py` (5). 993 test Python đạt (bỏ qua 7), 229 test Node đạt; cổng lint và pyright đạt.
+- **Chưa làm** trong mục "thư viện dùng chung" của kế hoạch: xuất và nhập hồ sơ kênh (có kèm ảnh watermark), selector của uploader, và thư viện theo series.

@@ -731,6 +731,34 @@
         }
       }
     },
+    "/api/glossaries/export": {
+      "post": {
+        "operationId": "export_glossaries_route_post",
+        "summary": "Write every glossary that has content into one JSON file in the config folder",
+        "tags": [
+          "VietSub"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        }
+      }
+    },
+    "/api/glossaries/import": {
+      "post": {
+        "operationId": "import_glossaries_route_post",
+        "summary": "Add the glossaries of an exported file as new profiles; existing ones are never changed",
+        "tags": [
+          "VietSub"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        }
+      }
+    },
     "/api/glossaries/{glossary_id}": {
       "delete": {
         "operationId": "handle_glossary_item_delete",

@@ -1467,6 +1467,33 @@
             });
         }
 
+        async function exportGlossaries() {
+            const status = byId('setting-glossary-status');
+            try {
+                const data = await fetchJson('/api/glossaries/export', {method: 'POST', body: '{}'});
+                if (status) status.textContent = `Đã xuất ${data.profiles} bộ từ điển: ${data.path}`;
+                showToast('Đã xuất từ điển ra file.');
+            } catch (error) { showToast(error.message, 'error'); }
+        }
+
+        async function importGlossariesFromFile(file) {
+            if (!file) return;
+            const status = byId('setting-glossary-status');
+            try {
+                if (file.size > 1024 * 1024) throw new Error('File quá lớn; bản xuất từ điển không vượt quá 1 MB.');
+                let payload;
+                try { payload = JSON.parse(await file.text()); }
+                catch (_) { throw new Error('File không phải JSON hợp lệ.'); }
+                const data = await fetchJson('/api/glossaries/import', {method: 'POST', body: JSON.stringify(payload)});
+                glossaryLoadSequence += 1;
+                glossariesLoaded = true;
+                renderGlossaryStore(data.glossaries);
+                const names = data.imported.map(item => item.name).join(', ');
+                if (status) status.textContent = `Đã nhập ${data.imported.length} bộ từ điển: ${names}`;
+                showToast(`Đã nhập ${data.imported.length} bộ từ điển.`);
+            } catch (error) { showToast(error.message, 'error'); }
+        }
+
         async function createGlossaryProfile() {
             await runOnce('glossary-crud', async () => {
                 const profiles = glossaryStore.profiles || [];
@@ -2211,6 +2238,13 @@
                 byId('settings-open-btn')?.addEventListener('click', () => { loadGlossaries(); loadChannelPresets({withProfiles: true}); });
                 byId('setting-glossary-select').addEventListener('change', event => activateGlossary(event.target.value));
                 byId('setting-glossary-new-btn').onclick = createGlossaryProfile;
+                byId('setting-glossary-export-btn').onclick = () => runOnce('glossary-crud', exportGlossaries);
+                byId('setting-glossary-import-btn').onclick = () => byId('setting-glossary-import-file').click();
+                byId('setting-glossary-import-file').addEventListener('change', event => {
+                    const file = event.target.files && event.target.files[0];
+                    event.target.value = '';            // so the same file can be chosen again
+                    runOnce('glossary-crud', () => importGlossariesFromFile(file));
+                });
                 byId('setting-glossary-delete-btn').onclick = deleteCurrentGlossary;
                 byId('setting-glossary-save-btn').onclick = saveCurrentGlossary;
                 byId('setting-glossary-add-entry-btn').onclick = () => {
