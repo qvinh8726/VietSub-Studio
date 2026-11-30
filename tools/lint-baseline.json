@@ -5,6 +5,9 @@
    "B110": 13,
    "B310": 1
   },
+  "vietsub/core/redaction.py": {
+   "B108": 1
+  },
   "vietsub/editor/capcut_tts.py": {
    "B110": 1,
    "B406": 1
@@ -14,9 +17,6 @@
   },
   "vietsub/editor/process.py": {
    "B110": 1
-  },
-  "vietsub/redaction.py": {
-   "B108": 1
   },
   "vietsub/sources/browser.py": {
    "B110": 2,
@@ -319,6 +319,11 @@
    "TRY004": 5,
    "UP017": 1
   },
+  "vietsub/core/srt_utils.py": {
+   "I001": 1,
+   "RUF022": 1,
+   "TRY004": 4
+  },
   "vietsub/editor/alignment.py": {
    "UP035": 1
   },
@@ -432,11 +437,6 @@
   },
   "vietsub/sources/ytdlp_source.py": {
    "PLW1510": 1
-  },
-  "vietsub/srt_utils.py": {
-   "I001": 1,
-   "RUF022": 1,
-   "TRY004": 4
   },
   "vietsub/updater.py": {
    "TRY004": 2

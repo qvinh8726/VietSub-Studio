@@ -209,7 +209,7 @@ Nhánh PR: `upgrade/v3-phase2`, xếp chồng lên `upgrade/v3-phase1`. Nguyên 
 |---|---|---|
 | 1 | `vietsub/core/fsio.py`: một cài đặt duy nhất cho ghi file atomic | Xong |
 | 2 | Hợp nhất 4 bộ parse SRT về `srt_utils` (giữ cờ `allow_empty`) | Xong |
-| 3 | Chuyển `manifest`, `storage`, `redaction`, `srt_utils` vào `vietsub/core/` | Chưa làm |
+| 3 | Chuyển `manifest`, `storage`, `redaction`, `srt_utils` vào `vietsub/core/` | Xong |
 | 4 | `AppContext`: `EditorAPI`, `UploaderAPI` không còn nhận module `app`; bỏ `globals().get` | Chưa làm |
 | 5 | `vietsub/desktop/`: `platform_win`, `SecretStore`, token qua `js_api`, updater | Chưa làm |
 | 6 | `vietsub/services/`: tách OCR và dịch khỏi `app.py` | Chưa làm |
@@ -239,3 +239,11 @@ Nhánh PR: `upgrade/v3-phase2`, xếp chồng lên `upgrade/v3-phase1`. Nguyên 
   - Khi file vượt số câu tối đa, lỗi "vượt giới hạn" được báo trước mọi lỗi của từng block.
 - Văn bản câu trả về cho TTS giữ nguyên cách chuẩn hoá cũ (bỏ khoảng trắng hai đầu mỗi dòng), và khoá cache TTS vốn gộp khoảng trắng trước khi băm, nên cache không bị ảnh hưởng.
 - Test: mới `tests/test_srt_grammar.py` (7 test) khẳng định ba nơi dùng nhận và từ chối cùng một tập file, chỉ khác sức chứa. 896 test Python đạt (bỏ qua 6), 224 test Node đạt, cổng lint đạt.
+
+### GĐ2 Task 3 — `manifest`, `storage`, `redaction`, `srt_utils` vào `vietsub/core/`
+
+- Bốn module được chuyển vào `vietsub/core/`; lịch sử cũ vẫn xem được bằng `git log --follow -- vietsub/core/manifest.py`. Cả bốn chỉ phụ thuộc thư viện chuẩn và `vietsub.core.fsio`, đúng quy ước của tầng lõi.
+- Đường dẫn cũ (`vietsub.manifest`, `vietsub.storage`, `vietsub.redaction`, `vietsub.srt_utils`) còn nguyên dưới dạng bí danh: file cũ gán `sys.modules[__name__]` thành module mới, nên `from vietsub import manifest` trả về đúng đối tượng module `vietsub.core.manifest`. Nhờ vậy mọi `patch.object(manifest, ...)` và `patch("vietsub.manifest....")` trong test vẫn tác động vào mã thật, không cần sửa test nào.
+- Baseline lint được ghi lại theo đường dẫn mới; số phát hiện không đổi (6 của Ruff, 1 của Bandit chỉ đổi đường dẫn).
+- Test: 896 test Python đạt (bỏ qua 6), 224 test Node đạt, cổng lint đạt.
+- **[CHƯA KIỂM CHỨNG]** bản đóng gói PyInstaller với các bí danh module này (sẽ kiểm ở cuối giai đoạn bằng một lần build thật).
