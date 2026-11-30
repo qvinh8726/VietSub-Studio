@@ -1,6 +1,7 @@
 import os
 import sys
 import re
+import platform
 import copy
 import time
 import uuid
@@ -21,6 +22,7 @@ import secrets
 import tempfile
 import zipfile
 from collections import deque
+from pathlib import Path
 from queue import Empty, Full, Queue
 from threading import Event, Lock, Thread, current_thread, local
 from urllib.parse import parse_qs, urlparse
@@ -39,6 +41,7 @@ from vietsub.core.cache import TtlCache
 from vietsub.services.ocr import videocr as ocr_videocr
 from vietsub.services.translate import prompts as translate_prompts
 from vietsub.services.translate import chunking as translate_chunking
+from vietsub.services import diagnostics as diagnostics_service
 from vietsub.services.translate import validation as translate_validation
 from vietsub.core.context import LateBoundContext
 from vietsub.core.jobstore import JobStore
@@ -8381,6 +8384,48 @@ def get_progress():
     except ValueError:
         after_log_index = 0
     return jsonify(progress_snapshot(after_log_index))
+
+@app.route('/api/diagnostics/export', methods=['POST'])
+def export_diagnostics():
+    """Write a support bundle (versions, non-sensitive settings, redacted log tail) into the config folder."""
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or set(data) - {"reveal"} or type(data.get("reveal", False)) is not bool:
+        return jsonify({"error": "Yêu cầu xuất gói chẩn đoán chỉ nhận trường reveal (true hoặc false)."}), 400
+    config = load_app_config()
+    with queue_state_lock:
+        statuses = [str(job.get("status")) for job in workflow_jobs]
+    summary = {
+        "app_version": APP_VERSION,
+        "packaged": bool(getattr(sys, "frozen", False)),
+        "python": sys.version.split()[0],
+        "platform": platform.platform(),
+        "machine": platform.machine(),
+        "settings": diagnostics_service.summarize_settings(config),
+        "queue_jobs_by_status": {status: statuses.count(status) for status in sorted(set(statuses))},
+        "tools": {
+            "ffmpeg": bool(resolve_ffmpeg_executable()),
+            "ffprobe": bool(resolve_ffprobe_executable()),
+            "ytdlp_version": ytdlp_source.ytdlp_version(),
+        },
+        "health": health().get_json(),
+    }
+    history = editor_api.jobs.history(limit=50)["tasks"] if editor_api is not None else []
+    try:
+        target = diagnostics_service.build_bundle(
+            Path(CONFIG_DIR) / "diagnostics", time.strftime("%Y%m%d-%H%M%S"), summary=summary, log_path=Path(LOG_PATH),
+            editor_history=history, redact=lambda text: redaction.redact_text(text, redact_paths=True))
+    except OSError as error:
+        return api_error(f"Không tạo được gói chẩn đoán: {error}", 500)
+    revealed = False
+    if data.get("reveal") and os.name == "nt":
+        try:
+            subprocess.Popen([EXPLORER_EXE, f"/select,{target}"])
+            revealed = True
+        except OSError:
+            revealed = False      # the bundle exists; the caller still gets its path
+    log_to_app("Đã tạo gói chẩn đoán trong thư mục cấu hình.", "system")
+    return jsonify({"path": str(target), "bytes": target.stat().st_size, "revealed": revealed})
+
 
 @app.route('/api/open-folder', methods=['POST'])
 def open_folder():

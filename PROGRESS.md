@@ -376,3 +376,13 @@ Nhánh PR: `upgrade/v3-phase3`, xếp chồng lên `upgrade/v3-phase2`. Giai đo
 - Kiểm chứng bằng trình duyệt thật: bật mặc định gọi GitHub 1 lần; tắt rồi tải lại trang thì 0 lần gọi và nhãn là `v2.1.0`; bấm nút thì gọi đúng 1 lần và báo kết quả; không có lỗi console.
 - `SECURITY.md` và hướng dẫn sử dụng đã cập nhật câu nói về việc kết nối GitHub.
 - Test: mới `tests/test_update_toggle.py` (4).
+
+### GĐ3 — Gói chẩn đoán
+
+- Mới: `vietsub/services/diagnostics.py` (kiểm tra kiểu strict) và route `POST /api/diagnostics/export`. Gói là file ZIP `vietsub-diagnostics-<ngày-giờ>.zip` trong thư mục `diagnostics` của thư mục cấu hình, gồm `summary.json` (phiên bản app, Python, hệ điều hành, công cụ, kết quả kiểm tra sức khoẻ, số job theo trạng thái, thiết lập), `log.txt` (1 MiB cuối của nhật ký), `editor-history.json` và `README.txt`. Giữ tối đa 5 gói gần nhất.
+- Thiết lập được đưa vào theo danh sách cho phép: 9 khoá ghi nguyên giá trị; 7 khoá có thể lộ danh tính (URL Notebook, URL API, thư mục, đường dẫn…) chỉ ghi "set" hoặc "not set"; bí mật đã mã hoá chỉ ghi tên vị trí. Khoá không có trong danh sách thì không bao giờ được chép. Mọi chuỗi đều đi qua bộ che bí mật của app (kèm che thư mục người dùng) trước khi ghi.
+- Giao diện: Thiết lập có mục "Hỗ trợ khi gặp lỗi" với nút "Xuất gói chẩn đoán", kèm lời nhắc rằng nhật ký có thể nhắc tên video và link đã xử lý.
+- Test: mới `tests/test_diagnostics.py` (6). Test nạp API key (trong header Authorization), cookie, URL Notebook riêng, chuỗi `dpapi:` và đường dẫn thư mục người dùng vào cấu hình và nhật ký, rồi khẳng định không cái nào xuất hiện trong gói.
+- Kiểm chứng bằng trình duyệt thật: bấm nút tạo được gói và hiện đường dẫn; không có lỗi console. Cũng xác nhận lại nhãn phiên bản chỉ ghi `v2.1.0` khi kiểm tra cập nhật thất bại.
+- 982 test Python đạt (bỏ qua 7), 229 test Node đạt; cổng lint và pyright đạt.
+- **[CHƯA KIỂM CHỨNG]** việc mở Explorer trỏ tới file sau khi tạo (trong lần thử tôi thay `explorer.exe` bằng lệnh vô hại để không bật cửa sổ trên máy).

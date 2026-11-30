@@ -1271,6 +1271,15 @@
             } catch (error) { showToast(error.message, 'error'); }
         }
 
+        async function exportDiagnostics() {
+            const help = byId('export-diagnostics-help');
+            try {
+                const data = await fetchJson('/api/diagnostics/export', {method: 'POST', body: JSON.stringify({reveal: true})});
+                help.textContent = `Đã tạo: ${data.path}. Hãy xem qua nội dung trước khi gửi cho người khác.`;
+                showToast('Đã tạo gói chẩn đoán.');
+            } catch (error) { showToast(error.message, 'error'); }
+        }
+
         async function createDesktopShortcut() {
             try {
                 await fetchJson('/api/shortcut', {method:'POST'});
@@ -2286,6 +2295,7 @@
             byId('setting-browser-path').addEventListener('change', saveSettings);
             byId('choose-browser-path-btn').onclick=chooseBrowserExecutable;
             byId('create-shortcut-btn').onclick=createDesktopShortcut;
+            byId('export-diagnostics-btn').onclick=()=>runOnce('export-diagnostics', exportDiagnostics);
             byId('setting-check-updates').addEventListener('change', saveSettings);
             byId('check-update-btn').onclick=()=>runOnce('check-update', () => checkForUpdate(true));
             byId('health-btn').onclick=loadHealth;

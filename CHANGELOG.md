@@ -6,6 +6,7 @@ All notable changes to VietSub Studio are documented here.
 
 ### Thiết lập
 
+- Thêm nút "Xuất gói chẩn đoán": tạo file ZIP trong thư mục cấu hình gồm phiên bản app và công cụ, thiết lập không nhạy cảm và phần cuối nhật ký đã che bí mật, để gửi kèm khi báo lỗi.
 - Thêm công tắc "Tự kiểm tra bản mới khi mở app" và nút "Kiểm tra bản mới ngay". Khi tắt, app không kết nối GitHub lúc mở. Nhãn phiên bản không còn ghi "mới nhất" khi app chưa kiểm tra được.
 
 ### Phụ đề (công cụ mới)
