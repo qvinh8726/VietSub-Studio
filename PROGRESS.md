@@ -350,3 +350,20 @@ Giai đoạn này **chưa hoàn tất toàn bộ** 11 mục của kế hoạch. 
   3. Thay đổi hành vi của bộ đọc SRT hợp nhất (Task 2) trên file SRT thật của người dùng, nhất là file do công cụ khác xuất ra.
   4. `jobs.sqlite3` khi chạy từ mã nguồn trong thư mục OneDrive.
   5. Trên máy không phải Windows, app nay từ chối lưu bí mật (Task 5); chưa chạy thử trên macOS hay Linux.
+
+## Giai đoạn 3 — Tính năng nâng cao và giao diện
+
+Nhánh PR: `upgrade/v3-phase3`, xếp chồng lên `upgrade/v3-phase2`. Giai đoạn này rất rộng; tôi làm theo thứ tự các mục kiểm chứng được trên máy này và ghi rõ mục nào chưa làm.
+
+### GĐ3 — Công cụ phụ đề: xuất định dạng khác, kiểm tra dễ đọc, thao tác mốc thời gian
+
+- Mới: `vietsub/core/subtitle_ops.py` (thuần, kiểm tra kiểu strict): `to_webvtt`, `to_bilingual`, `shift`, `split_cue`, `merge_cues`, `reading_speed`, `analyze`, `extend_for_reading_speed`. Không hàm nào sửa dữ liệu đầu vào.
+- Ba route mới trong API Auto Edit:
+  - `POST /api/editor/projects/<job>/srt/export` (`vtt` hoặc `bilingual`): ghi file cạnh file SRT trong thư mục dự án (`clip.vi.vtt`, `clip.vi.bilingual.srt`). Ghi file vào thư mục dự án thay vì tải qua HTTP vì cửa sổ desktop không bật tải file.
+  - `POST .../srt/check`: báo cáo câu khó đọc (đọc quá nhanh, dòng quá dài, quá nhiều dòng, hiện quá ngắn hoặc quá lâu, đè lên câu sau). Ngưỡng mặc định 20 ký tự/giây, 42 ký tự/dòng, 2 dòng, 0,7–7 giây; đổi được qua tham số.
+  - `POST .../srt/transform` (`shift`, `split`, `merge`, `extend`): trả danh sách câu mới, không tự lưu.
+- Giao diện: nút "Công cụ" trong trình sửa SRT mở một bảng nổi gồm Kiểm tra dễ đọc, Giãn câu quá nhanh, Dời tất cả (± ms), Xuất WebVTT, Xuất song ngữ. Bảng nổi không chiếm chiều cao khi đóng và tự đóng khi có thông báo kết quả. (Bản đầu tôi đặt thành một hàng cố định; ảnh chụp ở 1280×720 cho thấy nó đẩy danh sách câu xuống khỏi vùng nhìn thấy, nên tôi đổi sang bảng nổi.)
+- Kiểm chứng bằng trình duyệt thật (Chromium, Flask thật, FFmpeg thật) ở 1280×720: bảng nổi nằm gọn trong thẻ SRT; Kiểm tra dễ đọc báo đúng câu quá nhanh; Giãn câu kéo câu 1 tới cách câu sau 80 ms; Dời +250 ms; Lưu SRT ghi đúng file và tạo `.bak`; hai file xuất có nội dung đúng; không có lỗi CSP hay lỗi console.
+- Test: mới `tests/test_core_subtitle_ops.py` (8), `tests/test_editor_srt_tools.py` (7), thêm 1 test vào `tests/frontend/editor.test.mjs`. 972 test Python đạt (bỏ qua 7), 229 test Node đạt; cổng lint và pyright đạt.
+- **Chưa làm:** nút tách và gộp câu trên từng dòng của giao diện (API đã có), undo/redo, danh sách ảo hoá, xem song ngữ trong trình sửa, xuất ASS độc lập với render.
+- **[CHƯA KIỂM CHỨNG]** bảng nổi "Công cụ" trong cửa sổ WebView2 thật (mới thử trên Chromium).

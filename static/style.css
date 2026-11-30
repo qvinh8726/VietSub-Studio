@@ -575,7 +575,13 @@ input[type="checkbox"][role="switch"]:focus-visible { outline: 2px solid var(--a
 .editor-srt-head-actions button { min-height: 26px; padding: 2px 8px; font-size: var(--text-xs); }
 .editor-srt-toolbar { display: grid; flex: 0 0 auto; gap: 4px; }
 .editor-srt-find-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: 5px; align-items: center; }
-.editor-srt-glossary-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 5px; align-items: center; }
+/* The tools menu floats over the list, so it costs no height in the SRT card when closed. */
+.editor-srt-glossary-row { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 5px; align-items: center; }
+.editor-srt-tools > summary { display: inline-flex; align-items: center; min-height: 26px; padding: 2px 8px; border: 1px solid var(--border-subtle); border-radius: var(--radius); color: var(--text-2); font-size: var(--text-xs); list-style: none; cursor: pointer; user-select: none; }
+.editor-srt-tools > summary::-webkit-details-marker { display: none; }
+.editor-srt-tools > summary:hover, .editor-srt-tools[open] > summary { border-color: var(--border-default); color: var(--text-1); background: var(--surface-3); }
+.editor-srt-tools-menu { position: absolute; top: calc(100% + 4px); right: 0; left: 0; z-index: 5; display: flex; flex-wrap: wrap; gap: 5px; align-items: center; padding: 6px; border: 1px solid var(--border-default); border-radius: var(--radius); background: var(--surface-2); box-shadow: var(--shadow); }
+.editor-srt-tools-menu .text-input { width: 76px; flex: 0 0 auto; }
 .editor-srt-toolbar .text-input, .editor-srt-toolbar .select-input { height: 26px; padding: 0 7px; font-size: var(--text-xs); }
 .editor-srt-toolbar button { min-height: 26px; padding: 2px 8px; font-size: var(--text-xs); }
 .editor-srt-status { flex: 0 0 auto; margin: 0; font-size: var(--text-xs); line-height: 1.3; }
