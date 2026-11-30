@@ -35,6 +35,7 @@ from vietsub import glossary as translation_glossary
 from vietsub import manifest as project_manifest
 from vietsub import srt_utils
 from vietsub import updater as app_updater
+from vietsub.core import fsio
 from vietsub.sources import browser as browser_source
 from vietsub.sources import browser_capture
 from vietsub.sources import cookies as cookie_utils
@@ -1250,16 +1251,23 @@ def load_app_config(strict=False):
     merged_config = {**default_config, **saved_config}
     return merged_config
 
+def legacy_write_options(path):
+    """Options that keep the v2.1.0 behaviour of this module's own writers in fsio.
+
+    They use a visible "<name>.<random>.tmp" sibling and never fsync: the queue file
+    is rewritten on every job change.
+    """
+    return {"prefix": os.path.basename(path) + ".", "fsync": False}
+
+
+def legacy_write_json(path, value, *, make_parents=True):
+    # newline=None and allow_nan=True reproduce json.dump() into a text-mode file.
+    fsio.write_json_atomic(path, value, allow_nan=True, newline=None, make_parents=make_parents,
+                           **legacy_write_options(path))
+
+
 def save_app_config(config):
-    os.makedirs(os.path.dirname(CONFIG_PATH), exist_ok=True)
-    temporary_path = f"{CONFIG_PATH}.{uuid.uuid4().hex}.tmp"
-    try:
-        with open(temporary_path, "w", encoding="utf-8") as f:
-            json.dump(config, f, indent=2, ensure_ascii=False)
-        os.replace(temporary_path, CONFIG_PATH)
-    finally:
-        if os.path.exists(temporary_path):
-            os.remove(temporary_path)
+    legacy_write_json(CONFIG_PATH, config)
 
 
 def is_packaged_app():
@@ -2891,14 +2899,7 @@ def write_project_manifest(project, *, video_id, source_url, status, error="", r
         "video_resolution": project.get("video_resolution"),
         "updated_at": int(time.time()),
     }
-    temporary_path = f"{manifest_path}.{uuid.uuid4().hex}.tmp"
-    try:
-        with open(temporary_path, "w", encoding="utf-8") as f:
-            json.dump(manifest, f, indent=2, ensure_ascii=False)
-        os.replace(temporary_path, manifest_path)
-    finally:
-        if os.path.exists(temporary_path):
-            os.remove(temporary_path)
+    legacy_write_json(manifest_path, manifest, make_parents=False)
     # Add the inter-workspace sidecar without changing the legacy export contract.
     # A locked/corrupt newer sidecar must not turn a valid VietSub export into a failure.
     try:
@@ -3486,14 +3487,7 @@ def write_merged_videocr_srt(entries, output_srt):
         f"{format_srt_timestamp(entry['end'])}\n{entry['text']}"
         for index, entry in enumerate(merged, 1)
     ) + "\n"
-    temporary_path = f"{output_srt}.{uuid.uuid4().hex}.tmp"
-    try:
-        with open(temporary_path, "w", encoding="utf-8", newline="\n") as output_file:
-            output_file.write(content)
-        os.replace(temporary_path, output_srt)
-    finally:
-        if os.path.exists(temporary_path):
-            os.remove(temporary_path)
+    fsio.write_text_atomic(output_srt, content, make_parents=False, **legacy_write_options(output_srt))
     return output_srt
 
 
@@ -4748,15 +4742,7 @@ def translation_output_path(srt_path, output_srt=None):
 
 
 def write_text_atomic(path, content):
-    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
-    temporary_path = f"{path}.{uuid.uuid4().hex}.tmp"
-    try:
-        with open(temporary_path, "w", encoding="utf-8", newline="\n") as output_file:
-            output_file.write(content)
-        os.replace(temporary_path, path)
-    finally:
-        if os.path.exists(temporary_path):
-            os.remove(temporary_path)
+    fsio.write_text_atomic(os.path.abspath(path), content, **legacy_write_options(path))
 
 
 def translate_api_chunk(runtime_config, source_srt, chunk_index, chunk_count):
@@ -6241,19 +6227,11 @@ def persisted_job(job):
 
 
 def write_queue_file(path, jobs):
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    temporary_path = f"{path}.{uuid.uuid4().hex}.tmp"
     payload = {
         "version": QUEUE_SCHEMA_VERSION,
         "jobs": [persisted_job(job) for job in jobs[-MAX_PERSISTED_JOBS:]],
     }
-    try:
-        with open(temporary_path, "w", encoding="utf-8") as handle:
-            json.dump(payload, handle, indent=2, ensure_ascii=False)
-        os.replace(temporary_path, path)
-    finally:
-        if os.path.exists(temporary_path):
-            os.remove(temporary_path)
+    legacy_write_json(path, payload)
 
 
 def persist_queue_state_locked(jobs=None):

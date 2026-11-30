@@ -37,6 +37,8 @@ import time
 import unicodedata
 import wave
 
+from vietsub.core import fsio
+
 from .alignment import AlignmentError, atempo_chain, cue_audio_filter, cue_windows, fit_cue, parse_srt
 from .capcut_tts import (CapCutClient, ProviderUnavailable, TTSCancelled, TTSError,
                          TTSTimeout, catalog_voices, check_cancel, validate_text)
@@ -249,18 +251,7 @@ def _wav_info(path, *, max_seconds=600) -> dict:
 
 
 def _atomic_json(path: Path, value):
-    temporary = None
-    try:
-        with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".tts-meta-", suffix=".tmp", mode="w",
-                                         encoding="utf-8", delete=False) as stream:
-            temporary = Path(stream.name)
-            json.dump(value, stream, ensure_ascii=False)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temporary, path)
-    finally:
-        if temporary is not None and temporary.exists():
-            temporary.unlink()
+    fsio.write_json_atomic(path, value, indent=None, allow_nan=True, prefix=".tts-meta-", make_parents=False)
 
 
 def audio_demuxer(path):

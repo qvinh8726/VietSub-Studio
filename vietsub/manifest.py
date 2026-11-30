@@ -11,10 +11,11 @@ import json
 import math
 import os
 import re
-import tempfile
 import time
 import uuid
 from threading import RLock
+
+from vietsub.core import fsio
 
 SCHEMA_VERSION = 1
 MAX_MANIFEST_BYTES = 2 * 1024 * 1024
@@ -235,19 +236,7 @@ def write_atomic(path, payload):
         data = (json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False) + "\n").encode("utf-8")
         if len(data) > MAX_MANIFEST_BYTES:
             raise ManifestError("Manifest vượt giới hạn 2 MiB.")
-        temporary = ""
-        try:
-            with tempfile.NamedTemporaryFile(mode="wb", prefix=".vietsub-manifest-", suffix=".tmp",
-                                             dir=os.path.dirname(path), delete=False) as handle:
-                temporary = handle.name
-                handle.write(data)
-                handle.flush()
-                os.fsync(handle.fileno())
-            _safe_path(path)
-            os.replace(temporary, path)
-        finally:
-            if temporary and os.path.exists(temporary):
-                os.unlink(temporary)
+        fsio.write_bytes_atomic(path, data, prefix=".vietsub-manifest-", guard=_safe_path, make_parents=False)
         return path
 
 

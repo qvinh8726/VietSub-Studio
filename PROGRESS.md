@@ -200,3 +200,30 @@
   4. Trình duyệt tự động hoá với Chrome và Edge bản ổn định, kể cả cửa sổ đăng nhập, và trường hợp trình duyệt của bản 2.1.0 còn đang chạy trên cổng 9222 lúc nâng cấp (Task 8).
   5. Workflow GitHub Actions mới và bản build bằng Python 3.12 của CI (Task 11).
 - Việc để lại cho người bảo trì: tăng `APP_VERSION` lên 2.1.1, ký và phát hành theo `RELEASING.md`.
+
+## Giai đoạn 2 (v2.2 → v2.5) — Rã khối `app.py` và Job Engine thống nhất
+
+Nhánh PR: `upgrade/v3-phase2`, xếp chồng lên `upgrade/v3-phase1`. Nguyên tắc: rút từng mảng ra khỏi `app.py`, giữ shim hoặc bí danh module ở đường dẫn cũ để các test đang patch `app.*` không gãy.
+
+| # | Task | Trạng thái |
+|---|---|---|
+| 1 | `vietsub/core/fsio.py`: một cài đặt duy nhất cho ghi file atomic | Xong |
+| 2 | Hợp nhất 4 bộ parse SRT về `srt_utils` (giữ cờ `allow_empty`) | Chưa làm |
+| 3 | Chuyển `manifest`, `storage`, `redaction`, `srt_utils` vào `vietsub/core/` | Chưa làm |
+| 4 | `AppContext`: `EditorAPI`, `UploaderAPI` không còn nhận module `app`; bỏ `globals().get` | Chưa làm |
+| 5 | `vietsub/desktop/`: `platform_win`, `SecretStore`, token qua `js_api`, updater | Chưa làm |
+| 6 | `vietsub/services/`: tách OCR và dịch khỏi `app.py` | Chưa làm |
+| 7 | Tách các hàm hạng F theo pha; `options.normalize` theo schema khai báo | Chưa làm |
+| 8 | `vietsub/api/`: blueprint theo workspace và kiểm tra schema | Chưa làm |
+| 9 | `JobEngine` SQLite WAL, tự di chuyển dữ liệu JSON cũ, khoá theo nhóm tài nguyên | Chưa làm |
+| 10 | Kênh SSE, tiến độ thật và ETA, phân trang hàng đợi, dung lượng đĩa tính lười | Chưa làm |
+| 11 | Chuẩn kiểm thử: ngưỡng coverage, test hợp đồng cho nhánh 0%, ruff + pyright nghiêm ngặt | Chưa làm |
+
+### GĐ2 Task 1 — `vietsub/core/fsio.py`
+
+- Mới: gói `vietsub/core/` (logic thuần, không mạng, không Flask) và `vietsub/core/fsio.py` với `write_bytes_atomic`, `write_text_atomic`, `write_json_atomic`. Một công thức duy nhất: file tạm cùng thư mục → flush (mặc định có fsync) → `os.replace` → dọn file tạm. Tham số `guard` chạy trên mọi đường dẫn sắp tạo, thay hoặc xoá; `opener` cho nơi cần chế độ tạo file riêng.
+- 12 hàm ghi atomic ở 9 file nay gọi chung cài đặt này: `app.py` (`save_app_config`, `write_text_atomic`, `write_queue_file`, `write_project_manifest`, `write_merged_videocr_srt`), `vietsub/manifest.py`, `vietsub/srt_utils.py`, `vietsub/editor/tts.py`, `vietsub/editor/subtitles.py`, `vietsub/uploader/queue.py` (2 hàm), `vietsub/uploader/profiles.py`, `vietsub/glossary.py`, `vietsub/channel_presets.py` (2 hàm). Tên hàm và chữ ký cũ giữ nguyên.
+- Giữ nguyên hành vi từng nơi: tiền tố tên file tạm, có hay không fsync, kiểu xuống dòng, kiểm tra symlink/junction của manifest, chế độ tạo file riêng tư của hồ sơ uploader. Đã so từng byte đầu ra của bộ ghi cấu hình/hàng đợi và bộ ghi văn bản với cách ghi của v2.1.0: trùng khớp.
+- Số nơi gọi `os.replace` giảm từ 39 xuống 24 (cộng 1 trong `fsio`). Các nơi còn lại là thao tác chuyển file đã tạo xong vào vị trí (render, cache TTS, tải video, khôi phục `.bak`), không phải ghi nội dung.
+- Ghi chú: ba bộ ghi của `app.py` (cấu hình, văn bản, hàng đợi) vẫn không fsync như ở v2.1.0 để không đổi hành vi trong commit tái cấu trúc; hàng đợi sẽ chuyển sang SQLite ở Task 9.
+- Test: mới `tests/test_core_fsio.py` (9 test). 889 test Python đạt (bỏ qua 6), 224 test Node đạt, cổng lint đạt.

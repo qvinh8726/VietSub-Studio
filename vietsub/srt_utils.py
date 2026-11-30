@@ -10,7 +10,8 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import re
-import tempfile
+
+from vietsub.core import fsio
 
 __all__ = [
     "MAX_SRT_BYTES",
@@ -190,30 +191,7 @@ def backup_path_for(path) -> str:
 def _write_bytes_atomic(target: Path, payload: bytes) -> None:
     from vietsub import manifest
 
-    manifest._safe_path(str(target))
-    target.parent.mkdir(parents=True, exist_ok=True)
-    temporary = None
-    try:
-        with tempfile.NamedTemporaryFile(
-            mode="wb",
-            delete=False,
-            prefix="." + target.name + ".",
-            suffix=".tmp",
-            dir=str(target.parent),
-        ) as handle:
-            temporary = Path(handle.name)
-            handle.write(payload)
-            handle.flush()
-            os.fsync(handle.fileno())
-        manifest._safe_path(str(target))
-        os.replace(temporary, target)
-        temporary = None
-    finally:
-        if temporary is not None:
-            try:
-                temporary.unlink(missing_ok=True)
-            except OSError:
-                pass
+    fsio.write_bytes_atomic(target, payload, guard=manifest._safe_path)
 
 
 def read_srt_file(path, *, allow_empty: bool = False) -> list[dict]:

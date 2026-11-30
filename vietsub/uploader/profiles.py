@@ -16,6 +16,8 @@ import stat
 import threading
 import uuid
 
+from vietsub.core import fsio
+
 
 PLATFORMS = ("tiktok", "youtube", "facebook", "douyin", "bilibili", "xiaohongshu")
 SCHEMA_VERSION = 1
@@ -166,22 +168,14 @@ def _atomic_json(path, payload):
     """Same-directory replace, restrictive creation mode, and no partial JSON."""
     path = _assert_plain_path(path, kind="file")
     _mkdir(path.parent)
-    temporary = path.parent / ("." + path.name + "." + uuid.uuid4().hex + ".tmp")
     encoded = json.dumps(payload, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
-    descriptor = _open_private(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL)
-    try:
-        with os.fdopen(descriptor, "wb") as handle:
-            handle.write(encoded)
-            handle.flush()
-            os.fsync(handle.fileno())
-        _assert_plain_path(temporary, kind="file")
-        _assert_plain_path(path, kind="file")
-        os.replace(temporary, path)
-    finally:
-        # Only our exact random temporary file may be unlinked, never a directory.
-        _assert_plain_path(temporary, kind="file")
-        if temporary.exists():
-            temporary.unlink()
+    # The guard runs on the target and on the random temporary file before each is
+    # created, replaced or unlinked, so only a plain file of ours is ever touched.
+    fsio.write_bytes_atomic(
+        path, encoded, make_parents=False,
+        guard=lambda item: _assert_plain_path(item, kind="file"),
+        opener=lambda temporary: _open_private(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL),
+    )
 
 
 def _local_lock(path):

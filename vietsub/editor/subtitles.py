@@ -26,7 +26,8 @@ import math
 import os
 from pathlib import Path
 import re
-import tempfile
+
+from vietsub.core import fsio
 
 from .filters import _canvas_crop, _decimal, _dimensions, _layout, _validated_options
 
@@ -497,20 +498,5 @@ def write_ass(srt_path, output_path, width, height, options, *, cue_timings=None
     # Everything is validated before creating a temporary file in the target
     # directory; replace is atomic and a failed replace preserves old output.
     destination = Path(output_path)
-    temporary = None
-    try:
-        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", newline="\n", delete=False,
-                                         prefix=".ass-", suffix=".tmp", dir=destination.parent) as handle:
-            temporary = handle.name
-            handle.write(payload)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(temporary, destination)
-        temporary = None
-    finally:
-        if temporary is not None:
-            try:
-                os.unlink(temporary)
-            except FileNotFoundError:
-                pass
+    fsio.write_text_atomic(destination, payload, prefix=".ass-", make_parents=False)
     return str(output_path)

@@ -14,6 +14,7 @@ import time
 import uuid
 
 from vietsub import manifest, redaction, storage
+from vietsub.core import fsio
 
 MAX_QUEUE_BYTES = 8 * 1024 * 1024
 TERMINAL = {'success', 'error', 'needs_verification', 'cancelled', 'uncertain'}
@@ -55,14 +56,9 @@ def schedule_time(value, now=None):
 
 
 def atomic_json(path,value):
-    path=Path(path); manifest._safe_path(str(path)); path.parent.mkdir(parents=True,exist_ok=True)
-    temporary=path.with_name(path.name+'.'+uuid.uuid4().hex+'.tmp')
-    try:
-        with temporary.open('x',encoding='utf-8') as stream:
-            json.dump(value,stream,ensure_ascii=False,indent=2,allow_nan=False);stream.flush();os.fsync(stream.fileno())
-        manifest._safe_path(str(path));os.replace(temporary,path)
-    finally:
-        if temporary.exists():temporary.unlink()
+    path=Path(path)
+    # newline=None keeps the platform line endings of the previous text-mode writer.
+    fsio.write_json_atomic(path,value,newline=None,prefix=path.name+'.',guard=manifest._safe_path)
 
 
 class UploadQueue:
@@ -146,14 +142,7 @@ class UploadQueue:
         raw=json.dumps(payload,ensure_ascii=False,indent=2,allow_nan=False).encode('utf-8')
         if len(raw) > MAX_QUEUE_BYTES:
             raise ValueError('Upload queue vượt giới hạn8MiB; không nhận thêm dữ liệu để giữ khả năng mở lại.')
-        manifest._safe_path(str(self.path)); self.path.parent.mkdir(parents=True,exist_ok=True)
-        temporary=self.path.with_name(self.path.name+'.'+uuid.uuid4().hex+'.tmp')
-        try:
-            with temporary.open('xb') as stream:
-                stream.write(raw);stream.flush();os.fsync(stream.fileno())
-            manifest._safe_path(str(self.path));os.replace(temporary,self.path)
-        finally:
-            if temporary.exists():temporary.unlink()
+        fsio.write_bytes_atomic(self.path,raw,prefix=self.path.name+'.',guard=manifest._safe_path)
         self._last_persist_at=time.monotonic()
 
     def _remove_job_artifacts(self, job_ids):
