@@ -1569,6 +1569,8 @@
         }
     }
     // Old saved tasks may still carry provider boilerplate. Real errors/fallbacks remain visible.
+    // Shown beside the frame rate so "Tự động" never hides whether the GPU or the CPU encodes.
+    const encoderLabels = {h264_nvenc: 'GPU NVENC', libx264: 'CPU x264'};
     function actionableWarnings(values) {
         return Array.isArray(values) ? values.filter(value => typeof value === 'string' &&
             !/^CapCut uses an unofficial internal API; live entitlement and protocol stability are not guaranteed\.$/.test(value) &&
@@ -1582,7 +1584,9 @@
         const detail = active && String(phase).startsWith('tts') && phase !== 'tts_audio' && typeof task?.message === 'string' && task.message.trim() ? task.message : phase;
         $('editor-task-stage').textContent = task ? `${statuses[task.status]}${detail ? ` · ${String(detail)}` : ''}` : 'Chưa có tác vụ';
         $('editor-task-percent').textContent = `${Math.round(percent)}%`;
-        $('editor-task-fps').textContent = finite(task?.fps) ? `${Number(task.fps.toFixed(1))} fps` : '— fps';
+        const encoderLabel = Object.hasOwn(encoderLabels, task?.encoder) ? encoderLabels[task.encoder] : '';
+        $('editor-task-fps').textContent = `${finite(task?.fps) ? `${Number(task.fps.toFixed(1))} fps` : '— fps'}${encoderLabel ? ` · ${encoderLabel}` : ''}`;
+        $('editor-task-fps').title = encoderLabel ? `Bộ mã hoá đang dùng: ${task.encoder}` : '';
         $('editor-task-progress').setAttribute('aria-valuenow', String(Number(percent.toFixed(1))));
         $('editor-task-progress').setAttribute('aria-valuetext', `${Math.round(percent)}% · ${detail || statuses[task?.status] || 'Chưa có tác vụ'}`);
         $('editor-task-fill').style.width = `${percent}%`; $('editor-task-panel').setAttribute('aria-busy', String(active));

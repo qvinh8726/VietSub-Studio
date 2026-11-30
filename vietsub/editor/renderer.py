@@ -83,6 +83,16 @@ def _probe_media(path, ffprobe):
             "audio_offset": audio_offset}
 
 
+# NVENC rejects frames below a driver-dependent minimum (an RTX 50 refuses 128x128 and
+# 144x144 with "Frame Dimension less than the minimum supported value"), so the probe
+# and the automatic choice both use a size every supported GPU accepts.
+ENCODER_PROBE_SIZE = 256
+# Measured against libx264 veryfast crf 20 on 1080x1920 vertical-reframe output: cq 23
+# gave files 1.8-2.9x larger at the same SSIM, cq 28 matches size and SSIM on detailed
+# content and stays within 1.7x on flat synthetic content.
+NVENC_CQ = 28
+
+
 def detect_encoders(ffmpeg, *, refresh=False):
     """A compiled-in encoder is not enough: verify actual hardware initialization."""
     if not ffmpeg:
@@ -96,7 +106,8 @@ def detect_encoders(ffmpeg, *, refresh=False):
         for encoder in ("libx264", "h264_nvenc"):
             try:
                 process.capture([ffmpeg, "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i",
-                                 "color=c=black:s=128x128:r=1:d=1", "-frames:v", "1", "-an", "-c:v", encoder,
+                                 f"color=c=black:s={ENCODER_PROBE_SIZE}x{ENCODER_PROBE_SIZE}:r=1:d=1",
+                                 "-frames:v", "1", "-an", "-c:v", encoder,
                                  "-pix_fmt", "yuv420p", "-f", "null", "-"], timeout=12)
                 found[encoder] = True
             except (OSError, RuntimeError, TimeoutError, subprocess.TimeoutExpired):
@@ -136,7 +147,30 @@ def tts_progress(update):
 
 
 def _encoder_args(encoder):
-    return ["-c:v", encoder, "-preset", "p4", "-cq", "23"] if encoder == "h264_nvenc" else ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20"]
+    if encoder == "h264_nvenc":
+        return ["-c:v", encoder, "-preset", "p4", "-cq", str(NVENC_CQ)]
+    return ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20"]
+
+
+def choose_encoder(requested, available, width, height):
+    """Pick the encoder for one render: ``(encoder, warnings)``.
+
+    ``auto`` prefers NVENC only for frames at least as large as the probed size;
+    smaller outputs go straight to libx264 instead of failing over at render time.
+    """
+    warnings = []
+    nvenc = bool(available.get("h264_nvenc"))
+    if requested == "h264_nvenc":
+        if not nvenc:
+            warnings.append("NVENC không khả dụng; chuyển sang libx264.")
+        encoder = "h264_nvenc" if nvenc else "libx264"
+    elif requested == "auto" and nvenc and min(width, height) >= ENCODER_PROBE_SIZE:
+        encoder = "h264_nvenc"
+    else:
+        encoder = "libx264"
+    if not available.get(encoder):
+        raise RuntimeError("FFmpeg không có encoder H.264 hoạt động (NVENC/libx264).")
+    return encoder, warnings
 
 
 def _source_audio_timeline(metadata):
@@ -374,11 +408,8 @@ def execute(task_id, project, options, action, *, ffmpeg, ffprobe, fonts_dir, ca
         full_graph = video_graph + (";" + ";".join(audio_filters) if audio_filters else "")
         available = detect_encoders(ffmpeg)
         requested = options["encoder"]
-        encoder = "h264_nvenc" if available["h264_nvenc"] and requested != "libx264" else "libx264"
-        if requested == "h264_nvenc" and not available["h264_nvenc"]:
-            warnings.append("NVENC không khả dụng; chuyển sang libx264.")
-        if not available.get(encoder):
-            raise RuntimeError("FFmpeg không có encoder H.264 hoạt động (NVENC/libx264).")
+        encoder, encoder_warnings = choose_encoder(requested, available, graph["width"], graph["height"])
+        warnings += encoder_warnings
         temporary = work / "render.mp4"
         def render_with(selected):
             # Filter threading stays at FFmpeg's default: pinning the graph to one thread

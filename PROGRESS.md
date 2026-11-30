@@ -12,7 +12,7 @@
 |---|---|---|
 | 1 | Làm mờ nền reframe dọc trên bản thu nhỏ | Xong |
 | 2 | Bỏ `-filter_complex_threads 1` ở renderer | Xong |
-| 3 | Dò NVENC 256×256, hiện encoder trên UI, cân `-cq` | Chưa làm |
+| 3 | Dò NVENC 256×256, hiện encoder trên UI, cân `-cq` | Xong |
 | 4 | Tích hợp PR #24, xử lý PR #23 | Chưa làm |
 | 5 | Tương phản WCAG AA, nền cửa sổ native | Chưa làm |
 | 6 | Dữ liệu thô trên UI Publish Hub và Auto Edit | Chưa làm |
@@ -58,3 +58,19 @@
 - `tools/phase2_qa.py`: đạt ở 1280×720, 1440×900, 1920×1080 (render thật, trộn TTS thật, `issues` rỗng).
 - Test: 872 test Python đạt (bỏ qua 6), 218 test Node đạt.
 - **[CHƯA KIỂM CHỨNG]** máy ít nhân CPU và footage thật; lý do ban đầu của cờ không được ghi lại trong repo.
+
+### Task 3 — Dò NVENC đúng, hiện encoder trên UI, cân `-cq`
+
+- Sửa: `vietsub/editor/renderer.py` (`ENCODER_PROBE_SIZE = 256`, `NVENC_CQ = 28`, hàm mới `choose_encoder`), `static/editor.js` (ô tốc độ khung hình hiện thêm "GPU NVENC" hoặc "CPU x264"), test mới trong `tests/test_editor_render.py` và `tests/frontend/editor.test.mjs`.
+- Dò encoder: trên máy này `detect_encoders()` trước đây trả `h264_nvenc: False`, nay trả `True`. Chế độ Tự động chỉ chọn NVENC khi cả hai chiều đầu ra từ 256 px; khung nhỏ hơn đi thẳng libx264 thay vì thất bại rồi mới chuyển.
+- Render thật qua `renderer.execute`, nguồn 1920×1080 → dọc 1080×1920, clip 10 giây: Tự động dùng `h264_nvenc`, không cảnh báo.
+- Cân `-cq` so với libx264 veryfast crf 20 trên đầu ra reframe dọc 1080×1920 (bitrate và SSIM so với bản không nén):
+
+| Nội dung | libx264 crf 20 | NVENC cq 23 (cũ) | NVENC cq 26 | NVENC cq 28 (chọn) | NVENC cq 30 |
+|---|---|---|---|---|---|
+| testsrc2 | 1.852 kbps, 0,9846 | ×2,85, 0,9855 | ×2,12, 0,9852 | ×1,69, 0,9848 | ×1,37, 0,9843 |
+| mandelbrot | 4.582 kbps, 0,9872 | ×1,76, 0,9886 | ×1,26, 0,9878 | ×0,99, 0,9872 | ×0,77, 0,9863 |
+| smptehdbars + nhiễu nhẹ | 1.147 kbps, 0,9942 | ×0,47, 0,9946 | ×0,21, 0,9945 | ×0,08, 0,9943 | ×0,04, 0,9941 |
+
+- Test: 875 test Python đạt (bỏ qua 6), 219 test Node đạt.
+- **[CHƯA KIỂM CHỨNG]** GPU NVIDIA đời khác (ngưỡng kích thước tối thiểu khác nhau), và `-cq 28` trên footage thật; cần soi mắt trước khi phát hành.
