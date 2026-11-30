@@ -7,6 +7,7 @@ All notable changes to VietSub Studio are documented here.
 ### Hiệu năng
 
 - **Render khung dọc:** nền mờ của chế độ reframe 9:16 được tính trên bản thu nhỏ (1/4 hoặc 1/2 tuỳ độ mờ) rồi phóng lại đúng canvas, thay cho boxblur ở độ phân giải đầy đủ. Đo trên clip tổng hợp: nhanh hơn 2,1–2,8 lần, SSIM từ 0,992 trở lên so với kết quả cũ.
+- **Luồng filter khi render:** lệnh render video không còn ép `-filter_complex_threads 1`. Đầu ra filter trùng khớp từng bit với trước đây; thời gian render giảm 1,4–1,9 lần tuỳ kịch bản trên máy đo. Pipeline ghép audio TTS giữ nguyên cờ vì đo không thấy lợi.
 
 ## [2.1.0] - 2026-11-25
 

@@ -68,6 +68,18 @@ class RenderIntegrationTests(unittest.TestCase):
         import sys
         self.assertNotIn('audio_separator.separator', sys.modules)
 
+    def test_render_leaves_filter_threading_to_ffmpeg(self):
+        from vietsub.editor import process
+        run, commands = process.run, []
+        def spy(command, **kwargs):
+            commands.append(list(command))
+            return run(command, **kwargs)
+        with patch.object(process, 'run', side_effect=spy):
+            self.execute('render', {'reframe': 'vertical', 'output_height': 720, 'font_size': 20, 'encoder': 'libx264'})
+        renders = [command for command in commands if '-filter_complex' in command]
+        self.assertEqual(len(renders), 1)
+        self.assertNotIn('-filter_complex_threads', renders[0])
+
     def test_nvenc_runtime_failure_falls_back_not_lists_only(self):
         from vietsub.editor import process
         capture = process.capture

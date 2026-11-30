@@ -381,7 +381,9 @@ def execute(task_id, project, options, action, *, ffmpeg, ffprobe, fonts_dir, ca
             raise RuntimeError("FFmpeg không có encoder H.264 hoạt động (NVENC/libx264).")
         temporary = work / "render.mp4"
         def render_with(selected):
-            command = [ffmpeg, "-hide_banner", "-y", "-filter_complex_threads", "1", *inputs,
+            # Filter threading stays at FFmpeg's default: pinning the graph to one thread
+            # made the video filters, not the encoder, the bottleneck (1.4-1.7x slower).
+            command = [ffmpeg, "-hide_banner", "-y", *inputs,
                        "-filter_complex", full_graph, "-map", graph["output_label"]]
             command += ["-map", audio_label, "-c:a", "aac", "-b:a", "192k"] if audio_label else ["-an"]
             command += [*_encoder_args(selected), "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-metadata:s:v:0", "rotate=0", "-t", str(duration),
