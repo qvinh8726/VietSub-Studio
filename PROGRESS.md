@@ -310,7 +310,7 @@ Nhánh PR: `upgrade/v3-phase2`, xếp chồng lên `upgrade/v3-phase1`. Nguyên 
 - Mới: `requirements-test.txt` (ghim `coverage`), `tests/test_quality_gates.py` (3 test giữ cho cấu hình, danh sách module và bước CI khớp nhau).
 - Test: 945 test Python đạt (bỏ qua 7), 228 test Node đạt, cổng lint đạt, pyright 0 lỗi.
 - **Chưa làm:** test hợp đồng bằng fixture HTTP/CDP ghi lại cho `translate_srt_via_gemini_edge` và `download_via_browser_capture`. Fixture loại này phải được ghi từ phiên thật đã đăng nhập Gemini và nền tảng video trên máy của người bảo trì; tôi không tự tạo dữ liệu "ghi lại" giả.
-- **[CHƯA KIỂM CHỨNG]** hai bước CI mới (`coverage report`, `pyright`) trên runner GitHub; sẽ thấy kết quả khi PR Giai đoạn 2 chạy CI.
+- Hai bước CI mới (`coverage report`, `pyright`) đã chạy xanh trên runner GitHub ở PR #26.
 
 ### GĐ2 Task 10 (một phần) — Cache dung lượng đĩa cho hàng đợi
 
@@ -346,7 +346,7 @@ Giai đoạn này **chưa hoàn tất toàn bộ** 11 mục của kế hoạch. 
   - Build EXE portable thật bằng PyInstaller 6.22.3: `--self-check-crypto` đạt; chế độ `--server` chạy được với các bí danh module mới, phục vụ `static/api-token.js`, từ chối gọi API không có token (403), mở được `jobs.sqlite3` và trả lịch sử Auto Edit. Ở chế độ cửa sổ, EXE chỉ nghe trên `127.0.0.1` với cổng ngẫu nhiên, trang trả về có thẻ token rỗng, API không token trả 403.
 - Các mục **[CHƯA KIỂM CHỨNG]** của giai đoạn này:
   1. Trong bản EXE ở chế độ cửa sổ, việc trang nhận token qua cầu nối pywebview chưa quan sát được từ bên ngoài (đã kiểm khi chạy từ mã nguồn với WebView2 thật). Cách kiểm: mở EXE, nếu hàng đợi và Thiết lập tải được thì cầu nối hoạt động.
-  2. Hai bước CI mới (`coverage report`, `pyright`) trên runner GitHub.
+  2. ~~Hai bước CI mới (`coverage report`, `pyright`) trên runner GitHub.~~ Đã kiểm chứng: cả 5 job của PR #26 đều xanh.
   3. Thay đổi hành vi của bộ đọc SRT hợp nhất (Task 2) trên file SRT thật của người dùng, nhất là file do công cụ khác xuất ra.
   4. `jobs.sqlite3` khi chạy từ mã nguồn trong thư mục OneDrive.
   5. Trên máy không phải Windows, app nay từ chối lưu bí mật (Task 5); chưa chạy thử trên macOS hay Linux.
