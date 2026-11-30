@@ -1655,8 +1655,36 @@ def shutdown_automation_browser():
         return False
 
 
+# Chromium writes the port it picked for --remote-debugging-port=0 into this file of
+# its --user-data-dir. Browsers started by v2.1.0 and older used the fixed legacy port.
+DEVTOOLS_ACTIVE_PORT_FILE = "DevToolsActivePort"
+
+
+def read_devtools_active_port(profile):
+    """Port of the browser running on this app-owned profile, or None."""
+    try:
+        with open(os.path.join(profile, DEVTOOLS_ACTIVE_PORT_FILE), "r", encoding="ascii", errors="replace") as handle:
+            first_line = handle.readline().strip()
+    except OSError:
+        return None
+    return int(first_line) if first_line.isdigit() and 0 < int(first_line) < 65536 else None
+
+
+def clear_devtools_active_port(profile):
+    """Forget a previous run's port before a new browser starts on the profile."""
+    try:
+        os.remove(os.path.join(profile, DEVTOOLS_ACTIVE_PORT_FILE))
+    except FileNotFoundError:
+        pass
+
+
 def get_browser_debug_port():
-    return BROWSER_DEBUG_PORT
+    """Random port of the app's own browser; the legacy fixed port when none is recorded."""
+    try:
+        port = read_devtools_active_port(browser_profile_dir(get_browser_kind()))
+    except (OSError, ValueError):
+        port = None
+    return port or BROWSER_DEBUG_PORT
 
 
 def browser_debug_url(path=""):
@@ -2198,14 +2226,17 @@ def ensure_browser_running(background=None, config=None, *, headless=None, start
         if background is None:
             background = bool(config.get("edge_background", True))
         os.makedirs(profile, exist_ok=True)
+        clear_devtools_active_port(profile)
         log_to_app(f"Đang mở {label} {'headless' if headless else 'hiển thị'} với profile riêng của app: {profile}")
         process = subprocess.Popen(
-            browser_source.launch_command(executable, profile, port=port, background=background,
+            # Port 0: the browser picks a free loopback port and records it in its profile.
+            browser_source.launch_command(executable, profile, port=0, background=background,
                                           headless=headless, start_url=start_url),
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             close_fds=True,
         )
-        if not wait_for_debug_port(lambda payload: is_valid_browser_debug_payload(payload, kind),
+        if not wait_for_debug_port(lambda payload: read_devtools_active_port(profile) is not None
+                                   and is_valid_browser_debug_payload(payload, kind),
                                    BROWSER_COLD_START_POLLS):
             raise BrowserStartError(
                 f"{label} đã mở nhưng cổng điều khiển {port} không phản hồi sau "
@@ -2222,6 +2253,7 @@ def ensure_browser_running(background=None, config=None, *, headless=None, start
         browser_lifecycle.remember(instance)
         if background and not headless:
             minimize_browser_window()
+        port = get_browser_debug_port()
         log_to_app(f"Đã mở {label} và kết nối cổng điều khiển {port}.")
         return True
 

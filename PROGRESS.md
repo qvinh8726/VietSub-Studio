@@ -17,7 +17,7 @@
 | 5 | Tương phản WCAG AA, nền cửa sổ native | Xong |
 | 6 | Dữ liệu thô trên UI Publish Hub và Auto Edit | Xong |
 | 7 | Tự dò và chọn đường dẫn VideOCR | Xong |
-| 8 | CDP: bỏ `--remote-allow-origins=*`, cổng ngẫu nhiên | Chưa làm |
+| 8 | CDP: bỏ `--remote-allow-origins=*`, cổng ngẫu nhiên | Xong |
 | 9 | Bỏ inline style, gỡ `'unsafe-inline'` khỏi CSP | Chưa làm |
 | 10 | Xoá mã chết Douzy, `usedforsecurity=False` cho MD5 | Chưa làm |
 | 11 | `requests>=2.33.0`, Dependabot, pip-audit, bandit, ruff baseline, `pyproject.toml` | Chưa làm |
@@ -108,3 +108,12 @@
 - Test mới trong `tests/test_app.py` (lưu, từ chối đường dẫn sai, xoá lựa chọn, thứ tự phân giải). 877 test Python đạt (bỏ qua 6), 224 test Node đạt. `tools/workbench_qa.py` và `tools/phase1_qa.py` đạt.
 - Trên máy này: tự dò ra `C:\Program Files\VideOCR\videocr-cli.exe`.
 - **[CHƯA KIỂM CHỨNG]** hộp thoại chọn thư mục trong cửa sổ WebView2 thật, và VideOCR cài ở ổ đĩa hoặc thư mục khác mặc định.
+
+### Task 8 — CDP: bỏ `--remote-allow-origins=*`, cổng ngẫu nhiên
+
+- Sửa `vietsub/sources/browser.py`: lệnh mở trình duyệt không còn `--remote-allow-origins=*`.
+- Sửa `app.py`: trình duyệt được mở với `--remote-debugging-port=0`; app đọc lại cổng từ file `DevToolsActivePort` trong profile riêng của mình (`read_devtools_active_port`, `clear_devtools_active_port`, `get_browser_debug_port`). Khi chờ trình duyệt khởi động, app chỉ chấp nhận phản hồi sau khi file cổng đã xuất hiện, nên không nhận nhầm một trình duyệt lạ đang giữ cổng 9222. Cổng 9222 chỉ còn là cổng dự phòng để nhận diện và đóng trình duyệt do bản 2.1.0 trở về trước mở.
+- Logic kiểm tra chủ sở hữu (PID, file thực thi, profile, phiên CDP) giữ nguyên; chỉ nguồn của số cổng thay đổi.
+- Test: cập nhật `tests/test_browser.py` (lệnh mở dùng cổng 0, không có cờ allow-origins) và thêm `DevToolsActivePortTests`. 879 test Python đạt (bỏ qua 6), 224 test Node đạt.
+- Chạy thật với Chromium 149 của Playwright qua đúng `launch_command(port=0)`: cổng ghi nhận 61310, `connect_over_cdp` kết nối được khi không có `--remote-allow-origins`.
+- **[CHƯA KIỂM CHỨNG]** Chrome và Edge bản ổn định cài trên máy người dùng, chế độ hiện cửa sổ để đăng nhập, và trường hợp nâng cấp khi trình duyệt của bản cũ còn đang chạy trên cổng 9222.

@@ -87,13 +87,14 @@ class LaunchCommandTests(unittest.TestCase):
             "--remote-debugging-port=9222",
             "--remote-debugging-address=127.0.0.1",
             f"--user-data-dir={profile}",
-            "--remote-allow-origins=*",
             "--no-first-run",
             "--no-default-browser-check",
             "--disable-blink-features=AutomationControlled",
             "--start-minimized",
         ):
             self.assertIn(flag, command)
+        # Chrome's DevTools origin check stays on: Playwright connects without an Origin header.
+        self.assertFalse([flag for flag in command if flag.startswith("--remote-allow-origins")])
         # One blank start tab: callers open their own pages, so a launch never adds a second tab.
         self.assertEqual(command[-1], "about:blank")
         self.assertNotIn("--start-minimized", browser.launch_command(CHROME, profile, background=False))
@@ -141,6 +142,31 @@ class FakeDebugPort:
                 "headless": any(argument.startswith("--headless") for argument in command)}
 
 
+class DevToolsActivePortTests(unittest.TestCase):
+    def test_the_recorded_port_is_read_back_and_bad_files_are_ignored(self):
+        with tempfile.TemporaryDirectory() as profile:
+            self.assertIsNone(app.read_devtools_active_port(profile))
+            port_file = os.path.join(profile, app.DEVTOOLS_ACTIVE_PORT_FILE)
+            for content, expected in (("51234\n/devtools/browser/abc\n", 51234), ("0\n", None), ("70000\n", None),
+                                      ("not-a-port\n", None), ("", None)):
+                with self.subTest(content=content):
+                    with open(port_file, "w", encoding="ascii") as handle:
+                        handle.write(content)
+                    self.assertEqual(app.read_devtools_active_port(profile), expected)
+            app.clear_devtools_active_port(profile)
+            self.assertFalse(os.path.exists(port_file))
+            app.clear_devtools_active_port(profile)   # already gone: not an error
+
+    def test_the_debug_port_follows_the_profile_and_falls_back_to_the_legacy_port(self):
+        with tempfile.TemporaryDirectory() as profile:
+            with patch.object(app, "browser_profile_dir", return_value=profile), patch.object(app, "get_browser_kind", return_value="chrome"):
+                self.assertEqual(app.get_browser_debug_port(), app.BROWSER_DEBUG_PORT)
+                with open(os.path.join(profile, app.DEVTOOLS_ACTIVE_PORT_FILE), "w", encoding="ascii") as handle:
+                    handle.write("49152\n/devtools/browser/abc\n")
+                self.assertEqual(app.get_browser_debug_port(), 49152)
+                self.assertEqual(app.browser_debug_url("/json/version"), "http://127.0.0.1:49152/json/version")
+
+
 class EnsureBrowserTests(unittest.TestCase):
     def setUp(self):
         app.browser_lifecycle.forget()
@@ -156,6 +182,9 @@ class EnsureBrowserTests(unittest.TestCase):
             patch.object(app, "owned_browser_instance", side_effect=port.instance),
             patch.object(app, "browser_profile_in_use", return_value=False),
             patch.object(app, "minimize_browser_window"),
+            # A started Chromium records the port it picked in its profile; the fake one "picks" 9222.
+            patch.object(app, "read_devtools_active_port", side_effect=lambda profile: 9222 if port.commands else None),
+            patch.object(app, "clear_devtools_active_port"),
             patch.object(app.subprocess, "Popen", side_effect=port.popen),
             patch.object(app.time, "sleep", sleep or Mock()),
         )
@@ -178,7 +207,8 @@ class EnsureBrowserTests(unittest.TestCase):
         command = port.commands[0]
         self.assertEqual(command[0], CHROME)
         self.assertIn(f"--user-data-dir={app.browser_profile_dir('chrome')}", command)
-        self.assertIn("--remote-debugging-port=9222", command)
+        # The browser picks its own free port; the app reads it back from the profile.
+        self.assertIn("--remote-debugging-port=0", command)
         self.assertTrue(sleep.call_args_list)
         self.assertTrue(all(call.args == (0.3,) for call in sleep.call_args_list))
 
@@ -288,6 +318,8 @@ class EnsureBrowserTests(unittest.TestCase):
             patch.object(app, "get_debug_port_owner", return_value=old),
             patch.object(app, "close_debug_browser", side_effect=lambda owner: state.update(closed=True)) as close,
             patch.object(app, "browser_profile_in_use", return_value=False),
+            patch.object(app, "read_devtools_active_port", side_effect=lambda profile: 9222 if port.commands else None),
+            patch.object(app, "clear_devtools_active_port"),
             patch.object(app.subprocess, "Popen", side_effect=port.popen),
             patch.object(app.time, "sleep"),
         ):

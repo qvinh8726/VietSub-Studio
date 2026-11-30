@@ -116,7 +116,6 @@ def launch_command(executable, profile, *, port=DEBUG_PORT, background=False, st
         f"--remote-debugging-port={int(port)}",
         "--remote-debugging-address=127.0.0.1",
         f"--user-data-dir={profile}",
-        "--remote-allow-origins=*",
         "--no-first-run",
         "--no-default-browser-check",
         "--disable-blink-features=AutomationControlled",
