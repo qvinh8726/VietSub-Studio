@@ -176,3 +176,27 @@
 - Test mới trong `tests/test_release_contract.py`: file hướng dẫn phải giữ BOM, không có CR, dòng đầu khớp `APP_VERSION`.
 - Test: 880 test Python đạt (bỏ qua 6), 224 test Node đạt; cổng lint đạt.
 - Ghi chú về độ ổn định: trong các lần chạy toàn bộ ở task này có 1 lần hỏng 1 test mà không ghi lại được tên; 5 lần chạy ngay sau đó đều đạt. Chạy dưới tải CPU (16 tiến trình bận) thì 2 test nhạy thời gian hỏng ở 1 trong 2 lần: `test_tts_parallel.ParallelTTSTests.test_track_deadline_stops_parallel_workers_and_preserves_good_output` và `test_capcut_poll.CapCutPollTests.test_running_poll_expires_within_sentence_budget`. Chưa sửa hai test này (ngoài phạm vi Task 12).
+
+### Tổng kết Giai đoạn 1
+
+- 13/13 task xong, mỗi task một commit; thêm một commit sửa bổ sung cho Task 8 (`4542a7c`).
+- Kiểm chứng trên cây cuối của giai đoạn:
+  - Python 3.12.10 với các bản ghim mới: 880 test đạt (bỏ qua 6). Python 3.14.3: 880 test đạt. Node: 224 test đạt.
+  - 2 test Playwright trên DOM thật và 5 script QA (`workbench_qa`, `phase1_qa`, `phase2_qa`, `phase3_qa`, `system_qa`) đạt với Playwright 1.64.1 + Chromium 156.
+  - Cổng lint (`tools/lint_baseline.py`) đạt; `pip-audit` không báo lỗ hổng.
+- Render thật qua `renderer.execute`, nguồn ngang 1920×1080 dài 30 giây → dọc 1080×1920, có che chữ, phụ đề và audio (lấy lần nhanh hơn trong 2 lần):
+
+| Bản | Encoder được dùng | Thời gian | So với thời gian thực |
+|---|---|---|---|
+| v2.1.0 (`main`), Tự động | libx264 (NVENC bị dò sai) | 35,1 s | 0,85× |
+| Nhánh này, Tự động | h264_nvenc | 8,2 s | 3,67× |
+| Nhánh này, ép libx264 | libx264 | 9,1 s | 3,30× |
+
+  Nhanh hơn 4,3 lần ở chế độ Tự động và 3,8 lần khi cùng dùng libx264. Kế hoạch đặt mục tiêu 6,7 lần (69,4 s → 10,3 s); thời gian tuyệt đối đạt mục tiêu (8,2–9,1 s), nhưng mốc 69,4 s của bản cũ không tái lập được hôm nay (đo được 35,1 s), nên tỉ lệ thấp hơn.
+- Các mục **[CHƯA KIỂM CHỨNG]** cần kiểm trên máy Windows thật:
+  1. Soi bằng mắt chất lượng nền mờ và mức `-cq 28` của NVENC trên footage thật (Task 1, 3). Trên nội dung tổng hợp ít chi tiết, file NVENC lớn hơn libx264 khoảng 1,6 lần.
+  2. Dò NVENC trên GPU NVIDIA đời khác; máy ít nhân CPU khi bỏ giới hạn luồng filter (Task 2, 3).
+  3. Cửa sổ WebView2 thật: không chớp sáng lúc mở (Task 5), nút "Sao chép mã" (Task 6), hộp thoại chọn thư mục VideOCR (Task 7), CSP không còn `'unsafe-inline'` (Task 9).
+  4. Trình duyệt tự động hoá với Chrome và Edge bản ổn định, kể cả cửa sổ đăng nhập, và trường hợp trình duyệt của bản 2.1.0 còn đang chạy trên cổng 9222 lúc nâng cấp (Task 8).
+  5. Workflow GitHub Actions mới và bản build bằng Python 3.12 của CI (Task 11).
+- Việc để lại cho người bảo trì: tăng `APP_VERSION` lên 2.1.1, ký và phát hành theo `RELEASING.md`.
