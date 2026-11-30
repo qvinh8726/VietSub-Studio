@@ -218,10 +218,10 @@ test('polling renders backend progress/message without overwriting a newer TTS d
     assert.equal(h.editor.state().options.tts_speed, 1.8); assert.equal(h.editor.state().options.tts_voice, 'next-voice');
     assert.equal(sent.tts_speed, .8); assert.equal(sent.tts_voice, 'saved-capcut'); assert.equal(sent.tts_fallback, false);
     await h.poll(1000);
-    assert.equal(h.elements['editor-task-stage'].textContent, 'Đang xử lý · tts_audio', 'audio processing hides stale synthesis message');
-    assert.equal(h.elements['editor-task-progress'].getAttribute('aria-valuetext'), '65% · tts_audio');
+    assert.equal(h.elements['editor-task-stage'].textContent, 'Đang xử lý · Xử lý âm thanh giọng đọc', 'audio processing hides stale synthesis message');
+    assert.equal(h.elements['editor-task-progress'].getAttribute('aria-valuetext'), '65% · Xử lý âm thanh giọng đọc');
     await h.poll(1000);
-    assert.equal(h.elements['editor-task-stage'].textContent, 'Hoàn tất · done', 'terminal status hides stale in-flight message');
+    assert.equal(h.elements['editor-task-stage'].textContent, 'Hoàn tất', 'terminal status hides stale in-flight message and the raw phase code');
     assert.equal(h.elements['editor-task-percent'].textContent, '100%');
     assert.equal(h.elements['editor-output-audio'].src, '/api/editor/jobs/tts-a/output');
     assert.equal(h.editor.state().dirty, true); assert.equal(h.editor.state().options.tts_speed, 1.8);

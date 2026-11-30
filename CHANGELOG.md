@@ -8,6 +8,7 @@ All notable changes to VietSub Studio are documented here.
 
 - Thang cỡ chữ thống nhất 12/13/14/16 px thay cho 11 cỡ chữ lẻ (đa số 11–11,5 px); trạng thái disabled dễ nhận hơn; hàng đợi trống gọn hơn; rà lại nhãn; bỏ các nhãn nội bộ "Upload · Phase 3" và "WORKSPACE 0x" (PR #24).
 - Tương phản đạt WCAG AA: chữ trên nút chính đổi sang màu tối (5,92:1 thay cho 3,18:1), chữ phụ `--text-3` sáng hơn (4,59:1 trên bề mặt tối nhất). Cửa sổ native dùng cùng màu nền tối với giao diện để không chớp sáng lúc mở app.
+- Publish Hub và Auto Edit không còn để lộ dữ liệu kỹ thuật thô: giờ hẹn đăng hiện dạng ngày giờ Việt Nam thay cho số epoch, mã pha nội bộ được dịch, mã tác vụ 32 ký tự chuyển vào nút "Sao chép mã".
 
 ### Hiệu năng
 

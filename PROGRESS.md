@@ -15,7 +15,7 @@
 | 3 | Dò NVENC 256×256, hiện encoder trên UI, cân `-cq` | Xong |
 | 4 | Tích hợp PR #24, xử lý PR #23 | Xong |
 | 5 | Tương phản WCAG AA, nền cửa sổ native | Xong |
-| 6 | Dữ liệu thô trên UI Publish Hub và Auto Edit | Chưa làm |
+| 6 | Dữ liệu thô trên UI Publish Hub và Auto Edit | Xong |
 | 7 | Tự dò và chọn đường dẫn VideOCR | Chưa làm |
 | 8 | CDP: bỏ `--remote-allow-origins=*`, cổng ngẫu nhiên | Chưa làm |
 | 9 | Bỏ inline style, gỡ `'unsafe-inline'` khỏi CSP | Chưa làm |
@@ -90,3 +90,12 @@
 - Kết quả tính: chữ nút chính 5,92:1 (hover 7,09:1, active 4,66:1); `--text-3` trên `surface-3` 4,59:1.
 - `tools/workbench_qa.py` đạt. Test: 875 test Python đạt (bỏ qua 6), 222 test Node đạt.
 - **[CHƯA KIỂM CHỨNG]** hiện tượng chớp sáng khi mở cửa sổ WebView2 thật (chỉ sửa theo mã, chưa quan sát bằng mắt).
+
+### Task 6 — Dữ liệu thô trên UI Publish Hub và Auto Edit
+
+- Sửa `static/uploader.js`: giờ hẹn đăng hiện dạng "Hẹn đăng lúc 12:34 30/11/2026 (giờ Việt Nam)" thay cho số epoch; mã pha (`waiting`, `snapshot`, `committing`…) được dịch qua bảng `phaseLabels`, mã lạ thì ẩn; mã tác vụ 32 ký tự không còn in ra màn hình mà nằm sau nút "Sao chép mã"; dòng chi tiết phiên đăng nhập bỏ mã thô.
+- Sửa `static/editor.js`: dòng trạng thái Auto Edit dịch mã pha ("Render video", "Xử lý âm thanh giọng đọc"…); pha kết thúc không còn lặp kiểu "Hoàn tất · done".
+- Nhãn "Upload · Phase 3" và "WORKSPACE 0x" đã bỏ từ PR #24 (Task 4).
+- Test: thêm 2 test frontend (`uploader.test.mjs`, `editor.test.mjs`), cập nhật 3 khẳng định cũ trong `tests/editor_tts.test.js` vốn khoá mã pha thô. 875 test Python đạt (bỏ qua 6), 224 test Node đạt.
+- QA: `tools/phase3_qa.py` đạt; `tools/system_qa.py` đạt ở lần chạy lại (lần đầu hết 30 giây chờ video sẵn sàng, không liên quan thay đổi này).
+- **[CHƯA KIỂM CHỨNG]** nút "Sao chép mã" trong WebView2 thật (clipboard phụ thuộc quyền của WebView).

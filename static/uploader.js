@@ -25,6 +25,22 @@
         cancelled: 'Đã huỷ',
         uncertain: 'Chưa rõ kết quả · nguy cơ đăng trùng',
     };
+    // Backend phase codes never reach the screen untranslated; an unknown code is simply omitted.
+    const phaseLabels = Object.freeze({
+        waiting: 'Chờ tới lượt', snapshot: 'Chụp bản sao video', prepare: 'Chuẩn bị', committing: 'Đang gửi lên nền tảng',
+        confirming: 'Đang xác nhận kết quả', verify: 'Đang xác minh', awaiting_user_submit: 'Chờ bạn bấm Đăng',
+        done: 'Xong', cancelled: 'Đã huỷ', interrupted: 'Bị gián đoạn', error: 'Lỗi',
+    });
+    const scheduleFormat = new Intl.DateTimeFormat('vi-VN', {timeZone: 'Asia/Saigon', hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit', year: 'numeric'});
+    // scheduled_at is epoch seconds from the queue; an ISO string is accepted for older payloads.
+    function formatSchedule(value) {
+        const date = typeof value === 'number' && Number.isFinite(value) ? new Date(value * 1000) : typeof value === 'string' && value ? new Date(value) : null;
+        return date && !Number.isNaN(date.getTime()) ? scheduleFormat.format(date) : '';
+    }
+    async function copyTaskCode(code) {
+        try { await window.navigator.clipboard.writeText(code); notify('Đã sao chép mã tác vụ.'); }
+        catch (_) { notify('Không sao chép được mã tác vụ.', 'error'); }
+    }
     const sessionLabels = { unknown: 'Chưa kiểm tra', ready: 'Sẵn sàng', alive: 'Sẵn sàng', expired: 'Hết phiên', needs_verification: 'Cần xác minh', error: 'Lỗi kiểm tra' };
     const activeQueue = new Set(['queued', 'scheduled', 'running', 'awaiting_user_submit']);
     const activeSessions = new Set(['queued', 'running', 'needs_verification']);
@@ -558,7 +574,7 @@
                     ? 'Đăng nhập thủ công trong cửa sổ riêng của app'
                     : 'Kiểm tra phiên cục bộ';
             panel.appendChild(node('strong', heading));
-            panel.appendChild(node('p', `${task.id} · ${statuses[task.status] || task.status}${task.error ? ' · ' + task.error : ''}`, 'uploader-session-detail'));
+            panel.appendChild(node('p', `${statuses[task.status] || 'Không rõ trạng thái'}${task.error ? ' · ' + task.error : ''}`, 'uploader-session-detail'));
             if (activeSessions.has(task.status)) {
                 const bar = node('div', '', 'uploader-profile-actions');
                 if (task.action === 'login') bar.appendChild(button('Tôi đã đăng nhập xong', () => sessionAction(task, 'finish'), profileBusy.has(profile.id), 'btn-secondary'));
@@ -814,7 +830,9 @@
             const stepText = typeof task.step === 'string' && Object.hasOwn(stepLabels, task.step) ? ` · ${stepLabels[task.step]}` : '';
             const modeTag = uploadModeLabels[task.upload_mode] ? ` · ${uploadModeLabels[task.upload_mode]}` : '';
             const debugTag = task.debug_mode ? ' · Debug Trace' : '';
-            row.appendChild(node('p', `${typeof task.phase === 'string' ? task.phase : ''}${stepText} · ${task.percent}% · ${modeLabels[task.visibility] || 'Chế độ từ app'}${modeTag}${debugTag}\n${task.id}`));
+            const phaseText = typeof task.phase === 'string' && Object.hasOwn(phaseLabels, task.phase) ? phaseLabels[task.phase] : '';
+            const progressText = [phaseText, stepText.replace(/^ · /, '')].filter(Boolean).join(' · ');
+            row.appendChild(node('p', [progressText, `${task.percent}%`, `${modeLabels[task.visibility] || 'Chế độ từ app'}${modeTag}${debugTag}`].filter(Boolean).join(' · ')));
             if (typeof task.failed_step === 'string' && Object.hasOwn(stepLabels, task.failed_step) && ['error', 'needs_verification', 'uncertain'].includes(task.status)) {
                 row.appendChild(node('p', `Dừng tại bước: ${stepLabels[task.failed_step]}`, 'uploader-job-step-failed'));
             }
@@ -824,7 +842,8 @@
                     : 10;
                 row.appendChild(node('p', `Trình duyệt đã mở và điền sẵn nội dung. Hãy xử lý CAPTCHA (nếu có) rồi bấm nút Đăng trên trình duyệt, hoặc bấm “Xác nhận đã đăng” sau khi hoàn tất (tối đa còn ~${remainMin} phút).`, 'uploader-job-assisted'));
             }
-            if (task.scheduled_at) row.appendChild(node('p', `Lịch cục bộ: ${String(task.scheduled_at)} · Asia/Saigon. App và máy tính phải đang chạy.`));
+            const scheduleText = formatSchedule(task.scheduled_at);
+            if (scheduleText) row.appendChild(node('p', `Hẹn đăng lúc ${scheduleText} (giờ Việt Nam). App và máy tính phải đang chạy.`));
             if (typeof task.error === 'string' && task.error) row.appendChild(node('p', task.error, 'uploader-job-error'));
             if (['uncertain', 'needs_verification'].includes(task.status)) row.appendChild(node('p', 'Kiểm tra trực tiếp tài khoản trước khi thử lại. Video có thể đã được đăng; thử lại có nguy cơ đăng trùng.', 'uploader-job-error'));
             const screenshot = safeScreenshotUrl(task.screenshot_url, task.id);
@@ -847,6 +866,9 @@
             }
             if (activeQueue.has(task.status) || task.status === 'needs_verification') { const el = button('Huỷ tác vụ đăng', () => queueAction(task, 'cancel'), queueBusy.has(task.id), 'btn-danger'); el.dataset.uploaderFocus = `cancel-${task.id}`; actions.appendChild(el); }
             if (['error', 'cancelled', 'uncertain', 'needs_verification'].includes(task.status)) { const el = button('Thử lại…', () => queueAction(task, 'retry'), queueBusy.has(task.id), 'btn-secondary'); el.dataset.uploaderFocus = `retry-${task.id}`; actions.appendChild(el); }
+            const copyBtn = button('Sao chép mã', () => copyTaskCode(task.id), false, 'btn-ghost');
+            copyBtn.title = 'Sao chép mã tác vụ để gửi kèm khi báo lỗi'; copyBtn.dataset.uploaderFocus = `copy-${task.id}`;
+            actions.appendChild(copyBtn);
             row.appendChild(actions); rows.push(row);
         }
         if (!rows.length) rows.push(node('p', 'Chưa có tác vụ đăng. Chọn video, tài khoản và chủ động thêm vào hàng đợi.', 'field-help'));
