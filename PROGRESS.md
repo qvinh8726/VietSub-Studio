@@ -412,7 +412,8 @@ Giai đoạn 3 của kế hoạch rất rộng. **Phần lớn chưa làm.** Tô
 Ghi chú cho người làm tiếp mục tìm kiếm và lọc hàng đợi: phần chọn và xoá hàng loạt (`setQueueSelection`, `updateBulkControls`) hiện tính trên toàn bộ hàng đợi. Khi thêm bộ lọc, việc chọn phải được giới hạn trong các job đang hiển thị, nếu không người dùng có thể xoá job mà họ không nhìn thấy. Tôi không làm mục này vội vì nó đụng tới luồng xoá file.
 
 - Kiểm chứng trên cây cuối của giai đoạn: 982 test Python đạt trên cả Python 3.12 và 3.14 (bỏ qua 7), 229 test Node đạt; cổng lint và pyright đạt; 2 test Playwright trên DOM thật và 5 script QA giao diện đạt. Ba luồng mới (công cụ SRT, công tắc cập nhật, gói chẩn đoán) đều được chạy thật trong Chromium với Flask thật.
-- Các mục **[CHƯA KIỂM CHỨNG]**: bảng nổi "Công cụ" và hai mục Thiết lập mới trong cửa sổ WebView2 thật; mở Explorer sau khi xuất gói chẩn đoán; bản EXE đóng gói của cây này (chờ job `package-smoke` của CI).
+- Các mục **[CHƯA KIỂM CHỨNG]**: bảng nổi "Công cụ" và hai mục Thiết lập mới trong cửa sổ WebView2 thật; mở Explorer sau khi xuất gói chẩn đoán.
+- CI của PR #27: cả 5 job xanh, gồm `package-smoke` (bản EXE của cây này). Job `desktop-ui` hỏng ở lần chạy đầu vì trình duyệt trên runner báo lỗi mạng `net::ERR_NO_BUFFER_SPACE` trong `system_qa`; chạy lại không đổi mã thì đạt. Tôi coi đây là lỗi tạm thời của runner, không sửa test.
 
 ## Giai đoạn 4 — Đóng gói, tự động hoá, đa nền tảng
 
@@ -442,3 +443,35 @@ Nhánh PR: `upgrade/v3-phase4`, xếp chồng lên `upgrade/v3-phase3`.
 - `docs/openapi.json` được sinh lại (85 đường dẫn). Trước khi sinh lại, `--check` báo lệch đúng như thiết kế.
 - Test: mới `tests/test_glossary_transfer.py` (5). 993 test Python đạt (bỏ qua 7), 229 test Node đạt; cổng lint và pyright đạt.
 - **Chưa làm** trong mục "thư viện dùng chung" của kế hoạch: xuất và nhập hồ sơ kênh (có kèm ảnh watermark), selector của uploader, và thư viện theo series.
+
+### Tổng kết Giai đoạn 4
+
+Giai đoạn 4 **mới làm được một phần nhỏ**. Bảng dưới ghi đúng thực trạng.
+
+| Mục của kế hoạch | Kết quả |
+|---|---|
+| Hợp nhất file `.spec` | Xong: một file spec, chọn kiểu bằng `VIETSUB_BUILD_LAYOUT` |
+| Tắt UPX | Xong |
+| Onedir kèm Windows Installer | **Chưa làm**: máy này không có công cụ dựng installer (Inno Setup, NSIS, WiX) nên không kiểm được. Kiểu `onedir` đã build và chạy thử được |
+| Phát hành qua winget | **Chưa làm**: manifest winget cần URL và mã băm của một installer đã phát hành |
+| Cắt gọn hoặc nạp lười font Noto CJK | **Chưa làm**: cắt font sai sẽ làm phụ đề CJK hiện ô vuông; cần khảo sát bộ ký tự trước |
+| Phát hành một lệnh, giữ ký Ed25519 ngoại tuyến | **Chưa làm** (quy trình hiện có trong `RELEASING.md` không đổi; đã kiểm `make_release` trên bản build mới) |
+| Kênh beta | **Chưa làm** |
+| OpenAPI cho route cục bộ | Xong ở mức liệt kê route: chưa mô tả nội dung request và response |
+| Mở rộng `automate.py` cho mọi workspace | **Chưa làm** |
+| MCP server cục bộ | **Chưa làm**: cần quyết định cách cấp token cho tiến trình ngoài mà không làm yếu thay đổi ở Giai đoạn 2 (token không còn nằm trong trang) |
+| Plugin SDK (manifest, quyền) | **Chưa làm** |
+| Xuất và nhập thư viện (từ điển, hồ sơ kênh, selector, series) | Một phần: mới có từ điển |
+| Cô lập mã Windows vào `platform_win.py`, `SecretStore` | Một phần (từ Giai đoạn 2): DPAPI và `SecretStore`. Các phần Windows còn lại của `app.py` phụ thuộc trạng thái của app nên chưa tách được |
+
+- Kiểm chứng trên cây cuối: 993 test Python đạt trên Python 3.12 và 3.14 (bỏ qua 7), 229 test Node đạt; cổng lint đạt; pyright strict 0 lỗi trên 10 module; coverage `core` + `services` 91%; `pip-audit` không báo lỗ hổng; 2 test Playwright trên DOM thật và 5 script QA giao diện đạt; hai kiểu đóng gói đều build và chạy thử được.
+- Các mục **[CHƯA KIỂM CHỨNG]**: job `package-smoke` của CI với file spec mới; kích thước EXE trên máy build có cài UPX; hai nút xuất và nhập từ điển trong cửa sổ WebView2 thật (hộp thoại chọn file).
+
+## Tình trạng chung của kế hoạch
+
+- Giai đoạn 1: xong 13/13 task (PR #25).
+- Giai đoạn 2: một phần (PR #26). Xong phần nền: `core`, `services` (phần thuần), `desktop`, `AppContext`, `JobStore` và lịch sử Auto Edit, cache dung lượng đĩa, cổng coverage và pyright.
+- Giai đoạn 3: một phần nhỏ (PR #27). Công cụ phụ đề, công tắc cập nhật, gói chẩn đoán.
+- Giai đoạn 4: một phần nhỏ (PR #28). Một file spec, tắt UPX, OpenAPI, xuất và nhập từ điển.
+
+`app.py` vẫn là nơi chứa phần lớn route và điều phối. Các hạng mục lớn nhất chưa làm: chuyển hai hàng đợi JSON sang Job Engine, SSE, provider registry, OCR worker thường trú, ASR, dịch song song, TTS chính thức, i18n, trình sửa SRT ảo hoá, tìm kiếm hàng đợi, installer và winget, MCP, Plugin SDK.
