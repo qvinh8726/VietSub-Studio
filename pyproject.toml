@@ -1,0 +1,20 @@
+# Tooling configuration. VietSub Studio is an application, not a library: nothing is
+# built or published from this file, and the version stays in app.py (APP_VERSION).
+[project]
+name = "vietsub-studio"
+dynamic = ["version"]
+# CI and the release build run on 3.12; development also runs on newer versions.
+requires-python = ">=3.12"
+
+[tool.ruff]
+extend-exclude = ["landing-page"]
+
+# Ruff runs with its default rule set and `ruff format` is not applied yet. Findings
+# that predate the gate are frozen in tools/lint-baseline.json; tools/lint_baseline.py
+# fails only when a file gains findings.
+
+[tool.bandit]
+# B404/B603 flag every subprocess import and every argv-style call. Driving FFmpeg,
+# VideOCR and the browser is what this app does, and argv calls without a shell are
+# the safe form, so they are not reported.
+skips = ["B404", "B603"]

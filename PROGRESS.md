@@ -20,7 +20,7 @@
 | 8 | CDP: bỏ `--remote-allow-origins=*`, cổng ngẫu nhiên | Xong |
 | 9 | Bỏ inline style, gỡ `'unsafe-inline'` khỏi CSP | Xong |
 | 10 | Xoá mã chết Douzy, `usedforsecurity=False` cho MD5 | Xong |
-| 11 | `requests>=2.33.0`, Dependabot, pip-audit, bandit, ruff baseline, `pyproject.toml` | Chưa làm |
+| 11 | `requests>=2.33.0`, Dependabot, pip-audit, bandit, ruff baseline, `pyproject.toml` | Xong |
 | 12 | Sửa test chập chờn `test_tts_progress` | Chưa làm |
 | 13 | `SECURITY.md`, link chết, `HUONG_DAN_SU_DUNG.txt` có dấu | Chưa làm |
 
@@ -138,3 +138,20 @@
 - MD5: thêm `usedforsecurity=False` ở `vietsub/editor/capcut_tts.py` (2 chỗ) và `vietsub/editor/compat_signer.py` (1 chỗ). Giá trị băm không đổi, nên chữ ký request và khoá cache TTS giữ nguyên.
 - Bandit 1.9.4 trên `app.py automate.py vietsub tools`: trước 3 High + 4 Medium, sau 0 High + 2 Medium (một `urlopen` đã kiểm tra URL trước và sau chuyển hướng, một mẫu regex chứa `/tmp`).
 - Test: bỏ 10 test chỉ kiểm tra mã đã xoá; kiểm tra tên miền giả mạo Douyin vẫn được phủ ở `tests/test_sources.py`. Test `test_cached_downloads_move_into_the_project_without_touching_douzy_history` nay so sánh từng byte của file cơ sở dữ liệu Douzy trước và sau. 869 test Python đạt (bỏ qua 6), 224 test Node đạt.
+
+### Task 11 — Phụ thuộc, Dependabot, cổng kiểm tra tĩnh trong CI
+
+- `requirements.txt`: `requests` 2.32.5 → 2.34.2 (hết PYSEC-2026-2275), `playwright` 1.61.0 → 1.64.1 (PR #22). `requirements-build.txt`: `pyinstaller` 6.21.0 → 6.22.3 (PR #19).
+- `.github/workflows/tests.yml`: `actions/checkout` v4 → v7 (PR #10), `actions/setup-python` v5 → v7 (PR #12), `actions/upload-artifact` v4 → v7 (PR #11). Đã đọc ghi chú phát hành của các bản major: thay đổi chính là chạy trên Node 24; các input đang dùng không đổi.
+- Năm PR Dependabot được gộp vào nhánh này thay vì merge thẳng vào `main`; Dependabot sẽ tự đóng chúng khi PR Giai đoạn 1 được merge.
+- Mới: `pyproject.toml` (`requires-python = ">=3.12"`, cấu hình Ruff và Bandit), `requirements-dev.txt` (ruff 0.17.6, bandit 1.9.4, pip-audit 2.10.1), `tools/lint_baseline.py`, `tools/lint-baseline.json`, `tests/test_lint_baseline.py`.
+- Cách hoạt động của baseline: file JSON ghi số phát hiện theo từng cặp (file, luật). Kiểm tra chỉ thất bại khi một cặp tăng, kể cả file mới hoặc luật mới. Dùng số đếm thay cho số dòng nên việc dịch chuyển mã không làm hỏng baseline. Hiện đóng băng 706 phát hiện Ruff (bộ luật mặc định) và 63 phát hiện Bandit; chưa chạy `ruff format`.
+- Bandit: bỏ qua B404 và B603 (mọi lời gọi subprocess dạng argv), bỏ qua B101 riêng trong `tools/` (script QA dùng `assert` để kiểm tra). Sau Task 10 không còn phát hiện mức High; còn 2 mức Medium nằm trong baseline.
+- CI: job mới `static-checks` chạy `python tools/lint_baseline.py` và `python -m pip_audit -r requirements-build.txt`. `CONTRIBUTING.md` có hướng dẫn chạy tại máy.
+- Kiểm chứng trên máy này:
+  - Môi trường ảo Python 3.12.10 với các bản ghim mới: 879 test Python đạt (bỏ qua 6). Python 3.14.3: 879 test đạt. 224 test Node đạt.
+  - Playwright 1.64.1 + Chromium 156: 2 test DOM thật và cả 5 script QA đạt; `connect_over_cdp` qua cổng ngẫu nhiên vẫn kết nối được.
+  - PyInstaller 6.22.3 (Python 3.14): build được EXE portable; `--self-check-crypto` in "Ed25519 RFC 8032 OK (keys=47fad5684b02ccba)"; chế độ `--server` trả HTTP 200 với CSP mới; `tools/make_release.py` và 12 test hợp đồng phát hành đạt trên gói vừa build.
+  - `pip-audit` trên cả hai file requirements: không có lỗ hổng đã biết.
+  - Cổng lint: đạt trên cây hiện tại ở cả Python 3.12 và 3.14; thử thêm một file vi phạm thì thất bại đúng như mong đợi (kể cả `shell=True` mức High), xoá file thì đạt lại.
+- **[CHƯA KIỂM CHỨNG]** workflow mới trên GitHub Actions (sẽ biết khi mở PR) và bản build bằng Python 3.12 của CI.
