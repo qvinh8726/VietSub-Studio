@@ -930,6 +930,7 @@ html[data-motion="on"] .uploader-job[data-status="running"], html[data-motion="o
 .toast.show { opacity: 1; transform: translateY(0); }
 .toast.error { border-color: rgba(229, 91, 91, 0.45); color: var(--status-err); background: var(--surface-2); }
 .connection-banner { position: fixed; top: 48px; left: 50%; z-index: 125; max-width: min(640px, calc(100vw - 28px)); padding: 9px 14px; border: 1px solid rgba(229, 91, 91, 0.48); border-radius: var(--radius); color: var(--status-err); background: var(--surface-2); box-shadow: var(--shadow); font-size: var(--text-sm); line-height: 1.45; transform: translateX(-50%); }
+.btn-busy-label { display: inline-flex; gap: 8px; align-items: center; }
 .spinner { display: inline-block; width: 13px; height: 13px; flex: 0 0 13px; border: 2px solid rgba(255, 255, 255, 0.2); border-top-color: currentColor; border-radius: 50%; animation: spin 700ms linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 

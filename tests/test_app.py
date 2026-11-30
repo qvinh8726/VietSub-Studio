@@ -1882,6 +1882,9 @@ class SecurityBoundaryTests(unittest.TestCase):
         self.assertEqual(response.headers["X-Frame-Options"], "DENY")
         self.assertIn("frame-ancestors 'none'", response.headers["Content-Security-Policy"])
         self.assertNotIn("script-src 'self' 'unsafe-inline'", response.headers["Content-Security-Policy"])
+        # Neither scripts nor styles may be inline: the UI ships no style attributes.
+        self.assertNotIn("unsafe-inline", response.headers["Content-Security-Policy"])
+        self.assertIn("style-src 'self';", response.headers["Content-Security-Policy"])
         with self.client.get("/static/app.js") as script_response:
             self.assertEqual(script_response.status_code, 200)
         with self.client.get("/static/style.css") as style_response:

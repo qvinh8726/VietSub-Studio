@@ -18,7 +18,7 @@
 | 6 | Dữ liệu thô trên UI Publish Hub và Auto Edit | Xong |
 | 7 | Tự dò và chọn đường dẫn VideOCR | Xong |
 | 8 | CDP: bỏ `--remote-allow-origins=*`, cổng ngẫu nhiên | Xong |
-| 9 | Bỏ inline style, gỡ `'unsafe-inline'` khỏi CSP | Chưa làm |
+| 9 | Bỏ inline style, gỡ `'unsafe-inline'` khỏi CSP | Xong |
 | 10 | Xoá mã chết Douzy, `usedforsecurity=False` cho MD5 | Chưa làm |
 | 11 | `requests>=2.33.0`, Dependabot, pip-audit, bandit, ruff baseline, `pyproject.toml` | Chưa làm |
 | 12 | Sửa test chập chờn `test_tts_progress` | Chưa làm |
@@ -117,3 +117,12 @@
 - Test: cập nhật `tests/test_browser.py` (lệnh mở dùng cổng 0, không có cờ allow-origins) và thêm `DevToolsActivePortTests`. 879 test Python đạt (bỏ qua 6), 224 test Node đạt.
 - Chạy thật với Chromium 149 của Playwright qua đúng `launch_command(port=0)`: cổng ghi nhận 61310, `connect_over_cdp` kết nối được khi không có `--remote-allow-origins`.
 - **[CHƯA KIỂM CHỨNG]** Chrome và Edge bản ổn định cài trên máy người dùng, chế độ hiện cửa sổ để đăng nhập, và trường hợp nâng cấp khi trình duyệt của bản cũ còn đang chạy trên cổng 9222.
+
+### Task 9 — Bỏ inline style, gỡ `'unsafe-inline'` khỏi CSP
+
+- Sửa `static/app.js`: hai chuỗi HTML của nút "Đang tải preview" và "Đang nạp video" dùng class `btn-busy-label` thay cho thuộc tính `style`; thêm class này vào `static/style.css`.
+- Sửa `app.py`: CSP còn `style-src 'self'`, không còn `'unsafe-inline'`. Test trong `tests/test_app.py` khoá điều này.
+- Đếm lại thuộc tính `style="` trong `templates/index.html` và 5 file JS: 0.
+- QA trên Chromium thật với CSP mới: `workbench_qa`, `phase1_qa`, `phase2_qa`, `phase3_qa`, `system_qa` đều đạt, `csp_errors` và `console_errors` bằng 0.
+- Test: 879 test Python đạt (bỏ qua 6), 224 test Node đạt.
+- **[CHƯA KIỂM CHỨNG]** WebView2 thật (pywebview có thể tự chèn style riêng); cần mở app trên Windows và xem console.

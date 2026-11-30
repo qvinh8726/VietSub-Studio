@@ -388,7 +388,7 @@
             const requestId = previewRequestId;
             const button = byId('prepare-btn');
             button.disabled = true;
-            button.innerHTML = '<span style="display:inline-flex;gap:8px;align-items:center"><i class="spinner"></i> Đang tải preview</span>';
+            button.innerHTML = '<span class="btn-busy-label"><i class="spinner"></i> Đang tải preview</span>';
             startDownloadWatch();
             try {
                 const data = await fetchJson('/api/previews', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({url}), timeoutMs: 0 });
@@ -473,7 +473,7 @@
             const requestId = previewRequestId;
             const button = byId('local-video-btn');
             button.disabled = true;
-            button.innerHTML = '<span style="display:inline-flex;gap:8px;align-items:center"><i class="spinner"></i> Đang nạp video</span>';
+            button.innerHTML = '<span class="btn-busy-label"><i class="spinner"></i> Đang nạp video</span>';
             byId('preview-status').value = 'Đang tải video lên app…';
             const form = new FormData(); form.append('video', file);
             try {
