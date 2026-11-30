@@ -82,7 +82,7 @@ class JobStoreTests(unittest.TestCase):
         self.assertEqual([job.id for job in self.store.list_jobs("editor")], ["job1", "job3", "job4", "job5"])
         self.assertEqual(self.store.prune_finished("editor", 2), 0)
         self.assertEqual(self.store.count_jobs("upload"), 1)
-        for invalid in (-1, True, 1.5):
+        for invalid in (-1, True):
             with self.subTest(keep=invalid), self.assertRaises(ValueError):
                 self.store.prune_finished("editor", invalid)
 

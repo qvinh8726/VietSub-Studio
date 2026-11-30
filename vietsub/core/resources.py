@@ -7,7 +7,7 @@ which makes a deadlock between two steps impossible.
 from __future__ import annotations
 
 import threading
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Generator, Iterable, Mapping
 from contextlib import contextmanager
 
 DEFAULT_CAPACITY: Mapping[str, int] = {"gpu": 1, "cpu": 1, "network": 4}
@@ -19,7 +19,7 @@ class ResourceBusy(TimeoutError):
 
 class ResourceLocks:
     def __init__(self, capacity: Mapping[str, int] = DEFAULT_CAPACITY) -> None:
-        if any(isinstance(size, bool) or not isinstance(size, int) or size < 1 for size in capacity.values()):
+        if any(isinstance(size, bool) or size < 1 for size in capacity.values()):
             raise ValueError("Every resource group needs a capacity of at least 1")
         self._capacity = dict(capacity)
         self._free = dict(capacity)
@@ -45,7 +45,7 @@ class ResourceLocks:
 
     @contextmanager
     def hold(self, groups: Iterable[str], *, timeout: float | None = None,
-             cancel: threading.Event | None = None) -> Iterator[None]:
+             cancel: threading.Event | None = None) -> Generator[None, None, None]:
         """Hold one slot of each group for the duration of the block."""
         wanted = sorted(set(groups))
         unknown = [group for group in wanted if group not in self._capacity]

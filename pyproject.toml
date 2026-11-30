@@ -18,3 +18,28 @@ extend-exclude = ["landing-page"]
 # VideOCR and the browser is what this app does, and argv calls without a shell are
 # the safe form, so they are not reported.
 skips = ["B404", "B603"]
+
+[tool.coverage.run]
+# The floor covers the layers created by the v3 refactor. To measure the whole project:
+#   python -m coverage run --source=. -m unittest discover -s tests
+branch = true
+source = ["vietsub/core", "vietsub/services"]
+
+[tool.coverage.report]
+fail_under = 85
+show_missing = true
+
+[tool.pyright]
+# Strict type checking for the layers written during the v3 refactor. Modules moved
+# verbatim from app.py are added here as they gain type hints.
+include = [
+    "vietsub/core/context.py",
+    "vietsub/core/fsio.py",
+    "vietsub/core/jobstore.py",
+    "vietsub/core/resources.py",
+    "vietsub/desktop/platform_win.py",
+    "vietsub/desktop/secrets.py",
+]
+typeCheckingMode = "strict"
+pythonVersion = "3.12"
+pythonPlatform = "Windows"

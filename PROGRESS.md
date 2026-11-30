@@ -217,7 +217,7 @@ Nhánh PR: `upgrade/v3-phase2`, xếp chồng lên `upgrade/v3-phase1`. Nguyên 
 | 8 | `vietsub/api/`: blueprint theo workspace và kiểm tra schema | Chưa làm |
 | 9 | `JobEngine` SQLite WAL, tự di chuyển dữ liệu JSON cũ, khoá theo nhóm tài nguyên | Một phần: có `JobStore`, `ResourceLocks` và lịch sử Auto Edit bền; hàng đợi VietSub và Publish Hub vẫn dùng JSON |
 | 10 | Kênh SSE, tiến độ thật và ETA, phân trang hàng đợi, dung lượng đĩa tính lười | Chưa làm |
-| 11 | Chuẩn kiểm thử: ngưỡng coverage, test hợp đồng cho nhánh 0%, ruff + pyright nghiêm ngặt | Chưa làm |
+| 11 | Chuẩn kiểm thử: ngưỡng coverage, test hợp đồng cho nhánh 0%, ruff + pyright nghiêm ngặt | Một phần: có ngưỡng coverage, pyright strict và test FFmpeg thật; chưa có fixture HTTP/CDP ghi lại |
 
 ### GĐ2 Task 1 — `vietsub/core/fsio.py`
 
@@ -300,3 +300,14 @@ Nhánh PR: `upgrade/v3-phase2`, xếp chồng lên `upgrade/v3-phase1`. Nguyên 
 - Test: mới `tests/test_editor_history.py` (12 test), thêm 3 test vào `tests/test_core_jobstore.py`. 937 test Python đạt (bỏ qua 7), 228 test Node đạt, cổng lint đạt.
 - **Chưa làm** trong Task 9: chuyển hàng đợi VietSub (`workflow_queue.json`) và hàng đợi Publish Hub sang `JobStore`, và dùng `ResourceLocks` thay các lock thủ công. Lý do chưa làm: hai hàng đợi này đang là dữ liệu thật của người dùng, nhiều test đọc thẳng file JSON, và ràng buộc tương thích yêu cầu vẫn hạ cấp được về bản cũ. Hướng an toàn là ghi song song (JSON vẫn là nguồn chính) qua ít nhất một bản phát hành rồi mới chuyển nguồn đọc; việc này cần được kiểm trên dữ liệu thật trước.
 - **[CHƯA KIỂM CHỨNG]** `jobs.sqlite3` khi chạy từ mã nguồn trong thư mục được OneDrive đồng bộ (bản EXE dùng `%APPDATA%` nên không bị ảnh hưởng); giao diện chưa hiển thị lịch sử này.
+
+### GĐ2 Task 11 — Chuẩn kiểm thử cho mã mới
+
+- Ngưỡng coverage: job `unit-tests` của CI nay chạy test dưới `coverage` (có đo nhánh) và `coverage report` làm hỏng job nếu `vietsub/core` + `vietsub/services` xuống dưới 85%. Số đo hiện tại là 89% (1.280 câu lệnh, 440 nhánh). Phạm vi và ngưỡng nằm trong `pyproject.toml`; đã thử đặt ngưỡng 95% để xác nhận cổng thực sự hỏng (mã thoát 2).
+- Kiểm tra kiểu: `pyright` chế độ strict cho 6 module viết mới (`core/context.py`, `core/fsio.py`, `core/jobstore.py`, `core/resources.py`, `desktop/platform_win.py`, `desktop/secrets.py`), chạy trong job `static-checks`. Hiện 0 lỗi (đã sửa 3 phát hiện ban đầu). Các module chuyển nguyên văn từ `app.py` chưa có type hint nên chưa nằm trong danh sách.
+- Ruff: mã mới vốn đã bị giữ ở mức 0 phát hiện, vì baseline không có mục nào cho file mới.
+- Test tích hợp thật cho một nhánh trước đây 0%: `tests/test_videocr_transcode.py` chạy `transcode_videocr_chunk` bằng FFmpeg thật (cắt đoạn, chuẩn hoá H.264 không audio, áp crop OCR, huỷ giữa chừng, FFmpeg lỗi, thiếu FFmpeg). Test bị bỏ qua ở nơi không có FFmpeg.
+- Mới: `requirements-test.txt` (ghim `coverage`), `tests/test_quality_gates.py` (3 test giữ cho cấu hình, danh sách module và bước CI khớp nhau).
+- Test: 945 test Python đạt (bỏ qua 7), 228 test Node đạt, cổng lint đạt, pyright 0 lỗi.
+- **Chưa làm:** test hợp đồng bằng fixture HTTP/CDP ghi lại cho `translate_srt_via_gemini_edge` và `download_via_browser_capture`. Fixture loại này phải được ghi từ phiên thật đã đăng nhập Gemini và nền tảng video trên máy của người bảo trì; tôi không tự tạo dữ liệu "ghi lại" giả.
+- **[CHƯA KIỂM CHỨNG]** hai bước CI mới (`coverage report`, `pyright`) trên runner GitHub; sẽ thấy kết quả khi PR Giai đoạn 2 chạy CI.

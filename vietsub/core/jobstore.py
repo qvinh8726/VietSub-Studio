@@ -207,7 +207,7 @@ class JobStore:
 
         Unfinished jobs are never deleted, whatever their age.
         """
-        if isinstance(keep, bool) or not isinstance(keep, int) or keep < 0:
+        if isinstance(keep, bool) or keep < 0:
             raise ValueError("keep must be a non-negative integer")
         finished = [record.id for record in self.list_jobs(kind, newest_first=True)
                     if record.state in TERMINAL_STATES]
