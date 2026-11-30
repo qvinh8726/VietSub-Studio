@@ -21,7 +21,7 @@
 | 9 | Bỏ inline style, gỡ `'unsafe-inline'` khỏi CSP | Xong |
 | 10 | Xoá mã chết Douzy, `usedforsecurity=False` cho MD5 | Xong |
 | 11 | `requests>=2.33.0`, Dependabot, pip-audit, bandit, ruff baseline, `pyproject.toml` | Xong |
-| 12 | Sửa test chập chờn `test_tts_progress` | Chưa làm |
+| 12 | Sửa test chập chờn `test_tts_progress` | Xong |
 | 13 | `SECURITY.md`, link chết, `HUONG_DAN_SU_DUNG.txt` có dấu | Chưa làm |
 
 ### Task 1 — Làm mờ nền reframe dọc trên bản thu nhỏ
@@ -155,3 +155,13 @@
   - `pip-audit` trên cả hai file requirements: không có lỗ hổng đã biết.
   - Cổng lint: đạt trên cây hiện tại ở cả Python 3.12 và 3.14; thử thêm một file vi phạm thì thất bại đúng như mong đợi (kể cả `shell=True` mức High), xoá file thì đạt lại.
 - **[CHƯA KIỂM CHỨNG]** workflow mới trên GitHub Actions (sẽ biết khi mở PR) và bản build bằng Python 3.12 của CI.
+
+### Task 12 — Sửa test chập chờn `test_tts_progress`
+
+- Sửa `tests/test_tts_progress.py`, test `test_unresponsive_poll_hits_hard_deadline_then_edge_finishes_track`: bỏ khẳng định `elapsed < 1` theo đồng hồ thật. Test nay dùng `threading.Event`: sau khi track chạy xong, lệnh đọc HTTP bị treo phải đã được gọi và vẫn **chưa** trả về. Đó chính là điều test cần chứng minh (worker không chờ lệnh đọc bị treo), không phụ thuộc tốc độ máy.
+- Kiểm chứng:
+  - 30 lần chạy riêng: 0 lần hỏng.
+  - Dưới tải CPU (48 tiến trình bận trên máy 16 luồng): bản cũ hỏng 6/8 lần, bản mới 0/8.
+  - Kiểm tra đột biến: giả lập worker chờ lệnh đọc bị treo thì test thất bại đúng ý ("a blocked HTTP read must not hold the queued SRT worker").
+- Test: 879 test Python đạt (bỏ qua 6), 224 test Node đạt; cổng lint đạt.
+- Ghi chú: còn 15 khẳng định ngưỡng thời gian thật ở các file test khác (`tests/test_capcut_poll.py`, `tests/test_capcut_pool.py`, `tests/test_tts_parallel.py`, `tests/test_downloads.py`, `tests/test_app.py`, `tests/test_editor_tts.py`). Chưa thấy cái nào hỏng trong hơn 20 lần chạy toàn bộ ở phiên này nên chưa đụng tới.
