@@ -14,6 +14,10 @@ All notable changes to VietSub Studio are documented here.
 - Nâng `requests` lên 2.34.2 (vá PYSEC-2026-2275), `playwright` lên 1.64.1, `pyinstaller` lên 6.22.3; các action `checkout`, `setup-python`, `upload-artifact` lên v7.
 - CI có thêm job `static-checks`: Ruff và Bandit chạy theo baseline (chỉ chặn phát hiện mới, chưa định dạng lại mã), `pip-audit` kiểm tra các phụ thuộc đã ghim. `pyproject.toml` khai báo `requires-python >= 3.12`.
 
+### Tài liệu
+
+- `HUONG_DAN_SU_DUNG.txt` được viết lại bằng tiếng Việt có dấu (UTF-8 kèm BOM). `SECURITY.md` mô tả đúng chuỗi kiểm tra của trình cập nhật, cổng DevTools ngẫu nhiên và giới hạn của token loopback. Bỏ một link chết trong `docs/AUTO_EDIT_GUIDE.md`.
+
 ### Dọn dẹp
 
 - Gỡ toàn bộ mã sidecar Douzy và lớp tương thích v1.5.x không còn được gọi (13 hàm, 308 dòng trong `app.py`). App vẫn đọc thư viện Douzy cũ để liệt kê và dùng lại video đã tải, nhưng không còn ghi vào cơ sở dữ liệu của Douzy.

@@ -22,7 +22,7 @@
 | 10 | Xoá mã chết Douzy, `usedforsecurity=False` cho MD5 | Xong |
 | 11 | `requests>=2.33.0`, Dependabot, pip-audit, bandit, ruff baseline, `pyproject.toml` | Xong |
 | 12 | Sửa test chập chờn `test_tts_progress` | Xong |
-| 13 | `SECURITY.md`, link chết, `HUONG_DAN_SU_DUNG.txt` có dấu | Chưa làm |
+| 13 | `SECURITY.md`, link chết, `HUONG_DAN_SU_DUNG.txt` có dấu | Xong |
 
 ### Task 1 — Làm mờ nền reframe dọc trên bản thu nhỏ
 
@@ -166,3 +166,13 @@
   - Kiểm tra đột biến: giả lập worker chờ lệnh đọc bị treo thì test thất bại đúng ý ("a blocked HTTP read must not hold the queued SRT worker").
 - Test: 879 test Python đạt (bỏ qua 6), 224 test Node đạt; cổng lint đạt.
 - Ghi chú: còn 15 khẳng định ngưỡng thời gian thật ở các file test khác (`tests/test_capcut_poll.py`, `tests/test_capcut_pool.py`, `tests/test_tts_parallel.py`, `tests/test_downloads.py`, `tests/test_app.py`, `tests/test_editor_tts.py`). Chưa thấy cái nào hỏng trong hơn 20 lần chạy toàn bộ ở phiên này nên chưa đụng tới.
+
+### Task 13 — `SECURITY.md`, link chết, hướng dẫn có dấu
+
+- `SECURITY.md`: mô tả đúng trình cập nhật (checksum, kích thước và digest của GitHub, `SHA256.txt` bên trong, chữ ký Ed25519 bằng khoá ngoại tuyến; nêu rõ phần không được bảo vệ là lần tải đầu và Authenticode); cổng DevTools ngẫu nhiên, không còn `--remote-allow-origins`; thêm mô hình đe doạ của token loopback (chặn trang web lạ, không chặn tiến trình khác trên cùng máy) và cổng cố định 5000 của chế độ `--server`.
+- `docs/AUTO_EDIT_GUIDE.md`: bỏ link tới `artifacts/phase2-live-hardened/report.json` (thư mục bị gitignore), thay bằng lệnh tạo lại báo cáo.
+- `HUONG_DAN_SU_DUNG.txt`: viết lại bằng tiếng Việt có dấu, UTF-8 kèm BOM để mọi bản Notepad đọc đúng. Đã so với bản cũ sau khi bỏ dấu: chỉ khác ở các chỗ cập nhật có chủ ý (thư mục VideOCR, cổng điều khiển ngẫu nhiên, chữ ký Ed25519 khi cập nhật, SmartScreen và Authenticode, thư viện Douzy chỉ đọc). 41/47 nhãn trong ngoặc kép khớp nguyên văn với giao diện; 6 nhãn còn lại là lệnh hoặc nhãn ghép lúc chạy.
+- `README.md`: hai chỗ nói về đường dẫn VideOCR được cập nhật theo Task 7.
+- Test mới trong `tests/test_release_contract.py`: file hướng dẫn phải giữ BOM, không có CR, dòng đầu khớp `APP_VERSION`.
+- Test: 880 test Python đạt (bỏ qua 6), 224 test Node đạt; cổng lint đạt.
+- Ghi chú về độ ổn định: trong các lần chạy toàn bộ ở task này có 1 lần hỏng 1 test mà không ghi lại được tên; 5 lần chạy ngay sau đó đều đạt. Chạy dưới tải CPU (16 tiến trình bận) thì 2 test nhạy thời gian hỏng ở 1 trong 2 lần: `test_tts_parallel.ParallelTTSTests.test_track_deadline_stops_parallel_workers_and_preserves_good_output` và `test_capcut_poll.CapCutPollTests.test_running_poll_expires_within_sentence_budget`. Chưa sửa hai test này (ngoài phạm vi Task 12).

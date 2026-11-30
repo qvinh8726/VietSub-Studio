@@ -1,179 +1,183 @@
-VIETSUB STUDIO v2.1.0 - 3-IN-1 CREATOR WORKBENCH
+﻿VIETSUB STUDIO v2.1.0 - 3-IN-1 CREATOR WORKBENCH
 ================================================
 
-0. BA WORKSPACE & NANG CAP v2.1.0
-- Giao dien Neutral Studio Dark (xam than trung tinh, mau nhan Studio Blue), Ngan Thiet lap 3 tab
-  (Chung / Dich & Tu dien / Ho so kenh), bo cuc thoang tai 1280x720 tren ca 3 Workspace.
-- Thanh ben trai: VietSub / Auto Edit / Dang da nen tang. Chuyen ngay, khong reload.
-- VietSub: giu luong OCR/dich cu, bo sung Tu dien thuat ngu/xung ho (Glossary), Ho so Kenh (Channel Presets)
-  va cong tac Chay 1 mach (Auto Pipeline: VietSub -> Auto Edit -> Publish Hub) ngay tren the Hang doi.
-- Auto Edit: bo sung Trinh sua SRT truc tiep dong bo 2 chieu voi Video Player + Live Preview + hoan tac .bak
-  + canh bao srt_stale_assets, Phu de dong ASS (static / karaoke_highlight / word_pop), va AI goi y Hook
-  de gan nhanh len Top Banner. Can FFmpeg va FFprobe trong PATH.
-- CapCut TTS mac dinh 3 worker / Edge 5 worker; raw cache theo du an, FFmpeg theo lo 25 cau.
-  Doi pitch/nghe thu/xuat Draft co the dung lai audio. CapCut giam tai khi HTTP 429, deadline 20s/cau.
-  CapCut TTS la HTTP noi bo, chi gui text khi ban yeu cau. Edge/audio-separator la runtime Python ngoai
-  tuy chon; app khong tu cai pip/model va khong dong goi ONNX/Demucs/torch.
-- Publish Hub v2: mac dinh che do Ban tu dong (Assisted Upload) dung tai buoc ra soat de ban tu bam Dang,
-  ho tro Debug Mode + Playwright Trace ky HMAC, tach selectors.json ghi de nong, nut Don da xong
-  (giu nguyen job uncertain/dang chay), va tuy chon YouTube Data API v3 (OAuth2 PKCE + Resumable Upload).
-  Public can xac nhan. Lich la CUC BO Asia/Saigon UTC+07; app/may/mang phai dang hoat dong.
-- Neu sau submit chua ro ket qua (uncertain), kiem tra nen tang truoc retry de tranh dang trung.
-  Huy khong dam bao go video da dang. Khong giai/bypass CAPTCHA.
-- TikTok/Douyin: public/private/draft. YouTube/Xiaohongshu: public/private, khong explicit draft.
-  Facebook Page/Meta Business va Bilibili: public/draft, khong private. Facebook can Page da chon;
-  YouTube can audience, Bilibili can category/copyright da duoc nguoi dung chon truoc.
-- Cap nhat 1-click tu v2.1.0 bat buoc xac thuc SHA256 + chu ky so Ed25519 (.zip.sig) fail-closed.
+0. BA WORKSPACE & NÂNG CẤP v2.1.0
+- Giao diện Neutral Studio Dark (xám than trung tính, màu nhấn Studio Blue), ngăn Thiết lập 3 tab
+  (Chung / Dịch & Từ điển / Hồ sơ kênh), bố cục thoáng tại 1280x720 trên cả 3 workspace.
+- Thanh bên trái: VietSub / Auto Edit / Đăng đa nền tảng. Chuyển ngay, không tải lại trang.
+- VietSub: giữ luồng OCR/dịch cũ, bổ sung Từ điển thuật ngữ/xưng hô (Glossary), Hồ sơ Kênh (Channel Presets)
+  và công tắc Chạy 1 mạch (Auto Pipeline: VietSub -> Auto Edit -> Publish Hub) ngay trên thẻ Hàng đợi.
+- Auto Edit: bổ sung Trình sửa SRT trực tiếp đồng bộ 2 chiều với Video Player + Live Preview + hoàn tác .bak
+  + cảnh báo srt_stale_assets, Phụ đề động ASS (static / karaoke_highlight / word_pop), và AI gợi ý Hook
+  để gắn nhanh lên Top Banner. Cần FFmpeg và FFprobe trong PATH.
+- CapCut TTS mặc định 3 worker / Edge 5 worker; raw cache theo dự án, FFmpeg theo lô 25 câu.
+  Đổi pitch/nghe thử/xuất Draft có thể dùng lại audio. CapCut giảm tải khi HTTP 429, deadline 20s/câu.
+  CapCut TTS là HTTP nội bộ, chỉ gửi text khi bạn yêu cầu. Edge/audio-separator là runtime Python ngoài
+  tuỳ chọn; app không tự cài pip/model và không đóng gói ONNX/Demucs/torch.
+- Publish Hub v2: mặc định chế độ Bán tự động (Assisted Upload) dừng tại bước rà soát để bạn tự bấm Đăng,
+  hỗ trợ Debug Mode + Playwright Trace ký HMAC, tách selectors.json ghi đè nóng, nút Dọn đã xong
+  (giữ nguyên job uncertain/đang chạy), và tuỳ chọn YouTube Data API v3 (OAuth2 PKCE + Resumable Upload).
+  Public cần xác nhận. Lịch là CỤC BỘ Asia/Saigon UTC+07; app/máy/mạng phải đang hoạt động.
+- Nếu sau submit chưa rõ kết quả (uncertain), kiểm tra nền tảng trước khi retry để tránh đăng trùng.
+  Huỷ không đảm bảo gỡ video đã đăng. Không giải/bypass CAPTCHA.
+- TikTok/Douyin: public/private/draft. YouTube/Xiaohongshu: public/private, không explicit draft.
+  Facebook Page/Meta Business và Bilibili: public/draft, không private. Facebook cần Page đã chọn;
+  YouTube cần audience, Bilibili cần category/copyright đã được người dùng chọn trước.
+- Cập nhật 1-click từ v2.1.0 bắt buộc xác thực SHA256 + chữ ký số Ed25519 (.zip.sig) fail-closed.
 
-1. CHAY APP
-- Giai nen file ZIP vao mot thu muc rieng. ZIP co san thu muc "VietSub Studio"
-  gom VietSub Studio.exe, SHA256.txt, LICENSE va file huong dan nay.
-- Mo "VietSub Studio.exe".
-- Ban EXE se tu tao shortcut "VietSub Studio" ngoai Desktop o lan mo dau tien.
-- Neu shortcut bi xoa hoac ban chuyen thu muc app, bam "Tao lai shortcut ngoai Desktop" trong phan Thiet lap.
-- Lan mo dau co the mat 20-60 giay do Windows giai nen va quet bao mat file EXE.
-- Neu Windows SmartScreen hien canh bao vi app chua co chu ky so, chon More info > Run anyway.
-- Muon tu kiem tra file tai ve: chay "Get-FileHash -Algorithm SHA256 <file>" trong PowerShell.
-  Ma cua file ZIP phai khop voi file .zip.sha256.txt tren trang Release,
-  ma cua VietSub Studio.exe phai khop voi SHA256.txt trong ZIP.
+1. CHẠY APP
+- Giải nén file ZIP vào một thư mục riêng. ZIP có sẵn thư mục "VietSub Studio"
+  gồm VietSub Studio.exe, SHA256.txt, LICENSE và file hướng dẫn này.
+- Mở "VietSub Studio.exe".
+- Bản EXE sẽ tự tạo shortcut "VietSub Studio" ngoài Desktop ở lần mở đầu tiên.
+- Nếu shortcut bị xoá hoặc bạn chuyển thư mục app, bấm "Tạo lại shortcut ngoài Desktop" trong phần Thiết lập.
+- Lần mở đầu có thể mất 20-60 giây do Windows giải nén và quét bảo mật file EXE.
+- Nếu Windows SmartScreen hiện cảnh báo vì file EXE chưa có chữ ký Authenticode, chọn More info > Run anyway.
+- Muốn tự kiểm tra file tải về: chạy "Get-FileHash -Algorithm SHA256 <file>" trong PowerShell.
+  Mã của file ZIP phải khớp với file .zip.sha256.txt trên trang Release,
+  mã của VietSub Studio.exe phải khớp với SHA256.txt trong ZIP.
 
-2. CAC THANH PHAN CAN CO TREN MAY
+2. CÁC THÀNH PHẦN CẦN CÓ TRÊN MÁY
 - Windows 10/11.
-- VideOCR duoc cai tai: C:\Program Files\VideOCR\videocr-cli.exe
-- Google Chrome (mac dinh) hoac Microsoft Edge: can khi dich bang Gemini Notebook va khi tai
-  video Douyin, Kuaishou. App mo trinh duyet nay voi profile rieng cua app (thu muc
-  chrome_debug_profile trong %APPDATA%\VietSub Studio), chay song song va khong dung toi
-  Chrome/Edge ban dang dung. Trinh duyet chi mo khi can: dich bang Notebook, tai video can
-  trinh duyet, hoac khi ban bam nut dang nhap. Co the doi sang Edge hoac file .exe khac trong Thiet lap.
-- yt-dlp da co san trong file EXE. No tai video Xiaohongshu, Bilibili, TikTok, YouTube
-  va la cach tai cuoi cung cho Douyin.
-- Chi khi tai YouTube: Deno 2.3+ (khuyen dung) hoac Node.js 22+, lenh "deno" hoac "node" co trong PATH.
-- Neu dich bang API: tai khoan DeepSeek, OpenRouter hoac dich vu OpenAI-compatible khac, kem API key.
-- Tuy chon: FFmpeg/FFprobe trong PATH de quy doi vung crop OCR chinh xac hon
-  va tu sua loi khi video dai doi do phan giai giua chung.
-- Tu ban 1.6.0, app khong can Douzy nua.
-- Tu ban 1.6.1, app dung profile Chrome rieng thay cho profile Edge cu: hay dang nhap lai mot lan.
+- VideOCR: app tự dò videocr-cli.exe ở các nơi cài thông dụng (mặc định C:\Program Files\VideOCR).
+  Nếu VideOCR cài ở nơi khác, mở Thiết lập > "Thư mục VideOCR" rồi bấm "Chọn thư mục…".
+  Dòng trạng thái ngay bên dưới cho biết app đang dùng file nào; bấm "Tự dò lại" để quay về tự tìm.
+- Google Chrome (mặc định) hoặc Microsoft Edge: cần khi dịch bằng Gemini Notebook và khi tải
+  video Douyin, Kuaishou. App mở trình duyệt này với profile riêng của app (thư mục
+  chrome_debug_profile trong %APPDATA%\VietSub Studio), chạy song song và không đụng tới
+  Chrome/Edge bạn đang dùng. Trình duyệt chỉ mở khi cần: dịch bằng Notebook, tải video cần
+  trình duyệt, hoặc khi bạn bấm nút đăng nhập. Có thể đổi sang Edge hoặc file .exe khác trong Thiết lập.
+- yt-dlp đã có sẵn trong file EXE. Nó tải video Xiaohongshu, Bilibili, TikTok, YouTube
+  và là cách tải cuối cùng cho Douyin.
+- Chỉ khi tải YouTube: Deno 2.3+ (khuyên dùng) hoặc Node.js 22+, lệnh "deno" hoặc "node" có trong PATH.
+- Nếu dịch bằng API: tài khoản DeepSeek, OpenRouter hoặc dịch vụ OpenAI-compatible khác, kèm API key.
+- Tuỳ chọn: FFmpeg/FFprobe trong PATH để quy đổi vùng crop OCR chính xác hơn
+  và tự sửa lỗi khi video dài đổi độ phân giải giữa chừng.
+- Từ bản 1.6.0, app không cần Douzy nữa.
+- Từ bản 1.6.1, app dùng profile Chrome riêng thay cho profile Edge cũ: hãy đăng nhập lại một lần.
 
-3. THIET LAP LAN DAU
-- Trong VietSub Studio, mo tab "Thiet lap".
-- Muc "Trinh duyet tu dong hoa": giu "Google Chrome (mac dinh)", hoac chon "Microsoft Edge"
-  hay "File .exe khac" (bam "Chon file..." de chon chrome.exe, msedge.exe, brave.exe...).
-  De bat "Chay trinh duyet an" neu muon: trinh duyet van chay day du nhung duoc thu nho.
-- Muc "Nguon tai video & dang nhap" (tuy chon, nen lam):
-  + Voi Douyin, Bilibili, Xiaohongshu va Kuaishou, bam "Mo ... tren Chrome" (vi du "Mo Douyin tren Chrome";
-    ten nut theo trinh duyet da chon) roi dang nhap mot lan trong cua so do. Cookie o lai trong
-    profile rieng cua app.
-  + Bam "Kiem tra lai dang nhap" de xem trang thai tung nen tang.
-    Xiaohongshu cho khach cookie giong nguoi da dang nhap, nen app khong biet chac trang thai cua no.
-  + Khong dang nhap van tai duoc video Douyin cong khai, nhung de gap captcha hon.
-  + "Cookie thu cong (tuy chon)": chon nen tang, dan Cookie header (dang name=value; name2=value2)
-    roi bam "Luu cookie". Dung khi phien trong profile trinh duyet bi hong. Cookie duoc ma hoa bang tai khoan
-    Windows hien tai va thay cac cookie cung ten cua profile. "Xoa cookie da luu" de bo cookie nay.
-  + "File cookies.txt (tuy chon)": file dinh dang Netscape cho cac nguon tai bang yt-dlp.
-    Khi co file nay, yt-dlp dung file nay thay cho cookie cua trinh duyet.
-  + YouTube khong bao gio nhan cookie cua trinh duyet, vi yt-dlp canh bao cookie tai khoan
-    co the khien tai khoan Google bi gan co.
-- Chon "Cach dich phu de":
-  + Gemini Notebook qua trinh duyet: dan link Notebook cua ban, dang
+3. THIẾT LẬP LẦN ĐẦU
+- Trong VietSub Studio, mở tab "Thiết lập".
+- Mục "Trình duyệt tự động hoá": giữ "Google Chrome (mặc định)", hoặc chọn "Microsoft Edge"
+  hay "File .exe khác" (bấm "Chọn file…" để chọn chrome.exe, msedge.exe, brave.exe...).
+  Để bật "Chạy trình duyệt ẩn" nếu muốn: trình duyệt vẫn chạy đầy đủ nhưng được thu nhỏ.
+- Mục "Nguồn tải video & đăng nhập" (tuỳ chọn, nên làm):
+  + Với Douyin, Bilibili, Xiaohongshu và Kuaishou, bấm "Mở ... trên Chrome" (ví dụ "Mở Douyin trên Chrome";
+    tên nút theo trình duyệt đã chọn) rồi đăng nhập một lần trong cửa sổ đó. Cookie ở lại trong
+    profile riêng của app.
+  + Bấm "Kiểm tra lại đăng nhập" để xem trạng thái từng nền tảng.
+    Xiaohongshu cho khách cookie giống người đã đăng nhập, nên app không biết chắc trạng thái của nó.
+  + Không đăng nhập vẫn tải được video Douyin công khai, nhưng dễ gặp captcha hơn.
+  + "Cookie thủ công (tuỳ chọn)": chọn nền tảng, dán Cookie header (dạng name=value; name2=value2)
+    rồi bấm "Lưu cookie". Dùng khi phiên trong profile trình duyệt bị hỏng. Cookie được mã hoá bằng tài khoản
+    Windows hiện tại và thay các cookie cùng tên của profile. "Xoá cookie đã lưu" để bỏ cookie này.
+  + "File cookies.txt (tuỳ chọn)": file định dạng Netscape cho các nguồn tải bằng yt-dlp.
+    Khi có file này, yt-dlp dùng file này thay cho cookie của trình duyệt.
+  + YouTube không bao giờ nhận cookie của trình duyệt, vì yt-dlp cảnh báo cookie tài khoản
+    có thể khiến tài khoản Google bị gắn cờ.
+- Chọn "Cách dịch phụ đề":
+  + Gemini Notebook qua trình duyệt: dán link Notebook của bạn, dạng
     https://gemini.google.com/notebook/ID-CUA-BAN
-  + DeepSeek API, OpenRouter hoac API OpenAI-compatible khac: nhap Base URL, model va API key,
-    roi bam "Kiem tra ket noi API".
-- Moi provider va moi dia chi API giu API key rieng. Doi sang provider khac thi nhap key cua provider do;
-  key cu van duoc giu cho provider cu. Key duoc ma hoa bang tai khoan Windows hien tai.
-- O "Cach dich mong muon" la huong dan dich. Mac dinh la prompt trung tinh, dung cho moi loai video.
-  Voi video game Delta Force, chon mau "Game Delta Force" o "Mau co san" roi bam "Nap mau".
-  Bam "Khoi phuc mac dinh" de quay ve prompt trung tinh.
-- Kiem tra cac muc bat buoc. Khi tat ca muc mau do da het, app san sang.
-- Lan dau dung Notebook: bam "Mo Gemini tren Chrome de dang nhap" va dang nhap Google mot lan.
-- App chi tu hien trinh duyet khi thay man hinh dang nhap, captcha, hoac khong tim thay khung chat
-  sau khi cho Notebook tai xong.
-- Khi app tu hien trinh duyet, kiem tra tai khoan Google va Notebook roi bam chay lai job.
+  + DeepSeek API, OpenRouter hoặc API OpenAI-compatible khác: nhập Base URL, model và API key,
+    rồi bấm "Kiểm tra kết nối API".
+- Mỗi provider và mỗi địa chỉ API giữ API key riêng. Đổi sang provider khác thì nhập key của provider đó;
+  key cũ vẫn được giữ cho provider cũ. Key được mã hoá bằng tài khoản Windows hiện tại.
+- Ô "Cách dịch mong muốn" là hướng dẫn dịch. Mặc định là prompt trung tính, dùng cho mọi loại video.
+  Với video game Delta Force, chọn mẫu "Game Delta Force" ở "Mẫu có sẵn" rồi bấm "Nạp mẫu".
+  Bấm "Khôi phục mặc định" để quay về prompt trung tính.
+- Kiểm tra các mục bắt buộc. Khi tất cả mục màu đỏ đã hết, app sẵn sàng.
+- Lần đầu dùng Notebook: bấm "Mở Gemini trên Chrome để đăng nhập" và đăng nhập Google một lần.
+- App chỉ tự hiện trình duyệt khi thấy màn hình đăng nhập, captcha, hoặc không tìm thấy khung chat
+  sau khi chờ Notebook tải xong.
+- Khi app tự hiện trình duyệt, kiểm tra tài khoản Google và Notebook rồi bấm chạy lại job.
 
-4. XU LY VIDEO
-- Dan link video vao o chinh, hoac bam "Chon video" de chon file MP4/MKV tren may.
-  Link duoc nhan: Douyin, Kuaishou, Xiaohongshu, Bilibili, TikTok, YouTube, va ca nguyen doan
-  chia se copy tu app dien thoai (vi du: 4.89 ... https://v.douyin.com/<ma>/).
-- Link ho so, playlist, collection, mix va livestream bi tu choi. Moi job la dung mot video.
-- File chon bang "Chon video" duoc dung ngay tai cho: khong upload, khong sao chep qua thu muc TEMP.
-  Neu app phai mo trong trinh duyet (vi du WebView2 khong chay), "Chon video" chi nhan MP4
-  va file duoc upload qua thu muc TEMP.
-- Nhap ten bo file neu muon. Neu de trong, app dung tieu de video hoac ten file.
-- Voi link, bam "Tai preview". Khung duoi cac nut hien phan tram, so MB va toc do tai.
-- Douyin: app doc trang chia se qua HTTP truoc, roi mo video trong Chrome cua app, cuoi cung moi
-  dung yt-dlp. Video chi hien cho nguoi da dang nhap thi app dung ngay va bao "Douyin yeu cau
-  dang nhap...": bam "Mo Douyin tren Chrome" trong Thiet lap, dang nhap 1 lan roi thu lai.
-- Keo va doi kich thuoc khung vang vao vung phu de.
-- Bam "Them vao hang doi" va lap lai voi cac video khac.
-- Bam "Chay hang doi". App xu ly tung video mot, khong chay song song. Trong luc video hien tai
-  dang OCR hoac dich, app tai truoc video ke tiep.
-- Neu nut hien "Thieu thanh phan bat buoc", mo Thiet lap va xem bang kiem tra
-  (vi du thieu Google Chrome cho Douyin/Kuaishou).
-- Hang doi duoc luu khi dong app. Job loi/da huy co the chay lai tu video, OCR hoac dich neu file trung gian con ton tai.
-- Bam "Huy job" se dung VideOCR, FFmpeg va luot tai video dang chay cho job do (trong khoang mot giay).
-  Dong app giua chung cung dung job hien tai; mo lai app roi bam chay lai.
-- Trong Thiet lap, bam "Chon thu muc..." de chon noi luu ket qua.
-  Neu de trong, app dung Documents\VietSub Studio.
-  Video tai ve nam cho trong thu muc con ".vietsub-downloads" cua thu muc luu cho toi khi project xong.
-- Ket qua duoc dat ten dong bo trong mot folder mang ten project:
-  Ten video.mp4 (hoac .mkv neu file tren may la MKV)
-  Ten video.thumbnail.jpg/png/webp (neu nguon co anh bia)
-  Ten video.raw.srt
-  Ten video.vi.srt
-  Ten video.data.json (voi video tai ve)
+4. XỬ LÝ VIDEO
+- Dán link video vào ô chính, hoặc bấm "Chọn video" để chọn file MP4/MKV trên máy.
+  Link được nhận: Douyin, Kuaishou, Xiaohongshu, Bilibili, TikTok, YouTube, và cả nguyên đoạn
+  chia sẻ copy từ app điện thoại (ví dụ: 4.89 ... https://v.douyin.com/<mã>/).
+- Link hồ sơ, playlist, collection, mix và livestream bị từ chối. Mỗi job là đúng một video.
+- File chọn bằng "Chọn video" được dùng ngay tại chỗ: không upload, không sao chép qua thư mục TEMP.
+  Nếu app phải mở trong trình duyệt (ví dụ WebView2 không chạy), "Chọn video" chỉ nhận MP4
+  và file được upload qua thư mục TEMP.
+- Nhập tên bộ file nếu muốn. Nếu để trống, app dùng tiêu đề video hoặc tên file.
+- Với link, bấm "Tải preview". Khung dưới các nút hiện phần trăm, số MB và tốc độ tải.
+- Douyin: app đọc trang chia sẻ qua HTTP trước, rồi mở video trong Chrome của app, cuối cùng mới
+  dùng yt-dlp. Video chỉ hiện cho người đã đăng nhập thì app dừng ngay và báo "Douyin yêu cầu
+  đăng nhập...": bấm "Mở Douyin trên Chrome" trong Thiết lập, đăng nhập 1 lần rồi thử lại.
+- Kéo và đổi kích thước khung vàng vào vùng phụ đề.
+- Bấm "Thêm vào hàng đợi" và lặp lại với các video khác.
+- Bấm "Chạy hàng đợi". App xử lý từng video một, không chạy song song. Trong lúc video hiện tại
+  đang OCR hoặc dịch, app tải trước video kế tiếp.
+- Nếu nút hiện "Thiếu thành phần bắt buộc", mở Thiết lập và xem bảng kiểm tra
+  (ví dụ thiếu Google Chrome cho Douyin/Kuaishou).
+- Hàng đợi được lưu khi đóng app. Job lỗi/đã huỷ có thể chạy lại từ video, OCR hoặc dịch nếu file trung gian còn tồn tại.
+- Bấm "Huỷ job" sẽ dừng VideOCR, FFmpeg và lượt tải video đang chạy cho job đó (trong khoảng một giây).
+  Đóng app giữa chừng cũng dừng job hiện tại; mở lại app rồi bấm chạy lại.
+- Trong Thiết lập, bấm "Chọn thư mục…" để chọn nơi lưu kết quả.
+  Nếu để trống, app dùng Documents\VietSub Studio.
+  Video tải về nằm chờ trong thư mục con ".vietsub-downloads" của thư mục lưu cho tới khi project xong.
+- Kết quả được đặt tên đồng bộ trong một folder mang tên project:
+  Tên video.mp4 (hoặc .mkv nếu file trên máy là MKV)
+  Tên video.thumbnail.jpg/png/webp (nếu nguồn có ảnh bìa)
+  Tên video.raw.srt
+  Tên video.vi.srt
+  Tên video.data.json (với video tải về)
   project.json
-- Video tai ve duoc chuyen tu ".vietsub-downloads" vao project sau khi dich thanh cong.
-  File tren may duoc hard-link vao project neu cung o dia, neu khong thi duoc sao chep; file goc giu nguyen.
-- Neu ban tung dung Douzy: video con trong thu vien Douzy duoc dung lai, khong tai lai.
-  Danh sach nam o muc "Video cu trong thu vien Douzy" trong Thiet lap.
-- App chi bao "da san sang" khi ca ba file ton tai va sub Viet vuot qua kiem tra timestamp/so doan.
-- Job loi van co nut mo thu muc lam do, nhung khong duoc gan nhan la ket qua hoan tat.
-- Neu ban da di chuyen hoac xoa thu muc project cua job da xong, app bao khong tim thay file du an.
-  Bam chay lai se hoi xac nhan truoc khi lam lai tu dau.
+- Video tải về được chuyển từ ".vietsub-downloads" vào project sau khi dịch thành công.
+  File trên máy được hard-link vào project nếu cùng ổ đĩa, nếu không thì được sao chép; file gốc giữ nguyên.
+- Nếu bạn từng dùng Douzy: video còn trong thư viện Douzy được dùng lại, không tải lại.
+  Danh sách nằm ở mục "Video cũ trong thư viện Douzy" trong Thiết lập. App chỉ đọc thư viện này, không sửa nó.
+- App chỉ báo "đã sẵn sàng" khi cả ba file tồn tại và sub Việt vượt qua kiểm tra timestamp/số đoạn.
+- Job lỗi vẫn có nút mở thư mục làm dở, nhưng không được gắn nhãn là kết quả hoàn tất.
+- Nếu bạn đã di chuyển hoặc xoá thư mục project của job đã xong, app báo không tìm thấy file dự án.
+  Bấm chạy lại sẽ hỏi xác nhận trước khi làm lại từ đầu.
 
-5. THOI GIAN CHO VA KHI APP KHONG PHAN HOI
-- Captcha Douyin: trinh duyet duoc dua len truoc va app hien
-  "Vui long keo captcha tren trinh duyet Chrome de tiep tuc tai" (theo ten trinh duyet da chon).
-  Keo thanh truot trong cua so do; app cho toi da 3 phut roi tu tai tiep.
-- Douyin can dang nhap: app dung ngay (khong cho het gio) khi Douyin chuyen khoi video hoac hien
-  bang dang nhap. Bam "Mo Douyin tren Chrome" trong Thiet lap, dang nhap 1 lan roi thu lai.
-- Mo trinh duyet lan dau: app cho toi da 15 giay de cong dieu khien 9222 san sang. Neu cong nay
-  dang bi chuong trinh khac dung, app bao ten chuong trinh do va khong tu tat no.
-- Kuaishou va Xiaohongshu: neu trang chua hien video sau 30 giay, app dua trinh duyet len de ban
-  dang nhap hoac keo captcha, roi cho toi da 3 phut. Bai dang anh Xiaohongshu khong co video.
-- Luot tai truoc chay nen khong cho captcha; job se tu tai video khi toi luot.
-- Tai video: file lon hon 2 MB duoc tai bang 6 ket noi song song neu may chu ho tro tai theo
-  doan (nhanh hon nhieu voi CDN Trung Quoc gioi han toc do tung ket noi); neu khong thi tai 1 ket noi.
-  Douyin uu tien ban H.264 720p-1080p bitrate vua phai (1.5-3.5 Mbps): file nhe hon, chu van ro.
-- Moi lan doc du lieu cho toi da 30 giay. Mat ket noi thi app tai tiep tu byte cuoi
-  them toi da 2 lan, roi thu dia chi khac cua video.
-- YouTube bao thieu JavaScript: cai Deno 2.3+ hoac Node.js 22+, mo lai app
-  va xem muc "JavaScript cho YouTube" trong bang kiem tra.
-- OCR: moi lan chay VideOCR duoc phep chay toi da 3 lan do dai doan quet cong 10 phut,
-  it nhat 30 phut (4 gio neu khong doc duoc do dai video). May chi co CPU nen chon model OCR nhanh
-  hoac bo qua khung hinh trong Thiet lap neu hay bi qua thoi gian.
-- Dich bang API: moi lan gui co han chot 30 phut. Mat ket noi hoac loi 429/5xx se duoc thu toi da 3 lan.
-- Neu thanh do "Mat ket noi toi may chu cuc bo" hien o dau cua so, cho vai giay; thanh nay tu tat khi app tra loi lai.
-  Neu khong tat, dong va mo lai app. Hang doi da duoc luu tren o dia.
-- Chi khi app mo trong trinh duyet: them MP4 tu may can cho trong cho hai ban video
-  vi file upload di qua thu muc TEMP truoc.
+5. THỜI GIAN CHỜ VÀ KHI APP KHÔNG PHẢN HỒI
+- Captcha Douyin: trình duyệt được đưa lên trước và app hiện
+  "Vui lòng kéo captcha trên trình duyệt Chrome để tiếp tục tải" (theo tên trình duyệt đã chọn).
+  Kéo thanh trượt trong cửa sổ đó; app chờ tối đa 3 phút rồi tự tải tiếp.
+- Douyin cần đăng nhập: app dừng ngay (không chờ hết giờ) khi Douyin chuyển khỏi video hoặc hiện
+  bảng đăng nhập. Bấm "Mở Douyin trên Chrome" trong Thiết lập, đăng nhập 1 lần rồi thử lại.
+- Mở trình duyệt lần đầu: app chờ tối đa 15 giây để cổng điều khiển của trình duyệt sẵn sàng.
+  Trình duyệt tự chọn một cổng ngẫu nhiên trên 127.0.0.1, nên chương trình khác đang dùng cổng 9222
+  không còn gây xung đột. App chỉ điều khiển và chỉ đóng trình duyệt do chính nó mở.
+- Kuaishou và Xiaohongshu: nếu trang chưa hiện video sau 30 giây, app đưa trình duyệt lên để bạn
+  đăng nhập hoặc kéo captcha, rồi chờ tối đa 3 phút. Bài đăng ảnh Xiaohongshu không có video.
+- Lượt tải trước chạy nền không chờ captcha; job sẽ tự tải video khi tới lượt.
+- Tải video: file lớn hơn 2 MB được tải bằng 6 kết nối song song nếu máy chủ hỗ trợ tải theo
+  đoạn (nhanh hơn nhiều với CDN Trung Quốc giới hạn tốc độ từng kết nối); nếu không thì tải 1 kết nối.
+  Douyin ưu tiên bản H.264 720p-1080p bitrate vừa phải (1.5-3.5 Mbps): file nhẹ hơn, chữ vẫn rõ.
+- Mỗi lần đọc dữ liệu chờ tối đa 30 giây. Mất kết nối thì app tải tiếp từ byte cuối
+  thêm tối đa 2 lần, rồi thử địa chỉ khác của video.
+- YouTube báo thiếu JavaScript: cài Deno 2.3+ hoặc Node.js 22+, mở lại app
+  và xem mục "JavaScript cho YouTube" trong bảng kiểm tra.
+- OCR: mỗi lần chạy VideOCR được phép chạy tối đa 3 lần độ dài đoạn quét cộng 10 phút,
+  ít nhất 30 phút (4 giờ nếu không đọc được độ dài video). Máy chỉ có CPU nên chọn model OCR nhanh
+  hoặc bỏ qua khung hình trong Thiết lập nếu hay bị quá thời gian.
+- Dịch bằng API: mỗi lần gửi có hạn chót 30 phút. Mất kết nối hoặc lỗi 429/5xx sẽ được thử tối đa 3 lần.
+- Nếu thanh đỏ "Mất kết nối tới máy chủ cục bộ" hiện ở đầu cửa sổ, chờ vài giây; thanh này tự tắt khi app trả lời lại.
+  Nếu không tắt, đóng và mở lại app. Hàng đợi đã được lưu trên ổ đĩa.
+- Chỉ khi app mở trong trình duyệt: thêm MP4 từ máy cần chỗ trống cho hai bản video
+  vì file upload đi qua thư mục TEMP trước.
 
-6. QUYEN RIENG TU
-- Video khong bi upload len may chu cua VietSub Studio. Video duoc tai va VideOCR xu ly ngay tren may.
-- Chi noi dung phu de duoc gui di de dich: toi Gemini Notebook qua trinh duyet cua app,
-  hoac toi dia chi API ban da nhap.
-- App ket noi GitHub de kiem tra ban moi moi lan mo app, va nen tang cua link video
-  (Douyin, Kuaishou, Xiaohongshu, Bilibili, TikTok, YouTube) de giai ma link, tai video va anh bia.
-- Cookie cua tung nen tang chi duoc gui toi chinh nen tang do. Cookie thu cong va API key
-  duoc ma hoa bang tai khoan Windows hien tai va khong bao gio hien lai tren giao dien.
-- Mat khau Google va mat khau cac nen tang video do trinh duyet quan ly; app khong doc va khong luu.
-- App khong bao gio doc profile Chrome/Edge ban dang dung; no chi dung profile rieng cua app.
+6. QUYỀN RIÊNG TƯ
+- Video không bị upload lên máy chủ của VietSub Studio. Video được tải và VideOCR xử lý ngay trên máy.
+- Chỉ nội dung phụ đề được gửi đi để dịch: tới Gemini Notebook qua trình duyệt của app,
+  hoặc tới địa chỉ API bạn đã nhập.
+- App kết nối GitHub để kiểm tra bản mới mỗi lần mở app, và nền tảng của link video
+  (Douyin, Kuaishou, Xiaohongshu, Bilibili, TikTok, YouTube) để giải mã link, tải video và ảnh bìa.
+- Cookie của từng nền tảng chỉ được gửi tới chính nền tảng đó. Cookie thủ công và API key
+  được mã hoá bằng tài khoản Windows hiện tại và không bao giờ hiện lại trên giao diện.
+- Mật khẩu Google và mật khẩu các nền tảng video do trình duyệt quản lý; app không đọc và không lưu.
+- App không bao giờ đọc profile Chrome/Edge bạn đang dùng; nó chỉ dùng profile riêng của app.
 
-7. LUU Y KHI GUI CHO NGUOI KHAC
-- File EXE chua VietSub Studio va yt-dlp, nhung khong kem VideOCR, Google Chrome/Microsoft Edge, Deno/Node,
-  tai khoan Gemini hay API key. Khong can Douzy.
-- Moi nguoi dung phai tu cai cac thanh phan tren va dung Notebook Gemini hoac API key cua ho.
-- Cau hinh cua moi may duoc luu rieng trong %APPDATA%\VietSub Studio.
-- Khong gui cho nguoi khac file app_config.json, thu muc chrome_debug_profile (profile trinh duyet),
-  cookie hay cookies.txt cua ban.
-- Khi co phien ban moi, bam "Tai & cai ngay". App se tai ZIP chinh thuc, kiem tra SHA256, thay EXE va tu mo lai.
-- Neu khong the tu cai (vi du thu muc khong co quyen ghi), app se mo GitHub Releases de cap nhat thu cong.
+7. LƯU Ý KHI GỬI CHO NGƯỜI KHÁC
+- File EXE chứa VietSub Studio và yt-dlp, nhưng không kèm VideOCR, Google Chrome/Microsoft Edge, Deno/Node,
+  tài khoản Gemini hay API key. Không cần Douzy.
+- Mỗi người dùng phải tự cài các thành phần trên và dùng Notebook Gemini hoặc API key của họ.
+- Cấu hình của mỗi máy được lưu riêng trong %APPDATA%\VietSub Studio.
+- Không gửi cho người khác file app_config.json, thư mục chrome_debug_profile (profile trình duyệt),
+  cookie hay cookies.txt của bạn.
+- Khi có phiên bản mới, bấm "Tải & cài ngay". App sẽ tải ZIP chính thức, kiểm tra SHA256 và chữ ký Ed25519,
+  thay EXE và tự mở lại.
+- Nếu không thể tự cài (ví dụ thư mục không có quyền ghi), app sẽ mở GitHub Releases để cập nhật thủ công.
