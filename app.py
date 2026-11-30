@@ -94,7 +94,11 @@ SIDECAR_BIN = os.path.join(LOCALAPPDATA, "Programs", "Douzy", "resources", "side
 DOUZY_CONFIG = os.path.join(APPDATA, "douyin-downloader-desktop", "config.yml")
 DOUZY_DB = os.path.join(APPDATA, "douyin-downloader-desktop", "dy_downloader.db")
 
-VIDEOCR_CLI = r"C:\Program Files\VideOCR\videocr-cli.exe"
+VIDEOCR_CLI_NAME = "videocr-cli.exe"
+DEFAULT_VIDEOCR_CLI = r"C:\Program Files\VideOCR\videocr-cli.exe"
+# Tests and portable setups may point VIDEOCR_CLI elsewhere; resolve_videocr_cli()
+# then uses exactly that path and skips the automatic search.
+VIDEOCR_CLI = DEFAULT_VIDEOCR_CLI
 VIDEOCR_CONFIG = os.path.join(APPDATA, "VideOCR", "videocr_gui_config.ini")
 
 # Profile of the v1.6.0 Edge automation browser; only used to recognize (and close) it.
@@ -1257,6 +1261,7 @@ def load_app_config(strict=False):
         "desktop_shortcut_initialized": False,
         "source_cookies_protected": {},
         "cookies_file": "",
+        "videocr_path": "",
     }
     if not os.path.exists(CONFIG_PATH):
         return default_config
@@ -3444,7 +3449,7 @@ def build_videocr_command(
     time_end=None,
 ):
     cmd = [
-        VIDEOCR_CLI,
+        resolve_videocr_cli(),
         "--video_path", video_path,
         "--output", output_srt,
         "--lang", ocr_lang,
@@ -3469,6 +3474,70 @@ def build_videocr_command(
     cmd += ["--use_server_model", use_server_model]
     cmd += ["--normalize_to_simplified_chinese", normalize_to_simplified]
     return cmd
+
+
+def videocr_candidate_paths():
+    """Usual VideOCR install locations, most likely first (no filesystem access)."""
+    roots = [
+        os.environ.get("ProgramFiles") or r"C:\Program Files",
+        os.environ.get("ProgramFiles(x86)") or r"C:\Program Files (x86)",
+        os.path.join(LOCALAPPDATA, "Programs"),
+        LOCALAPPDATA,
+    ]
+    candidates = [os.path.join(root, "VideOCR", VIDEOCR_CLI_NAME) for root in roots if root]
+    on_path = shutil.which(os.path.splitext(VIDEOCR_CLI_NAME)[0])
+    if on_path:
+        candidates.append(on_path)
+    unique = []
+    for candidate in candidates:
+        normalized = os.path.normcase(os.path.abspath(candidate))
+        if normalized not in {os.path.normcase(item) for item in unique}:
+            unique.append(os.path.abspath(candidate))
+    return unique
+
+
+def validate_videocr_path(value):
+    """Return the absolute videocr-cli.exe for a chosen folder or file, or raise ValueError."""
+    if not isinstance(value, str) or not value.strip() or "\x00" in value:
+        raise ValueError("Đường dẫn VideOCR không hợp lệ.")
+    path = os.path.expandvars(value.strip().strip('"'))
+    if not os.path.isabs(path):
+        raise ValueError("Đường dẫn VideOCR phải là đường dẫn tuyệt đối.")
+    path = os.path.abspath(path)
+    if os.path.isdir(path):
+        path = os.path.join(path, VIDEOCR_CLI_NAME)
+    if os.path.basename(path).lower() != VIDEOCR_CLI_NAME:
+        raise ValueError(f"Hãy chọn thư mục cài VideOCR hoặc file {VIDEOCR_CLI_NAME}.")
+    if not os.path.isfile(path):
+        raise ValueError(f"Không tìm thấy {VIDEOCR_CLI_NAME} tại: {path}")
+    return path
+
+
+def resolve_videocr_cli(config=None):
+    """Path of the VideOCR CLI to run: the saved choice, else the first install found.
+
+    The result may not exist; callers report it in their "not found" message.
+    """
+    if VIDEOCR_CLI != DEFAULT_VIDEOCR_CLI:
+        return VIDEOCR_CLI
+    if config is None:
+        try:
+            config = load_app_config()
+        except OSError:
+            config = {}
+    configured = str(config.get("videocr_path") or "")
+    if configured and os.path.isfile(configured):
+        return configured
+    return next((path for path in videocr_candidate_paths() if os.path.isfile(path)), DEFAULT_VIDEOCR_CLI)
+
+
+def videocr_settings_fields(config):
+    resolved = resolve_videocr_cli(config)
+    return {
+        "videocr_path": str(config.get("videocr_path") or ""),
+        "videocr_resolved_path": resolved,
+        "videocr_found": os.path.isfile(resolved),
+    }
 
 
 def videocr_timeout_seconds(span_seconds):
@@ -3703,8 +3772,9 @@ def run_videocr(
     video_resolution=None,
 ):
     check_cancel_requested()
-    if not os.path.isfile(VIDEOCR_CLI):
-        raise FileNotFoundError(f"Không tìm thấy VideOCR CLI tại: {VIDEOCR_CLI}")
+    videocr_cli = resolve_videocr_cli()
+    if not os.path.isfile(videocr_cli):
+        raise FileNotFoundError(f"Không tìm thấy VideOCR CLI tại: {videocr_cli}")
     validate_ocr_lang(ocr_lang)
     log_to_app("Cấu hình toạ độ nhận diện chữ phụ đề...")
     coords = get_saved_crop_coords() if use_saved_crop else validate_crop_coords(crop_coords)
@@ -6928,7 +6998,7 @@ def coordinate_prefetch_before_job(job):
 def missing_runtime_dependencies(source_types):
     source_types = set(source_types or ())
     missing = []
-    if not os.path.isfile(VIDEOCR_CLI):
+    if not os.path.isfile(resolve_videocr_cli()):
         missing.append("VideOCR")
     try:
         translation_config = get_translation_runtime_config(require_ready=True)
@@ -7986,9 +8056,9 @@ def health():
     js_runtime_name = next(iter(js_runtime), "") if js_runtime else ""
     checks = {
         "videocr": {
-            "ok": os.path.isfile(VIDEOCR_CLI),
+            "ok": os.path.isfile(resolve_videocr_cli()),
             "required": True,
-            "detail": r"Cài VideOCR tại C:\Program Files\VideOCR.",
+            "detail": "Cài VideOCR, hoặc chọn thư mục đã cài trong Thiết lập > Chung & Hệ thống.",
         },
         "ffprobe": {
             "ok": bool(resolve_ffprobe_executable()),
@@ -8385,6 +8455,14 @@ def clear_queue_finished():
         return api_error(error, 409)
     return jsonify({"ok": True})
 
+def apply_videocr_setting(config, data):
+    if "videocr_path" not in data:
+        return
+    value = data["videocr_path"]
+    # An empty value clears the choice and returns to the automatic search.
+    config["videocr_path"] = "" if value is None or (isinstance(value, str) and not value.strip()) else validate_videocr_path(value)
+
+
 def apply_browser_settings(config, data):
     """Validate the automation browser choice; the custom kind needs an existing .exe."""
     if "browser_kind" not in data and "browser_path" not in data:
@@ -8516,6 +8594,7 @@ def apply_settings_update(data):
         if config.get("auto_edit_after_translate") is not True:
             config["auto_queue_publish"] = False
         apply_browser_settings(config, data)
+        apply_videocr_setting(config, data)
         if "source_cookies" in data:
             apply_source_cookie_updates(config, data["source_cookies"])
         if "cookies_file" in data:
@@ -8538,6 +8617,7 @@ def apply_settings_update(data):
         **storage_settings_fields(config),
         **pipeline_settings_fields(config),
         **browser_settings_fields(config),
+        **videocr_settings_fields(config),
     })
 
 
@@ -8639,6 +8719,7 @@ def handle_settings():
             "output_dir": config.get("output_dir", ""),
             "default_output_dir": get_default_output_directory(),
             "output_dir_synced": is_cloud_synced_path(effective_output_dir),
+            **videocr_settings_fields(config),
             "edge_background": bool(config.get("edge_background", True)),
             **workbench_settings_fields(config),
             **storage_settings_fields(config),
@@ -9188,6 +9269,19 @@ class DesktopApi:
             directory = get_default_output_directory()
             if not os.path.isdir(directory):
                 directory = os.path.dirname(directory)
+        selected = self._window.create_file_dialog(
+            self._webview.FileDialog.FOLDER,
+            directory=directory,
+            allow_multiple=False,
+        )
+        return os.path.abspath(selected[0]) if selected else ""
+
+    def select_videocr_directory(self, initial_directory=""):
+        directory = initial_directory if isinstance(initial_directory, str) and os.path.isdir(initial_directory) else ""
+        if not directory:
+            directory = os.path.dirname(resolve_videocr_cli())
+            if not os.path.isdir(directory):
+                directory = os.environ.get("ProgramFiles") or ""
         selected = self._window.create_file_dialog(
             self._webview.FileDialog.FOLDER,
             directory=directory,

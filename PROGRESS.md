@@ -16,7 +16,7 @@
 | 4 | Tích hợp PR #24, xử lý PR #23 | Xong |
 | 5 | Tương phản WCAG AA, nền cửa sổ native | Xong |
 | 6 | Dữ liệu thô trên UI Publish Hub và Auto Edit | Xong |
-| 7 | Tự dò và chọn đường dẫn VideOCR | Chưa làm |
+| 7 | Tự dò và chọn đường dẫn VideOCR | Xong |
 | 8 | CDP: bỏ `--remote-allow-origins=*`, cổng ngẫu nhiên | Chưa làm |
 | 9 | Bỏ inline style, gỡ `'unsafe-inline'` khỏi CSP | Chưa làm |
 | 10 | Xoá mã chết Douzy, `usedforsecurity=False` cho MD5 | Chưa làm |
@@ -99,3 +99,12 @@
 - Test: thêm 2 test frontend (`uploader.test.mjs`, `editor.test.mjs`), cập nhật 3 khẳng định cũ trong `tests/editor_tts.test.js` vốn khoá mã pha thô. 875 test Python đạt (bỏ qua 6), 224 test Node đạt.
 - QA: `tools/phase3_qa.py` đạt; `tools/system_qa.py` đạt ở lần chạy lại (lần đầu hết 30 giây chờ video sẵn sàng, không liên quan thay đổi này).
 - **[CHƯA KIỂM CHỨNG]** nút "Sao chép mã" trong WebView2 thật (clipboard phụ thuộc quyền của WebView).
+
+### Task 7 — Tự dò và chọn đường dẫn VideOCR
+
+- Sửa `app.py`: hàm mới `videocr_candidate_paths`, `validate_videocr_path`, `resolve_videocr_cli`, `videocr_settings_fields`, `apply_videocr_setting`; khoá cấu hình mới `videocr_path`; `DesktopApi.select_videocr_directory` mở hộp thoại chọn thư mục. Mọi nơi gọi CLI (dựng lệnh OCR, kiểm tra trước khi chạy, `/api/health`) dùng đường dẫn đã phân giải.
+- Thứ tự phân giải: `VIDEOCR_CLI` nếu bị ghi đè (test, bản portable) → thư mục người dùng đã chọn → nơi cài thông dụng (`Program Files`, `Program Files (x86)`, `%LOCALAPPDATA%\Programs`, `%LOCALAPPDATA%`, PATH). Lựa chọn đã lưu mà biến mất thì tự quay về dò.
+- Giao diện: Thiết lập > Chung & Hệ thống có hàng "Thư mục VideOCR" với nút "Chọn thư mục…" và "Tự dò lại", kèm dòng trạng thái cho biết đang dùng đường dẫn nào (`templates/index.html`, `static/app.js`).
+- Test mới trong `tests/test_app.py` (lưu, từ chối đường dẫn sai, xoá lựa chọn, thứ tự phân giải). 877 test Python đạt (bỏ qua 6), 224 test Node đạt. `tools/workbench_qa.py` và `tools/phase1_qa.py` đạt.
+- Trên máy này: tự dò ra `C:\Program Files\VideOCR\videocr-cli.exe`.
+- **[CHƯA KIỂM CHỨNG]** hộp thoại chọn thư mục trong cửa sổ WebView2 thật, và VideOCR cài ở ổ đĩa hoặc thư mục khác mặc định.

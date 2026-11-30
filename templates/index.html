@@ -486,6 +486,11 @@
                         <div class="path-picker"><input id="setting-output" class="text-input" placeholder="Để trống = Documents\VietSub Studio"><button id="choose-output-btn" class="btn-secondary" type="button">Chọn thư mục…</button></div>
                         <small id="output-help">Mỗi tên project sẽ có một folder riêng chứa video, sub gốc, sub Việt, thumbnail và metadata.</small>
                     </div>
+                    <div class="setting-field">
+                        <label for="setting-videocr-path">Thư mục VideOCR</label>
+                        <div class="path-picker"><input id="setting-videocr-path" class="text-input" readonly placeholder="Tự dò nơi cài VideOCR"><button id="choose-videocr-btn" class="btn-secondary" type="button">Chọn thư mục…</button><button id="detect-videocr-btn" class="btn-ghost" type="button">Tự dò lại</button></div>
+                        <small id="videocr-path-help" role="status" aria-live="polite">Để trống để app tự tìm VideOCR ở các nơi cài thông dụng.</small>
+                    </div>
                     <div class="setting-field motion-setting">
                         <label class="toggle-setting" for="setting-sakuga-vfx">
                             <input id="setting-sakuga-vfx" role="switch" type="checkbox" aria-describedby="motion-help" checked>

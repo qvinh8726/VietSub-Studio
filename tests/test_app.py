@@ -2134,6 +2134,61 @@ class ApiTests(unittest.TestCase):
                 self.assertEqual(response.status_code, 200)
                 self.assertEqual(app.load_app_config()["notebook_url"], "")
 
+    def test_settings_store_a_chosen_videocr_folder_and_fall_back_to_auto_detection(self):
+        with tempfile.TemporaryDirectory() as temporary_dir:
+            config_path = str(Path(temporary_dir) / "app_config.json")
+            install = Path(temporary_dir) / "Công cụ" / "VideOCR"
+            install.mkdir(parents=True)
+            cli = install / "videocr-cli.exe"
+            cli.write_bytes(b"MZ")
+            missing = str(Path(temporary_dir) / "nowhere" / "videocr-cli.exe")
+            with (
+                patch.object(app, "CONFIG_PATH", config_path),
+                patch.object(app, "videocr_candidate_paths", return_value=[missing]),
+                # The machine running the tests may really have VideOCR at the default path.
+                patch.object(app, "DEFAULT_VIDEOCR_CLI", missing),
+                patch.object(app, "VIDEOCR_CLI", missing),
+            ):
+                first = self.client.get("/api/settings").get_json()
+                self.assertEqual((first["videocr_path"], first["videocr_found"]), ("", False))
+
+                saved = self.client.post("/api/settings", json={"videocr_path": str(install)})
+                self.assertEqual(saved.status_code, 200)
+                self.assertEqual(saved.get_json()["videocr_path"], str(cli))
+                self.assertTrue(saved.get_json()["videocr_found"])
+                self.assertEqual(app.load_app_config()["videocr_path"], str(cli))
+                self.assertEqual(app.resolve_videocr_cli(), str(cli))
+                self.assertNotIn("VideOCR", app.missing_runtime_dependencies(["local"]))
+
+                for bad in ("relative/VideOCR", str(Path(temporary_dir) / "nowhere"), str(Path(temporary_dir) / "other.exe")):
+                    with self.subTest(bad=bad):
+                        rejected = self.client.post("/api/settings", json={"videocr_path": bad})
+                        self.assertEqual(rejected.status_code, 400)
+                        self.assertEqual(app.load_app_config()["videocr_path"], str(cli))
+
+                cleared = self.client.post("/api/settings", json={"videocr_path": ""}).get_json()
+                self.assertEqual((cleared["videocr_path"], cleared["videocr_found"]), ("", False))
+                self.assertEqual(cleared["videocr_resolved_path"], app.DEFAULT_VIDEOCR_CLI)
+                self.assertIn("VideOCR", app.missing_runtime_dependencies(["local"]))
+
+    def test_videocr_resolution_order_is_override_then_saved_choice_then_search(self):
+        with tempfile.TemporaryDirectory() as temporary_dir:
+            found = Path(temporary_dir) / "found" / "videocr-cli.exe"
+            found.parent.mkdir()
+            found.write_bytes(b"MZ")
+            chosen = Path(temporary_dir) / "chosen" / "videocr-cli.exe"
+            chosen.parent.mkdir()
+            chosen.write_bytes(b"MZ")
+            with patch.object(app, "videocr_candidate_paths", return_value=[str(Path(temporary_dir) / "gone.exe"), str(found)]):
+                self.assertEqual(app.resolve_videocr_cli({}), str(found))
+                self.assertEqual(app.resolve_videocr_cli({"videocr_path": str(chosen)}), str(chosen))
+                # A saved choice that disappeared falls back to the search instead of failing.
+                self.assertEqual(app.resolve_videocr_cli({"videocr_path": str(Path(temporary_dir) / "old" / "videocr-cli.exe")}), str(found))
+                with patch.object(app, "VIDEOCR_CLI", "X:/portable/videocr-cli.exe"):
+                    self.assertEqual(app.resolve_videocr_cli({"videocr_path": str(chosen)}), "X:/portable/videocr-cli.exe")
+            self.assertEqual(app.validate_videocr_path(str(chosen.parent)), str(chosen))
+            self.assertEqual(len(app.videocr_candidate_paths()), len({os.path.normcase(path) for path in app.videocr_candidate_paths()}))
+
     def test_settings_persist_and_validate_ocr_speed_options(self):
         with tempfile.TemporaryDirectory() as temporary_dir:
             config_path = str(Path(temporary_dir) / "app_config.json")

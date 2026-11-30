@@ -4,6 +4,10 @@ All notable changes to VietSub Studio are documented here.
 
 ## [Unreleased]
 
+### Thiết lập
+
+- **Thư mục VideOCR:** app tự dò VideOCR ở các nơi cài thông dụng và cho chọn thư mục cài trong Thiết lập, thay cho đường dẫn khoá cứng `C:\Program Files\VideOCR`.
+
 ### Giao diện
 
 - Thang cỡ chữ thống nhất 12/13/14/16 px thay cho 11 cỡ chữ lẻ (đa số 11–11,5 px); trạng thái disabled dễ nhận hơn; hàng đợi trống gọn hơn; rà lại nhãn; bỏ các nhãn nội bộ "Upload · Phase 3" và "WORKSPACE 0x" (PR #24).
