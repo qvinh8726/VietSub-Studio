@@ -72,27 +72,52 @@ class _Transaction:
 
     def __enter__(self) -> None:
         self._lock.acquire()
-        self._owner = not self._db.in_transaction
-        if self._owner:
-            self._db.execute("BEGIN IMMEDIATE")
+        try:
+            self._owner = not self._db.in_transaction
+            if self._owner:
+                self._db.execute("BEGIN IMMEDIATE")
+        except BaseException:
+            # __exit__ does not run when __enter__ raises (closed connection, or the
+            # database stayed locked by another process), so release the lock here.
+            self._lock.release()
+            raise
 
     def __exit__(self, exc_type: object, exc: object, traceback: object) -> None:
         try:
-            if self._owner:
-                self._db.execute("ROLLBACK" if exc_type else "COMMIT")
+            if not self._owner:
+                return
+            if exc_type is not None:
+                self._rollback_quietly()
+                return
+            try:
+                self._db.execute("COMMIT")
+            except BaseException:
+                # A failed COMMIT can leave the transaction open; the next call must start clean.
+                self._rollback_quietly()
+                raise
         finally:
             self._lock.release()
+
+    def _rollback_quietly(self) -> None:
+        try:
+            self._db.execute("ROLLBACK")
+        except sqlite3.Error:
+            # SQLite already rolled back, or the connection is closed. The error that
+            # brought us here is the one the caller needs to see.
+            pass
 
 
 class JobStore:
     """Thread-safe store; every public method is one committed transaction."""
 
-    def __init__(self, path: str | os.PathLike[str], *, clock: Callable[[], float] = time.time) -> None:
+    def __init__(self, path: str | os.PathLike[str], *, clock: Callable[[], float] = time.time,
+                 busy_timeout: float = 10.0) -> None:
+        """``busy_timeout`` is how long a write waits for another process that holds the database."""
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._clock = clock
         self._lock = threading.RLock()
-        self._db = sqlite3.connect(self.path, check_same_thread=False, isolation_level=None, timeout=10)
+        self._db = sqlite3.connect(self.path, check_same_thread=False, isolation_level=None, timeout=busy_timeout)
         self._db.execute("PRAGMA journal_mode=WAL")
         self._db.execute("PRAGMA synchronous=NORMAL")
         self._db.execute("PRAGMA foreign_keys=ON")
@@ -176,6 +201,17 @@ class JobStore:
         with self._transaction():
             return sum(self._db.execute("DELETE FROM jobs WHERE kind = ? AND id = ?", (kind, job_id)).rowcount
                        for job_id in job_ids)
+
+    def prune_finished(self, kind: str, keep: int) -> int:
+        """Delete the oldest finished jobs of a kind beyond the newest ``keep``.
+
+        Unfinished jobs are never deleted, whatever their age.
+        """
+        if isinstance(keep, bool) or not isinstance(keep, int) or keep < 0:
+            raise ValueError("keep must be a non-negative integer")
+        finished = [record.id for record in self.list_jobs(kind, newest_first=True)
+                    if record.state in TERMINAL_STATES]
+        return self.delete_jobs(kind, finished[keep:])
 
     def fail_unfinished(self, kind: str, status: str = "interrupted") -> list[str]:
         """After a restart nothing is running: give every unfinished job of a kind a terminal status."""

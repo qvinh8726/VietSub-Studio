@@ -4,6 +4,10 @@ All notable changes to VietSub Studio are documented here.
 
 ## [Unreleased]
 
+### Auto Edit
+
+- Lịch sử tác vụ Auto Edit được ghi bền vào `jobs.sqlite3` trong thư mục cấu hình. Tác vụ đang chạy lúc app bị đóng được ghi nhận là "bị gián đoạn" ở lần mở sau. API mới `GET /api/editor/history` trả danh sách tác vụ gần đây (không kèm đường dẫn file); giao diện cho danh sách này sẽ có ở bản sau.
+
 ### Phụ đề
 
 - Trình sửa SRT, lồng tiếng TTS và bộ ghi phụ đề ASS dùng chung một bộ đọc SRT. File mà trình sửa nhận (ví dụ mốc giờ 1 chữ số) nay cũng được TTS và render nhận; file hỏng (thiếu dòng trống giữa hai câu, ký tự điều khiển) bị cả ba từ chối với cùng một quy tắc.

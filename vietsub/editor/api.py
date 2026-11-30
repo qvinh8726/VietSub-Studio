@@ -19,7 +19,7 @@ from flask import Blueprint, jsonify, request, send_file
 from vietsub import glossary as translation_glossary
 from vietsub import manifest, publish, redaction, srt_utils, storage
 from vietsub.core.context import AppContext
-from .jobs import EditorJobs, TERMINAL
+from .jobs import EditorJobs, INTERRUPTED_ERROR, TERMINAL
 from .options import DEFAULTS, FONTS, PRESETS, SUBTITLE_ANIMATIONS, normalize
 from . import renderer, runtime
 
@@ -178,7 +178,7 @@ class EditorAPI:
         task = {"id": identifier, "job_id": job_id, "action": stage.get("action", "render"),
                 "status": "error" if interrupted else status, "phase": "interrupted" if interrupted else status,
                 "percent": 100 if status == "success" else 0, "fps": 0,
-                "error": "App đã đóng khi Auto Edit đang chạy. Output cũ được giữ; hãy chạy lại." if interrupted else stage.get("error", ""),
+                "error": INTERRUPTED_ERROR if interrupted else stage.get("error", ""),
                 "warnings": stage.get("warnings", []), "output_path": output,
                 "output_kind": stage.get("output_kind", ""), "restored": True}
         for key in ("duration", "preview_source"):
@@ -767,6 +767,19 @@ class EditorAPI:
                 job_id, action = data["job_id"], data["action"]
             task = self.enqueue_project_task(job_id, action, data.get("options", {}))
             return jsonify(self._signed(task)), 202
+
+        @bp.get("/api/editor/history")
+        def task_history():
+            """Recent Auto Edit tasks across projects, newest first; survives restarts. No file paths."""
+            page = {}
+            for name, default, maximum in (("limit", 50, 200), ("offset", 0, 1_000_000)):
+                raw = request.args.get(name, str(default))
+                if not raw.isascii() or not raw.isdigit() or int(raw) > maximum:
+                    raise ValueError(f"Tham số {name} phải là số nguyên từ 0 đến {maximum}.")
+                page[name] = int(raw)
+            if page["limit"] < 1:
+                raise ValueError("Tham số limit phải từ 1 trở lên.")
+            return jsonify(self.jobs.history(**page))
 
         @bp.get("/api/editor/jobs/<identifier>")
         def task_status(identifier):

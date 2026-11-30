@@ -177,7 +177,8 @@
 - Mỗi người dùng phải tự cài các thành phần trên và dùng Notebook Gemini hoặc API key của họ.
 - Cấu hình của mỗi máy được lưu riêng trong %APPDATA%\VietSub Studio.
 - Không gửi cho người khác file app_config.json, thư mục chrome_debug_profile (profile trình duyệt),
-  cookie hay cookies.txt của bạn.
+  cookie hay cookies.txt của bạn. File jobs.sqlite3 (lịch sử tác vụ Auto Edit, chỉ lưu trên máy) có chứa
+  đường dẫn file và thông báo lỗi; cũng không nên gửi đi.
 - Khi có phiên bản mới, bấm "Tải & cài ngay". App sẽ tải ZIP chính thức, kiểm tra SHA256 và chữ ký Ed25519,
   thay EXE và tự mở lại.
 - Nếu không thể tự cài (ví dụ thư mục không có quyền ghi), app sẽ mở GitHub Releases để cập nhật thủ công.

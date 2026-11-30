@@ -16,7 +16,8 @@ class JobStoreTests(unittest.TestCase):
         self.path = Path(directory.name) / "jobs.sqlite3"
         self.now = 1000.0
         self.store = jobstore.JobStore(self.path, clock=lambda: self.now)
-        self.addCleanup(self.store.close)
+        # Closed through the guard below, so a leaked store lock fails the test instead of hanging it.
+        self.addCleanup(self.call_from_another_thread, self.store.close)
 
     def test_jobs_survive_a_restart_and_keep_their_creation_time_and_order(self):
         self.store.save_job("editor", "a", "queued", {"tên": "Việt"})
@@ -72,6 +73,19 @@ class JobStoreTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.store.fail_unfinished("editor", "running")
 
+    def test_pruning_keeps_the_newest_finished_jobs_and_every_unfinished_one(self):
+        for index, status in enumerate(("success", "queued", "error", "cancelled", "running", "success")):
+            self.now = 1000.0 + index
+            self.store.save_job("editor", f"job{index}", status, {})
+        self.store.save_job("upload", "other-kind", "success", {})
+        self.assertEqual(self.store.prune_finished("editor", 2), 2)
+        self.assertEqual([job.id for job in self.store.list_jobs("editor")], ["job1", "job3", "job4", "job5"])
+        self.assertEqual(self.store.prune_finished("editor", 2), 0)
+        self.assertEqual(self.store.count_jobs("upload"), 1)
+        for invalid in (-1, True, 1.5):
+            with self.subTest(keep=invalid), self.assertRaises(ValueError):
+                self.store.prune_finished("editor", invalid)
+
     def test_meta_and_a_newer_schema(self):
         self.assertIsNone(self.store.get_meta("migrated_queue_json"))
         self.store.set_meta("migrated_queue_json", "1")
@@ -81,6 +95,40 @@ class JobStoreTests(unittest.TestCase):
         self.store.close()
         with self.assertRaisesRegex(RuntimeError, "newer version"):
             jobstore.JobStore(self.path)
+
+    def call_from_another_thread(self, function):
+        """Run ``function`` on a second thread; fails the test instead of hanging on a leaked lock."""
+        outcome = []
+
+        def run():
+            try:
+                outcome.append(function())
+            except (sqlite3.Error, OSError, ValueError) as error:      # handed to the caller to inspect
+                outcome.append(error)
+
+        thread = threading.Thread(target=run, daemon=True)
+        thread.start()
+        thread.join(5)
+        self.assertFalse(thread.is_alive(), "the store lock was not released")
+        return outcome[0]
+
+    def test_a_write_that_cannot_start_releases_the_lock_and_the_store_stays_usable(self):
+        store = jobstore.JobStore(self.path, busy_timeout=0.05)
+        self.addCleanup(self.call_from_another_thread, store.close)
+        other = sqlite3.connect(self.path, isolation_level=None)
+        self.addCleanup(other.close)
+        other.execute("BEGIN IMMEDIATE")              # another process holds the write lock
+        with self.assertRaises(sqlite3.OperationalError):
+            store.save_job("editor", "a", "queued", {})
+        other.execute("COMMIT")
+        self.assertIsNone(self.call_from_another_thread(lambda: store.save_job("editor", "a", "queued", {})))
+        self.assertEqual(store.get_job("editor", "a").status, "queued")
+
+    def test_a_closed_store_raises_instead_of_deadlocking_later_callers(self):
+        self.store.close()
+        error = self.call_from_another_thread(lambda: self.store.save_job("editor", "a", "queued", {}))
+        self.assertIsInstance(error, sqlite3.ProgrammingError)
+        self.assertIsNone(self.call_from_another_thread(self.store.close))
 
     def test_concurrent_writers_lose_nothing(self):
         def write(worker):

@@ -40,6 +40,7 @@ from vietsub.services.translate import prompts as translate_prompts
 from vietsub.services.translate import chunking as translate_chunking
 from vietsub.services.translate import validation as translate_validation
 from vietsub.core.context import LateBoundContext
+from vietsub.core.jobstore import JobStore
 from vietsub.desktop import secrets as desktop_secrets
 from vietsub.sources import browser as browser_source
 from vietsub.sources import browser_capture
@@ -294,6 +295,8 @@ update_install_lock = Lock()
 # True while the native window is the client: the index page then carries no token and
 # asks DesktopApi.get_api_token() over the pywebview bridge instead.
 desktop_bridge_token = False
+# Durable job store, opened when the app starts serving (see initialize_editor_history).
+JOB_STORE = None
 # Feature APIs, registered at the end of this module; None until then.
 editor_api = None
 uploader_api = None
@@ -955,6 +958,8 @@ def request_app_shutdown():
     cleanup.join(timeout=2)
     if cleanup.is_alive():
         log_to_app("Đóng trình duyệt của app chưa phản hồi; không tiếp tục chờ khi thoát.", "error")
+    # Last: every worker that could still record a task has been joined or abandoned above.
+    close_job_store()
 
 
 # DPAPI on Windows. Elsewhere secrets are not stored at all (legacy plain: values still load).
@@ -8360,6 +8365,38 @@ def open_folder():
             return api_error(e, 500)
     return jsonify({"error": "Đường dẫn kết quả không còn tồn tại."}), 400
 
+def initialize_editor_history():
+    """Open the durable job store (jobs.sqlite3 in the config folder) for the Auto Edit task history.
+
+    Called by the run_* entry points only, so importing this module or calling the other
+    initialize_* helpers never leaves a database handle open.
+    """
+    global JOB_STORE
+    if JOB_STORE is not None or editor_api is None:
+        return
+    try:
+        JOB_STORE = JobStore(os.path.join(CONFIG_DIR, "jobs.sqlite3"))
+    except (OSError, RuntimeError, sqlite3.Error) as error:
+        log_to_app(f"Không mở được kho lịch sử tác vụ; app vẫn chạy nhưng lịch sử Auto Edit sẽ không được lưu: {error}", "error")
+        return
+    editor_api.jobs.attach_store(
+        JOB_STORE,
+        on_error=lambda error: log_to_app(f"Ngừng lưu lịch sử Auto Edit vì kho dữ liệu lỗi: {error}", "error"),
+    )
+    interrupted = editor_api.jobs.recover_store()
+    if interrupted:
+        log_to_app(f"[Auto Edit] {len(interrupted)} tác vụ của lần chạy trước bị gián đoạn khi app đóng.", "system")
+
+
+def close_job_store():
+    global JOB_STORE
+    store, JOB_STORE = JOB_STORE, None
+    if editor_api is not None:
+        editor_api.jobs.attach_store(None)
+    if store is not None:
+        store.close()
+
+
 def initialize_uploader_state():
     adapter = uploader_api
     if adapter:
@@ -8372,6 +8409,7 @@ def initialize_uploader_state():
 def run_web_server():
     initialize_queue_state()
     initialize_uploader_state()
+    initialize_editor_history()
     log_to_app("Mở local web server tại http://127.0.0.1:5000...")
     try:
         app.run(host="127.0.0.1", port=5000, debug=False)
@@ -8383,6 +8421,7 @@ def run_browser_app():
     """Serve the UI in the user's browser when embedded WebView2 is unavailable."""
     initialize_queue_state()
     initialize_uploader_state()
+    initialize_editor_history()
     server = make_server("127.0.0.1", 0, app, threaded=True)
     port = server.server_port
     url = f"http://127.0.0.1:{port}"
@@ -8499,6 +8538,7 @@ def run_desktop_app():
     ensure_initial_desktop_shortcut()
     initialize_queue_state()
     initialize_uploader_state()
+    initialize_editor_history()
     try:
         import webview
     except ImportError as error:

@@ -215,7 +215,7 @@ Nhánh PR: `upgrade/v3-phase2`, xếp chồng lên `upgrade/v3-phase1`. Nguyên 
 | 6 | `vietsub/services/`: tách OCR và dịch khỏi `app.py` | Một phần: đã tách phần thuần; phần điều phối có trạng thái còn trong `app.py` |
 | 7 | Tách các hàm hạng F theo pha; `options.normalize` theo schema khai báo | Chưa làm |
 | 8 | `vietsub/api/`: blueprint theo workspace và kiểm tra schema | Chưa làm |
-| 9 | `JobEngine` SQLite WAL, tự di chuyển dữ liệu JSON cũ, khoá theo nhóm tài nguyên | Chưa làm |
+| 9 | `JobEngine` SQLite WAL, tự di chuyển dữ liệu JSON cũ, khoá theo nhóm tài nguyên | Một phần: có `JobStore`, `ResourceLocks` và lịch sử Auto Edit bền; hàng đợi VietSub và Publish Hub vẫn dùng JSON |
 | 10 | Kênh SSE, tiến độ thật và ETA, phân trang hàng đợi, dung lượng đĩa tính lười | Chưa làm |
 | 11 | Chuẩn kiểm thử: ngưỡng coverage, test hợp đồng cho nhánh 0%, ruff + pyright nghiêm ngặt | Chưa làm |
 
@@ -288,3 +288,15 @@ Nhánh PR: `upgrade/v3-phase2`, xếp chồng lên `upgrade/v3-phase1`. Nguyên 
 - Mới: `vietsub/core/resources.py`. `ResourceLocks` khoá theo nhóm tài nguyên (`gpu`, `cpu`, `network`) với sức chứa từng nhóm; luôn lấy khoá theo thứ tự tên nên không thể deadlock; hỗ trợ timeout và huỷ.
 - Test: mới `tests/test_core_jobstore.py` (9 test). 922 test Python đạt (bỏ qua 7), 228 test Node đạt, cổng lint đạt.
 - **Chưa làm** (phần 2): nối `EditorJobs` vào `JobStore` để lịch sử Auto Edit không mất khi tắt app; chuyển hàng đợi VietSub và `UploadQueue` từ JSON sang `JobStore` kèm tự di chuyển dữ liệu; dùng `ResourceLocks` thay các lock thủ công. Ba hệ thống job hiện vẫn chạy như cũ.
+
+### GĐ2 Task 9 (phần 2) — Lịch sử Auto Edit bền trong `JobStore`
+
+- `EditorJobs` ghi mỗi tác vụ vào `JobStore` (loại `editor`) khi tạo, khi đổi trạng thái và khi sang pha mới (vài lần ghi mỗi tác vụ; các nhịp tiến độ chỉ nằm trong bộ nhớ). Trường riêng tư (`_protected_paths`…) không được ghi. Lịch sử là phần phụ trợ: nếu kho lỗi, app báo một lần vào log, ngừng ghi, và tác vụ render vẫn chạy bình thường.
+- Host mở `jobs.sqlite3` trong thư mục cấu hình ở ba điểm khởi động (`run_desktop_app`, `run_browser_app`, `run_web_server`) và đóng ở cuối `request_app_shutdown`. Lúc mở, các tác vụ lần chạy trước còn dở được ghi nhận là "bị gián đoạn"; kho giữ tối đa 500 tác vụ đã kết thúc.
+- API mới `GET /api/editor/history?limit=&offset=`: danh sách tác vụ gần đây, mới nhất trước, tác vụ đang chạy hiện tiến độ thực. **Chỉ có siêu dữ liệu, không có đường dẫn file.**
+- Quyết định thiết kế quan trọng: lịch sử **không** được nạp ngược vào danh sách tác vụ đang sống. Bản nháp đầu của tôi có nạp, và tôi đã bỏ vì hai lý do tìm thấy khi đọc `vietsub/editor/api.py`: (1) endpoint tải output ký URL cho bất kỳ tác vụ "success" nào có `output_path` là file thường, nên tin đường dẫn đọc từ SQLite sẽ mở đường cho việc phục vụ file tuỳ ý nếu file kho bị sửa; cơ chế khôi phục sẵn có qua manifest thì kiểm tra đường dẫn nằm trong thư mục project. (2) tác vụ nạp từ kho sẽ che mất tác vụ khôi phục từ manifest của project. Vì vậy những gì project hiển thị sau khi mở lại app vẫn đến từ manifest như ở v2.1.0.
+- Lỗi thật do test bắt được và đã sửa trong `JobStore`: khi `BEGIN` thất bại (kết nối đã đóng, hoặc tiến trình khác giữ khoá ghi quá thời hạn), khoá nội bộ không được nhả, làm mọi lời gọi sau từ luồng khác treo vĩnh viễn. Đã sửa, thêm xử lý `COMMIT` thất bại, và thêm 2 test; đã thử đột biến (bỏ đoạn sửa thì 2 test này hỏng, không treo).
+- Kiểm chứng bằng hai tiến trình thật dùng chung một thư mục cấu hình: tiến trình 1 bị giết giữa lúc render; tiến trình 2 ghi log "1 tác vụ của lần chạy trước bị gián đoạn", API trả đúng 2 tác vụ (1 gián đoạn, 1 thành công), gọi không có token trả 403, và sau khi đóng chỉ còn `jobs.sqlite3` (không còn file `-wal`, `-shm`).
+- Test: mới `tests/test_editor_history.py` (12 test), thêm 3 test vào `tests/test_core_jobstore.py`. 937 test Python đạt (bỏ qua 7), 228 test Node đạt, cổng lint đạt.
+- **Chưa làm** trong Task 9: chuyển hàng đợi VietSub (`workflow_queue.json`) và hàng đợi Publish Hub sang `JobStore`, và dùng `ResourceLocks` thay các lock thủ công. Lý do chưa làm: hai hàng đợi này đang là dữ liệu thật của người dùng, nhiều test đọc thẳng file JSON, và ràng buộc tương thích yêu cầu vẫn hạ cấp được về bản cũ. Hướng an toàn là ghi song song (JSON vẫn là nguồn chính) qua ít nhất một bản phát hành rồi mới chuyển nguồn đọc; việc này cần được kiểm trên dữ liệu thật trước.
+- **[CHƯA KIỂM CHỨNG]** `jobs.sqlite3` khi chạy từ mã nguồn trong thư mục được OneDrive đồng bộ (bản EXE dùng `%APPDATA%` nên không bị ảnh hưởng); giao diện chưa hiển thị lịch sử này.
