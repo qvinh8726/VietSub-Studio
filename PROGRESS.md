@@ -425,3 +425,10 @@ Nhánh PR: `upgrade/v3-phase4`, xếp chồng lên `upgrade/v3-phase3`.
 - Kiểm chứng bằng build thật (PyInstaller 6.22.3): cả hai kiểu build được; cả hai EXE qua `--self-check-crypto`, chạy `--server`, phục vụ tài nguyên tĩnh, từ chối gọi API không token (403), mở `jobs.sqlite3`. Bản onefile đóng gói được bằng `tools/make_release.py` và qua 13 test hợp đồng phát hành.
 - Test: thêm `BuildRecipeTests` vào `tests/test_quality_gates.py`. 983 test Python đạt (bỏ qua 7), 229 test Node đạt; cổng lint đạt.
 - **[CHƯA KIỂM CHỨNG]** job `package-smoke` của CI với file spec mới (sẽ thấy ở PR Giai đoạn 4); kích thước EXE trên máy build có cài UPX.
+
+### GĐ4 — OpenAPI cho API cục bộ
+
+- Mới: gói `vietsub/api/` với `openapi.py` (kiểm tra kiểu strict). `build_document()` sinh tài liệu OpenAPI 3.1 từ bảng route của Flask: 83 đường dẫn, 94 thao tác, tham số đường dẫn, nhãn theo workspace, header `X-VietSub-Token`, `operationId` duy nhất, tóm tắt lấy từ dòng đầu docstring của hàm xử lý.
+- Phục vụ tại `GET /api/openapi.json` (cần token như mọi route khác: không token trả 403). Bản lưu `docs/openapi.json` do `python tools/generate_openapi.py` ghi; `--check` và một test báo lỗi nếu bản lưu lệch với route thật, nên thay đổi API sẽ hiện trong diff của PR. Số phiên bản app không tính vào phép so sánh để không cản việc phát hành.
+- Giới hạn, nói thẳng: tài liệu **không mô tả nội dung request và response**, vì các route kiểm tra dữ liệu bằng tay và không có schema để sinh ra. Phần lớn route chưa có docstring nên tóm tắt của chúng chỉ là tên hàm.
+- Test: mới `tests/test_openapi.py` (5). 988 test Python đạt (bỏ qua 7), 229 test Node đạt; cổng lint và pyright đạt.

@@ -36,6 +36,7 @@ from vietsub import glossary as translation_glossary
 from vietsub import manifest as project_manifest
 from vietsub import srt_utils
 from vietsub import updater as app_updater
+from vietsub.api.openapi import build_document as build_openapi_document
 from vietsub.core import fsio
 from vietsub.core.cache import TtlCache
 from vietsub.services.ocr import videocr as ocr_videocr
@@ -8384,6 +8385,12 @@ def get_progress():
     except ValueError:
         after_log_index = 0
     return jsonify(progress_snapshot(after_log_index))
+
+@app.route('/api/openapi.json')
+def openapi_document():
+    """OpenAPI description of this local API, generated from the route table."""
+    return jsonify(build_openapi_document(app, APP_VERSION))
+
 
 @app.route('/api/diagnostics/export', methods=['POST'])
 def export_diagnostics():
