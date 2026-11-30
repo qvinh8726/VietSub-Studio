@@ -425,7 +425,8 @@ Nhánh PR: `upgrade/v3-phase4`, xếp chồng lên `upgrade/v3-phase3`.
 - Tắt UPX (`USE_UPX = False` cho cả EXE lẫn COLLECT): file nén UPX hay bị phần mềm diệt virus báo nhầm, và với `upx=True` kết quả build phụ thuộc việc máy build có cài UPX hay không. Trên máy này UPX không được cài nên kích thước không đổi (75,9 MB); trên máy có UPX, EXE sẽ lớn hơn trước.
 - Kiểm chứng bằng build thật (PyInstaller 6.22.3): cả hai kiểu build được; cả hai EXE qua `--self-check-crypto`, chạy `--server`, phục vụ tài nguyên tĩnh, từ chối gọi API không token (403), mở `jobs.sqlite3`. Bản onefile đóng gói được bằng `tools/make_release.py` và qua 13 test hợp đồng phát hành.
 - Test: thêm `BuildRecipeTests` vào `tests/test_quality_gates.py`. 983 test Python đạt (bỏ qua 7), 229 test Node đạt; cổng lint đạt.
-- **[CHƯA KIỂM CHỨNG]** job `package-smoke` của CI với file spec mới (sẽ thấy ở PR Giai đoạn 4); kích thước EXE trên máy build có cài UPX.
+- Job `package-smoke` của CI đã chạy xanh với file spec mới ở PR #28.
+- **[CHƯA KIỂM CHỨNG]** kích thước EXE trên máy build có cài UPX.
 
 ### GĐ4 — OpenAPI cho API cục bộ
 
@@ -465,7 +466,8 @@ Giai đoạn 4 **mới làm được một phần nhỏ**. Bảng dưới ghi đ
 | Cô lập mã Windows vào `platform_win.py`, `SecretStore` | Một phần (từ Giai đoạn 2): DPAPI và `SecretStore`. Các phần Windows còn lại của `app.py` phụ thuộc trạng thái của app nên chưa tách được |
 
 - Kiểm chứng trên cây cuối: 993 test Python đạt trên Python 3.12 và 3.14 (bỏ qua 7), 229 test Node đạt; cổng lint đạt; pyright strict 0 lỗi trên 10 module; coverage `core` + `services` 91%; `pip-audit` không báo lỗ hổng; 2 test Playwright trên DOM thật và 5 script QA giao diện đạt; hai kiểu đóng gói đều build và chạy thử được.
-- Các mục **[CHƯA KIỂM CHỨNG]**: job `package-smoke` của CI với file spec mới; kích thước EXE trên máy build có cài UPX; hai nút xuất và nhập từ điển trong cửa sổ WebView2 thật (hộp thoại chọn file).
+- CI của PR #28: cả 5 job xanh, gồm `package-smoke` chạy bằng file spec mới.
+- Các mục **[CHƯA KIỂM CHỨNG]**: `build_portable.bat` và `build_app.bat` chạy trọn trên máy build của người bảo trì; kích thước EXE trên máy build có cài UPX; hai nút xuất và nhập từ điển trong cửa sổ WebView2 thật (hộp thoại chọn file).
 
 ## Tình trạng chung của kế hoạch
 
