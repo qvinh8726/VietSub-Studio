@@ -13,7 +13,7 @@
 | 1 | Làm mờ nền reframe dọc trên bản thu nhỏ | Xong |
 | 2 | Bỏ `-filter_complex_threads 1` ở renderer | Xong |
 | 3 | Dò NVENC 256×256, hiện encoder trên UI, cân `-cq` | Xong |
-| 4 | Tích hợp PR #24, xử lý PR #23 | Chưa làm |
+| 4 | Tích hợp PR #24, xử lý PR #23 | Xong |
 | 5 | Tương phản WCAG AA, nền cửa sổ native | Chưa làm |
 | 6 | Dữ liệu thô trên UI Publish Hub và Auto Edit | Chưa làm |
 | 7 | Tự dò và chọn đường dẫn VideOCR | Chưa làm |
@@ -74,3 +74,11 @@
 
 - Test: 875 test Python đạt (bỏ qua 6), 219 test Node đạt.
 - **[CHƯA KIỂM CHỨNG]** GPU NVIDIA đời khác (ngưỡng kích thước tối thiểu khác nhau), và `-cq 28` trên footage thật; cần soi mắt trước khi phát hành.
+
+### Task 4 — Tích hợp PR #24, xử lý PR #23
+
+- PR #24 (`devin/1795593443-ui-polish-steps-1-2-3-8`, 2 commit, 4 file): đã rà soát và merge vào nhánh này bằng merge commit, không merge thẳng vào `main` để giữ đúng quy tắc "không đẩy trực tiếp lên main". Khi PR của Giai đoạn 1 được merge, GitHub sẽ tự đánh dấu PR #24 là đã merge.
+- Nội dung PR #24: thang cỡ chữ 4 token (12/13/14/16 px), trạng thái disabled rõ hơn, hàng đợi trống gọn hơn, rà nhãn, sidebar không bị cắt ở cửa sổ nhỏ; đồng thời đã bỏ nhãn "Upload · Phase 3" và "WORKSPACE 0x".
+- PR #23 (`fix/analysis-findings`, mở 09/11): tách từ `de36318`, xung đột với `main` (riêng `app.py` +1.093/−2.143 dòng trên một file đã lớn thêm 3.700 dòng). Phần chính của nó (thay Douzy bằng bộ tải tích hợp, tách gói `vietsub/`) đã vào `main` theo cách khác ở v1.5.4 và v1.6.0 (`29e49e3`, `d6344cb`). Đã đóng PR kèm ghi chú; nhánh vẫn được giữ. Hai thứ chưa có trên `main`: Ruff trong CI (làm lại ở Task 11) và `docs/IMPROVEMENT_PLAN.md`.
+- QA giao diện sau khi merge: `tools/workbench_qa.py` (104 kiểm tra), `phase1_qa.py`, `phase3_qa.py`, `system_qa.py` đều đạt, `issues` rỗng.
+- Test: 875 test Python đạt (bỏ qua 6), 219 test Node đạt.
