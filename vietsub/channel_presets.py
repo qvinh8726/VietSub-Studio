@@ -20,6 +20,7 @@ import uuid
 import zlib
 
 from vietsub import glossary, manifest, storage
+from vietsub.core import fsio
 from vietsub.editor import options as editor_options
 
 __all__ = [
@@ -333,28 +334,7 @@ def save_store(config_dir, store: dict) -> dict:
             raise ValueError("Đường dẫn channel_presets.json không an toàn (symlink/junction); không ghi đè.")
         manifest._safe_path(str(path))
         path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = None
-        try:
-            with tempfile.NamedTemporaryFile(
-                mode="wb",
-                delete=False,
-                prefix=".channel_presets.",
-                suffix=".tmp",
-                dir=str(path.parent),
-            ) as handle:
-                temporary = Path(handle.name)
-                handle.write(encoded)
-                handle.flush()
-                os.fsync(handle.fileno())
-            manifest._safe_path(str(path))
-            os.replace(temporary, path)
-            temporary = None
-        finally:
-            if temporary is not None:
-                try:
-                    temporary.unlink(missing_ok=True)
-                except OSError:
-                    pass
+        fsio.write_bytes_atomic(path, encoded, prefix=".channel_presets.", guard=manifest._safe_path)
     return copy.deepcopy(clean)
 
 
@@ -518,22 +498,7 @@ def save_preset_watermark(config_dir, preset_id: str, png_bytes: bytes) -> tuple
         destination = folder / "watermark.png"
         if (destination.exists() or destination.is_symlink()) and not storage.safe_regular(str(destination)):
             raise ValueError("Đường dẫn watermark của hồ sơ kênh không an toàn.")
-        temporary = None
-        try:
-            with tempfile.NamedTemporaryFile(mode="wb", delete=False, prefix=".wm-", suffix=".tmp", dir=str(folder)) as handle:
-                temporary = Path(handle.name)
-                handle.write(png_bytes)
-                handle.flush()
-                os.fsync(handle.fileno())
-            manifest._safe_path(str(destination))
-            os.replace(temporary, destination)
-            temporary = None
-        finally:
-            if temporary is not None:
-                try:
-                    temporary.unlink(missing_ok=True)
-                except OSError:
-                    pass
+        fsio.write_bytes_atomic(destination, png_bytes, prefix=".wm-", guard=manifest._safe_path)
         current = copy.deepcopy(store["presets"][target_index])
         current["editor_options"]["watermark_path"] = str(destination)
         current["editor_options"]["watermark_enabled"] = True

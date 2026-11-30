@@ -16,32 +16,33 @@ import uuid
 
 from flask import Blueprint, jsonify, request, send_file
 from vietsub import manifest, publish, redaction, storage
+from vietsub.core.context import AppContext
 from .queue import UploadQueue, ACTIVE, TERMINAL, UPLOAD_MODES, metadata, schedule_time, atomic_json
 
 
 class UploaderAPI:
-    def __init__(self, runtime):
-        self.app=runtime;self.bp=Blueprint('uploader',__name__);self.lock=RLock();self.instances={}
+    def __init__(self, context: AppContext):
+        self.ctx=context;self.bp=Blueprint('uploader',__name__);self.lock=RLock();self.instances={}
         self.sessions={};self.meta_tasks={};self.media={};self.closed=False;self._yt_client=None;self._routes()
 
     def _selectors(self):
         from . import selector_store
-        return selector_store.load_selectors(self.app.CONFIG_DIR)
+        return selector_store.load_selectors(self.ctx.config_dir)
 
     def _youtube_client(self):
         with self.lock:
             if self._yt_client is None:
                 from .youtube_api import YouTubeAPIClient
                 self._yt_client = YouTubeAPIClient(
-                    protect_secret=self.app.protect_text_secret,
-                    unprotect_secret=self.app.unprotect_config_secret,
-                    ffprobe_resolver=lambda: self.app.resolve_ffprobe_executable(),
-                    log=self.app.log_to_app,
+                    protect_secret=self.ctx.protect_secret,
+                    unprotect_secret=self.ctx.unprotect_secret,
+                    ffprobe_resolver=lambda: self.ctx.ffprobe(),
+                    log=self.ctx.log,
                 )
             return self._yt_client
 
     def services(self):
-        root=os.path.abspath(os.path.join(self.app.CONFIG_DIR,'uploader'))
+        root=os.path.abspath(os.path.join(self.ctx.config_dir,'uploader'))
         with self.lock:
             if root not in self.instances:
                 from .profiles import ProfileStore
@@ -49,8 +50,8 @@ class UploaderAPI:
                 store=ProfileStore(root)
                 browser=BrowserRuntime(
                     store,
-                    lambda:self.app.resolve_browser_executable(),
-                    log=self.app.log_to_app,
+                    lambda:self.ctx.browser_executable(),
+                    log=self.ctx.log,
                     selectors_provider=lambda:self._selectors()[0],
                 )
                 queue=UploadQueue(Path(root)/'upload_queue.json',lambda job,cancel,progress,checkpoint:self._execute(root,job,cancel,progress,checkpoint),
@@ -130,7 +131,7 @@ class UploaderAPI:
         if accepts_var or 'selectors' in param_names:
             selectors, status = self._selectors()
             if status.get('warning'):
-                self.app.log_to_app(f"[Publish Hub] {status['warning']}", 'system')
+                self.ctx.log(f"[Publish Hub] {status['warning']}", 'system')
             kwargs['selectors'] = selectors
         return browser.upload(job['profile_id'], job['video'], job['metadata'], **kwargs)
 
@@ -138,15 +139,15 @@ class UploaderAPI:
         job_id=task.get('job_id')
         if job_id:
             try:
-                with self.app.queue_state_lock:
-                    _,result=self.app.project_for_job(job_id)
+                with self.ctx.queue_state_lock:
+                    _,result=self.ctx.project_for_job(job_id)
                 with manifest.LOCK:
                     value=manifest.snapshot(result)
                     value['stages']['uploader']={'status':task['status'],'task_id':task['id'],'platform':task['platform'],
                                                   'updated_at':int(time.time()),'error':task.get('error','')}
                     manifest.write_atomic(manifest.path_for(result),value)
             except (OSError,ValueError,KeyError):pass
-        self.app.log_to_app(f"[Publish Hub] {task['platform']} · {task['status']}", 'error' if task['status'] in {'error','uncertain'} else 'system')
+        self.ctx.log(f"[Publish Hub] {task['platform']} · {task['status']}", 'error' if task['status'] in {'error','uncertain'} else 'system')
 
     def active(self,job_id):
         with self.lock:
@@ -163,9 +164,9 @@ class UploaderAPI:
         return any(any(job.get('status') in ACTIVE for job in item[2].snapshot()) for item in instances)
 
     def _check_admission_open(self):
-        if self.app.shutdown_event.is_set():
+        if self.ctx.shutdown_event.is_set():
             raise RuntimeError('App đang đóng.')
-        update_lock = getattr(self.app, 'update_install_lock', None)
+        update_lock = self.ctx.update_install_lock
         if update_lock is not None and update_lock.locked():
             raise RuntimeError('App đang chuẩn bị cài đặt bản cập nhật; không thể bắt đầu tác vụ Publish Hub mới.')
 
@@ -185,7 +186,7 @@ class UploaderAPI:
 
     def _prune_media_disk(self, *, max_age_seconds=86400 * 7, evicted_items=()):
         """Clean expired or evicted standalone MP4 folders while honoring active UploadQueue paths."""
-        media_root = Path(self.app.CONFIG_DIR) / 'uploader' / 'media'
+        media_root = Path(self.ctx.config_dir) / 'uploader' / 'media'
         try:
             manifest._safe_path(str(media_root))
         except (OSError, ValueError):
@@ -265,9 +266,9 @@ class UploaderAPI:
         return data
 
     def _project(self,identifier,*,ready=False):
-        job,result=self.app.project_for_job(identifier)
-        value=manifest.snapshot(result,status=job.get('status') or 'error',geometry_fallback=self.app.project_geometry_fallback(job))
-        if ready and (job.get('status')!='success' or self.app.editor_api.jobs.active(identifier)):
+        job,result=self.ctx.project_for_job(identifier)
+        value=manifest.snapshot(result,status=job.get('status') or 'error',geometry_fallback=self.ctx.project_geometry_fallback(job))
+        if ready and (job.get('status')!='success' or self.ctx.editor_api.jobs.active(identifier)):
             raise RuntimeError('Project chưa hoàn tất hoặc đang Auto Edit; chờ trước khi xuất bản.')
         path=value['assets'].get('edited_video') or value['assets']['video']
         if ready and (not path or not storage.safe_regular(path) or Path(path).suffix.lower()!='.mp4'):
@@ -316,9 +317,9 @@ class UploaderAPI:
     def enqueue_pipeline_upload(self, job_id, publish_defaults, *, preset_id=''):
         """Safely enqueue a rendered project into UploadQueue from Auto Pipeline using deterministic request_id."""
         from .adapters import PLATFORMS, UploadError
-        if self.app.shutdown_event.is_set():
+        if self.ctx.shutdown_event.is_set():
             return {'status': 'skipped', 'jobs': [], 'job_ids': [], 'warnings': ['Ứng dụng đang đóng; bỏ qua xếp hàng Publish Hub.'], 'error': ''}
-        update_lock = getattr(self.app, 'update_install_lock', None)
+        update_lock = self.ctx.update_install_lock
         if update_lock is not None and update_lock.locked():
             return {'status': 'skipped', 'jobs': [], 'job_ids': [], 'warnings': ['App đang cài đặt bản cập nhật; bỏ qua xếp hàng Publish Hub.'], 'error': ''}
         if not isinstance(publish_defaults, dict):
@@ -330,7 +331,7 @@ class UploaderAPI:
             return {'status': 'error', 'jobs': [], 'job_ids': [], 'warnings': [], 'error': 'Cấu hình visibility/upload_mode không hợp lệ.'}
         if visibility == 'public' and upload_mode == 'auto' and not confirm_public_auto:
             msg = 'Đã chặn tự động đăng Công khai (auto) vì hồ sơ kênh chưa bật xác nhận cho phép tự đăng công khai.'
-            self.app.log_to_app(f'[Auto Pipeline] {msg}', 'error')
+            self.ctx.log(f'[Auto Pipeline] {msg}', 'error')
             return {'status': 'skipped', 'jobs': [], 'job_ids': [], 'warnings': [msg], 'error': msg}
         raw_ids = list(dict.fromkeys(pid for pid in (publish_defaults.get('profile_ids') or []) if isinstance(pid, str) and pid))
         if not raw_ids:
@@ -354,7 +355,7 @@ class UploaderAPI:
         # Decouple queueing from non-blocking runtime browser lease (store.lease):
         # reading profile registry under operation_admission_lock lets batch video 2+
         # queue cleanly while video 1 is actively uploading or awaiting manual submit.
-        with self.app.operation_admission_lock, self.app.queue_state_lock, manifest.LOCK:
+        with self.ctx.operation_admission_lock, self.ctx.queue_state_lock, manifest.LOCK:
             self._check_admission_open()
             _, _, value, path = self._project(job_id, ready=True)
             base_meta = copy.deepcopy(value.get('metadata') or {})
@@ -384,7 +385,7 @@ class UploaderAPI:
                         )
                         warnings.append(msg)
                         errors.append(msg)
-                        self.app.log_to_app(f'[Auto Pipeline] {msg}', 'error')
+                        self.ctx.log(f'[Auto Pipeline] {msg}', 'error')
                         continue
                     yt_status = self._youtube_client().oauth_status(store.oauth_path(pid))
                     if not yt_status.get('connected'):
@@ -396,7 +397,7 @@ class UploaderAPI:
                     msg = f'{pname} ({plat}): {meta_err}'
                     warnings.append(msg)
                     errors.append(msg)
-                    self.app.log_to_app(f'[Auto Pipeline] {msg}', 'error')
+                    self.ctx.log(f'[Auto Pipeline] {msg}', 'error')
                     continue
                 meta_digest = hashlib.sha256(
                     json.dumps(fitted_meta, sort_keys=True, ensure_ascii=False).encode('utf-8')
@@ -413,7 +414,7 @@ class UploaderAPI:
                     msg = f'{pname} ({plat}): {redaction.redact_error(submit_err)}'
                     warnings.append(msg)
                     errors.append(msg)
-                    self.app.log_to_app(f'[Auto Pipeline] {msg}', 'error')
+                    self.ctx.log(f'[Auto Pipeline] {msg}', 'error')
         status = 'queued' if queued_jobs else ('error' if errors else 'skipped')
         return {
             'status': status,
@@ -456,14 +457,14 @@ class UploaderAPI:
         screenshot=result.get('screenshot_path') or ''
         if not screenshot:
             return '',''
-        profile_root=Path(self.app.CONFIG_DIR)/'uploader'/'profiles'/task['profile_id']
+        profile_root=Path(self.ctx.config_dir)/'uploader'/'profiles'/task['profile_id']
         try:
             Path(screenshot).resolve().relative_to(profile_root.resolve())
         except ValueError:
             return '',''
         if not storage.safe_regular(screenshot):
             return '',''
-        sign=hmac.new(self.app.API_TOKEN.encode('ascii'),f"upload-session-screen|{task['id']}|{screenshot}".encode('utf-8'),hashlib.sha256).hexdigest()
+        sign=hmac.new(self.ctx.api_token.encode('ascii'),f"upload-session-screen|{task['id']}|{screenshot}".encode('utf-8'),hashlib.sha256).hexdigest()
         return screenshot,sign
 
     def _public_session(self,task):
@@ -476,7 +477,7 @@ class UploaderAPI:
         return value
 
     def _session_start(self,profile_id,action):
-        with self.app.operation_admission_lock:
+        with self.ctx.operation_admission_lock:
             self._check_admission_open()
             store,browser,queue=self.services();record=store.get(profile_id)
             if queue.profile_active(profile_id):raise RuntimeError('Tài khoản có upload đang chờ/chạy; huỷ/chờ trước khi đăng nhập.')
@@ -543,14 +544,14 @@ class UploaderAPI:
         trace=job.get('trace_path') or ''
         if not trace:
             return '',''
-        root=Path(self.app.CONFIG_DIR)/'uploader'/'profiles'/job['profile_id']/job['platform']/'artifacts'/'traces'
+        root=Path(self.ctx.config_dir)/'uploader'/'profiles'/job['profile_id']/job['platform']/'artifacts'/'traces'
         try:
             Path(trace).resolve().relative_to(root.resolve())
         except ValueError:
             return '',''
         if not storage.safe_regular(trace):
             return '',''
-        sign=hmac.new(self.app.API_TOKEN.encode('ascii'),f"upload-trace|{job['id']}|{trace}".encode('utf-8'),hashlib.sha256).hexdigest()
+        sign=hmac.new(self.ctx.api_token.encode('ascii'),f"upload-trace|{job['id']}|{trace}".encode('utf-8'),hashlib.sha256).hexdigest()
         return trace,sign
 
     def _public_job(self,job):
@@ -559,11 +560,11 @@ class UploaderAPI:
         screenshot=job.get('screenshot_path')
         value['screenshot_url']=''
         if screenshot:
-            root=Path(self.app.CONFIG_DIR)/'uploader'/'artifacts'/job['id']
+            root=Path(self.ctx.config_dir)/'uploader'/'artifacts'/job['id']
             try:
                 Path(screenshot).resolve().relative_to(root.resolve())
                 if storage.safe_regular(screenshot):
-                    sign=hmac.new(self.app.API_TOKEN.encode('ascii'),f"upload-screen|{job['id']}|{screenshot}".encode('utf-8'),hashlib.sha256).hexdigest()
+                    sign=hmac.new(self.ctx.api_token.encode('ascii'),f"upload-screen|{job['id']}|{screenshot}".encode('utf-8'),hashlib.sha256).hexdigest()
                     value['screenshot_url']=f"/api/uploader/queue/{job['id']}/screenshot?signature={sign}"
             except ValueError:
                 pass
@@ -573,9 +574,9 @@ class UploaderAPI:
 
     def _media(self,identifier):
         with self.lock:
-            key=(os.path.abspath(self.app.CONFIG_DIR),identifier)
+            key=(os.path.abspath(self.ctx.config_dir),identifier)
             if key in self.media:return self.media[key]
-        target=Path(self.app.CONFIG_DIR)/'uploader'/'media'/identifier/'media.json'
+        target=Path(self.ctx.config_dir)/'uploader'/'media'/identifier/'media.json'
         if not isinstance(identifier,str) or len(identifier)!=32 or any(c not in '0123456789abcdef' for c in identifier):raise KeyError('Không tìm thấy video MP4.')
         manifest._safe_path(str(target))
         if not target.exists():raise KeyError('Không tìm thấy MP4 đã chọn.')
@@ -586,7 +587,7 @@ class UploaderAPI:
         return value
 
     def _media_payload(self,value):
-        identifier=value['id'];sign=hmac.new(self.app.API_TOKEN.encode('ascii'),f"upload-media|{identifier}".encode('ascii'),hashlib.sha256).hexdigest()
+        identifier=value['id'];sign=hmac.new(self.ctx.api_token.encode('ascii'),f"upload-media|{identifier}".encode('ascii'),hashlib.sha256).hexdigest()
         return {'id':identifier,'name':value['name'],'size_bytes':value['size_bytes'],'metadata':value['metadata'],
                 'video_url':f"/api/uploader/media/{identifier}/video?signature={sign}"}
 
@@ -605,7 +606,7 @@ class UploaderAPI:
             from .adapters import PLATFORMS
             _, selector_status = self._selectors()
             return jsonify({
-                'browser_available':bool(self.app.resolve_browser_executable()),
+                'browser_available':bool(self.ctx.browser_executable()),
                 'timezone':'Asia/Saigon',
                 'scheduling':'local',
                 'upload_modes':['assisted','auto'],
@@ -628,7 +629,7 @@ class UploaderAPI:
         def delete_profile(profile_id):
             store,_,queue=self.services()
             def check_unused():
-                with self.app.operation_admission_lock:
+                with self.ctx.operation_admission_lock:
                     with self.lock:
                         if any(t.get('profile_id')==profile_id and t.get('status') in {'queued','running'} for t in self.sessions.values()):
                             raise RuntimeError('Tài khoản đang có thao tác login/check đang chạy.')
@@ -771,12 +772,12 @@ class UploaderAPI:
 
         @bp.route('/api/uploader/projects/<job_id>',methods=['GET','POST'])
         def project(job_id):
-            with self.app.operation_admission_lock,self.app.queue_state_lock,manifest.LOCK:
+            with self.ctx.operation_admission_lock,self.ctx.queue_state_lock,manifest.LOCK:
                 job,result,value,path=self._project(job_id)
                 if request.method=='POST':
                     data=self._body(('metadata',),('metadata',));value['metadata']=metadata(data['metadata'])
                     manifest.write_atomic(manifest.path_for(result),value)
-                payload=self.app.project_handoff_payload(job,result,value,'uploader')
+                payload=self.ctx.project_handoff_payload(job,result,value,'uploader')
                 return jsonify({'snapshot':payload,'metadata':value['metadata'],'asset':'edited' if value['assets'].get('edited_video') else 'source',
                                 'video_url':payload['video_url']})
 
@@ -784,14 +785,14 @@ class UploaderAPI:
         def ai_metadata(job_id):
             self._body(())
             admitted = False
-            with self.app.operation_admission_lock,self.app.queue_state_lock:
+            with self.ctx.operation_admission_lock,self.ctx.queue_state_lock:
                 self._check_admission_open()
-                if self.app.preview_lock.locked():
+                if self.ctx.preview_lock.locked():
                     raise RuntimeError('Hãy chờ VietSub/preview xong trước khi tạo metadata AI.')
                 _,result,value,_=self._project(job_id,ready=True)
                 srt_path=value['assets'].get('translated_srt') or ''
                 if not srt_path or not storage.safe_regular(srt_path):raise ValueError('Project không có SRT Việt để tạo metadata.')
-                admitted = self.app.workflow_lock.acquire(blocking=False)
+                admitted = self.ctx.workflow_lock.acquire(blocking=False)
                 if not admitted:
                     raise RuntimeError('Hãy chờ VietSub/preview xong trước khi tạo metadata AI.')
             identifier=uuid.uuid4().hex
@@ -804,21 +805,21 @@ class UploaderAPI:
                 with self.lock:
                     if identifier in self.meta_tasks:self.meta_tasks[identifier]['status']='running'
                 try:
-                    if self.app.shutdown_event.is_set():raise RuntimeError('App đang đóng.')
+                    if self.ctx.shutdown_event.is_set():raise RuntimeError('App đang đóng.')
                     if not storage.safe_regular(srt_path):raise ValueError('Project không có SRT Việt để tạo metadata.')
                     # Share the legacy cancellation event while holding workflow_lock;
                     # /api/cancel must stop this acknowledged workflow as well.
-                    self.app.cancel_event.clear()
-                    self.app.workflow_context.cancel_event=self.app.cancel_event
-                    config=self.app.get_translation_runtime_config(require_ready=True)
-                    prompt=publish.build_prompt(self.app.read_text_file(srt_path),result.get('project_name',''))
+                    self.ctx.cancel_event.clear()
+                    self.ctx.workflow_context.cancel_event=self.ctx.cancel_event
+                    config=self.ctx.translation_runtime_config(require_ready=True)
+                    prompt=publish.build_prompt(self.ctx.read_text_file(srt_path),result.get('project_name',''))
                     if config['provider']=='notebook':
-                        @self.app.browser_automation
+                        @self.ctx.browser_automation
                         def request_metadata():
-                            return publish.request_notebook(self.app,config,prompt)
+                            return self.ctx.request_notebook(config,prompt)
                         response=request_metadata()
                     else:
-                        response=self.app.request_translation_completion(config,[
+                        response=self.ctx.request_translation_completion(config,[
                             {'role':'system','content':'Bạn là biên tập viên video tiếng Việt. Chỉ trả JSON.'},
                             {'role':'user','content':prompt}],stream=False)
                     pack=publish.parse_response(response)
@@ -834,7 +835,7 @@ class UploaderAPI:
                         if identifier in self.meta_tasks:
                             self.meta_tasks[identifier].update(status='error',error=redaction.redact_error(error)[:2000])
                 finally:
-                    if admitted:self.app.workflow_lock.release()
+                    if admitted:self.ctx.workflow_lock.release()
             worker = Thread(target=generate,name='uploader-metadata',daemon=True)
             with self.lock:
                 if identifier in self.meta_tasks:
@@ -843,7 +844,7 @@ class UploaderAPI:
                 worker.start()
             except Exception:
                 if admitted:
-                    self.app.workflow_lock.release()
+                    self.ctx.workflow_lock.release()
                 raise
             return jsonify(snapshot),202
 
@@ -857,11 +858,11 @@ class UploaderAPI:
         def upload_media():
             video=request.files.get('video')
             if not video or Path(video.filename or '').suffix.lower()!='.mp4':raise ValueError('Chọn file MP4.')
-            identifier=uuid.uuid4().hex;directory=Path(self.app.CONFIG_DIR)/'uploader'/'media'/identifier
+            identifier=uuid.uuid4().hex;directory=Path(self.ctx.config_dir)/'uploader'/'media'/identifier
             manifest._safe_path(str(directory));directory.mkdir(parents=True,exist_ok=False)
             path=directory/'video.mp4'
             try:
-                video.save(str(path));size=self.app.validate_local_mp4_file(str(path))
+                video.save(str(path));size=self.ctx.validate_local_mp4(str(path))
                 value={'id':identifier,'path':str(path),'name':Path(video.filename.replace('\\','/')).name,'size_bytes':size,
                        'metadata':{'title':Path(video.filename).stem[:120],'description':'','hashtags':[]}}
                 atomic_json(directory/'media.json',value)
@@ -872,7 +873,7 @@ class UploaderAPI:
                 shutil.rmtree(directory,ignore_errors=True)
                 raise
             with self.lock:
-                self.media[(os.path.abspath(self.app.CONFIG_DIR),identifier)]=value
+                self.media[(os.path.abspath(self.ctx.config_dir),identifier)]=value
                 evicted=self._trim_cache(self.media)
             if evicted:
                 self._prune_media_disk(evicted_items=evicted)
@@ -947,7 +948,7 @@ class UploaderAPI:
             ids=list(dict.fromkeys(data['profile_ids']))
             from .adapters import PLATFORMS
             visibility=data['visibility']
-            with self.app.operation_admission_lock,self.app.queue_state_lock:
+            with self.ctx.operation_admission_lock,self.ctx.queue_state_lock:
                 prior=[job for job in queue.snapshot() if job.get('request_id')==data['request_id']]
                 if prior:
                     return _check_replay(prior)
@@ -988,7 +989,7 @@ class UploaderAPI:
             data=self._body(('confirm_uncertain',));confirm=data.get('confirm_uncertain',False)
             if type(confirm) is not bool:raise ValueError('confirm_uncertain phải là boolean.')
             store,_,queue=self.services();job=queue.get(identifier)
-            with self.app.operation_admission_lock,self.app.queue_state_lock:
+            with self.ctx.operation_admission_lock,self.ctx.queue_state_lock:
                 self._check_admission_open()
                 store.get(job['profile_id'])
                 if job.get('job_id'):self._project(job['job_id'],ready=True)
@@ -1023,5 +1024,5 @@ class UploaderAPI:
             return resp
 
 
-def register(runtime):
-    adapter=UploaderAPI(runtime);runtime.app.register_blueprint(adapter.bp);return adapter
+def register(context: AppContext):
+    adapter=UploaderAPI(context);context.flask_app.register_blueprint(adapter.bp);return adapter

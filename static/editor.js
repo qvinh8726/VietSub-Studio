@@ -257,6 +257,7 @@
     async function request(url, options = {}) {
         const {timeoutMs = 20000, ...rest} = options, method = (rest.method || 'GET').toUpperCase();
         const headers = new Headers(rest.headers || {});
+        if (window.VietSubToken) await window.VietSubToken.ready;
         headers.set('X-VietSub-Token', document.querySelector('meta[name="api-token"]')?.content || '');
         const multipart = rest.body instanceof FormData;
         if (method !== 'GET' && !multipart) headers.set('Content-Type', 'application/json');

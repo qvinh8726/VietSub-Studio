@@ -12,11 +12,11 @@ import json
 import os
 from pathlib import Path
 import re
-import tempfile
 import threading
 import uuid
 
 from vietsub import manifest, storage
+from vietsub.core import fsio
 
 __all__ = [
     "GLOSSARY_LOCK",
@@ -246,28 +246,7 @@ def save_store(config_dir, store: dict) -> dict:
             raise ValueError("Đường dẫn glossaries.json không an toàn (symlink/junction); không ghi đè.")
         manifest._safe_path(str(path))
         path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = None
-        try:
-            with tempfile.NamedTemporaryFile(
-                mode="wb",
-                delete=False,
-                prefix=".glossaries.",
-                suffix=".tmp",
-                dir=str(path.parent),
-            ) as handle:
-                temporary = Path(handle.name)
-                handle.write(encoded)
-                handle.flush()
-                os.fsync(handle.fileno())
-            manifest._safe_path(str(path))
-            os.replace(temporary, path)
-            temporary = None
-        finally:
-            if temporary is not None:
-                try:
-                    temporary.unlink(missing_ok=True)
-                except OSError:
-                    pass
+        fsio.write_bytes_atomic(path, encoded, prefix=".glossaries.", guard=manifest._safe_path)
     return copy.deepcopy(clean)
 
 

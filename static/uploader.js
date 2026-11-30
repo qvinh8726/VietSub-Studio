@@ -198,6 +198,7 @@
     }
     async function request(url, options = {}) {
         const { timeoutMs = 20000, ...rest } = options, method = (rest.method || 'GET').toUpperCase(), headers = new Headers(rest.headers || {});
+        if (window.VietSubToken) await window.VietSubToken.ready;
         headers.set('X-VietSub-Token', document.querySelector('meta[name="api-token"]')?.content || '');
         if (method !== 'GET' && !(rest.body instanceof FormData)) headers.set('Content-Type', 'application/json');
         const controller = new AbortController(), timer = setTimeout(() => controller.abort(), timeoutMs);

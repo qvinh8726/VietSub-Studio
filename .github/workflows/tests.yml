@@ -27,7 +27,7 @@ jobs:
           architecture: x64
           cache: pip
       - name: Install dependencies
-        run: python -m pip install -r requirements.txt
+        run: python -m pip install -r requirements.txt -r requirements-test.txt
       - name: Validate dependencies
         run: python -m pip check
       - name: Compile
@@ -35,9 +35,13 @@ jobs:
           python -m py_compile app.py automate.py tools/make_release.py tools/sign_release.py tools/workbench_qa.py tools/phase1_qa.py tools/phase2_qa.py tools/phase3_qa.py tools/system_qa.py tools/editor_live_smoke.py tools/editor_portable_smoke.py tools/lint_baseline.py
           python -m compileall -q vietsub
       - name: Run unit tests
-        run: python -m unittest discover -s tests -v
+        run: python -m coverage run -m unittest discover -s tests -v
+      # Scope and floor are set in pyproject.toml ([tool.coverage.*]): vietsub/core and vietsub/services.
+      - name: Coverage floor for the core and services layers
+        run: python -m coverage report
       - name: Check frontend syntax
         run: |
+          node --check static/api-token.js
           node --check static/app.js
           node --check static/workbench.js
           node --check static/editor.js
@@ -64,6 +68,11 @@ jobs:
         env:
           PYTHONUTF8: "1"
         run: python tools/lint_baseline.py
+      # Strict typing for the modules listed under [tool.pyright] in pyproject.toml.
+      - name: Type-check the new layers
+        env:
+          PYRIGHT_PYTHON_IGNORE_WARNINGS: "1"
+        run: python -m pyright
       # requirements-build.txt includes requirements.txt, so this covers the shipped set.
       - name: Audit pinned dependencies for known vulnerabilities
         run: python -m pip_audit -r requirements-build.txt
@@ -209,7 +218,7 @@ jobs:
             if (-not $ready) {
               throw "Packaged app did not become ready within 60 seconds."
             }
-            foreach ($asset in @("avatar.jpg", "static/app.js", "static/editor.js", "static/uploader.js", "static/editor-THIRD-PARTY.txt", "static/uploader-THIRD-PARTY.txt", "static/style.css", "static/motion.css", "static/workbench.js", "static/sakuga-vfx.js", "static/fonts.css", "static/sakuga-LICENSE.txt", "static/fonts/be-vietnam-pro-regular.ttf", "static/fonts/be-vietnam-pro-medium.ttf", "static/fonts/be-vietnam-pro-semibold.ttf", "static/fonts/be-vietnam-pro-bold.ttf", "static/fonts/noto-sans-sc.ttf", "static/fonts/jetbrains-mono.ttf", "static/fonts/be-vietnam-pro-OFL.txt", "static/fonts/noto-sans-sc-OFL.txt", "static/fonts/jetbrains-mono-OFL.txt")) {
+            foreach ($asset in @("avatar.jpg", "static/api-token.js", "static/app.js", "static/editor.js", "static/uploader.js", "static/editor-THIRD-PARTY.txt", "static/uploader-THIRD-PARTY.txt", "static/style.css", "static/motion.css", "static/workbench.js", "static/sakuga-vfx.js", "static/fonts.css", "static/sakuga-LICENSE.txt", "static/fonts/be-vietnam-pro-regular.ttf", "static/fonts/be-vietnam-pro-medium.ttf", "static/fonts/be-vietnam-pro-semibold.ttf", "static/fonts/be-vietnam-pro-bold.ttf", "static/fonts/noto-sans-sc.ttf", "static/fonts/jetbrains-mono.ttf", "static/fonts/be-vietnam-pro-OFL.txt", "static/fonts/noto-sans-sc-OFL.txt", "static/fonts/jetbrains-mono-OFL.txt")) {
               $assetResponse = Invoke-WebRequest -UseBasicParsing -Uri "http://127.0.0.1:5000/$asset" -TimeoutSec 5
               if ($assetResponse.StatusCode -ne 200) {
                 throw "Packaged asset $asset was not served correctly."

@@ -1,0 +1,249 @@
+"""Durable Job -> Step store on SQLite (WAL): one model for every kind of job in the app.
+
+A job belongs to a ``kind`` ("vietsub", "editor", "upload"), has a status and an opaque
+JSON payload owned by that kind. Steps record what a job did (download, ocr, render...).
+Statuses keep each kind's own vocabulary; ``canonical_state`` maps them onto one small
+state machine so generic code (lists, events, restart recovery) needs no per-kind rules.
+"""
+from __future__ import annotations
+
+import json
+import os
+import sqlite3
+import threading
+import time
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+SCHEMA_VERSION = 1
+PENDING, ACTIVE, DONE, FAILED, CANCELLED = "pending", "active", "done", "failed", "cancelled"
+_STATES = {
+    "queued": PENDING, "scheduled": PENDING, "waiting": PENDING,
+    "running": ACTIVE, "awaiting_user_submit": ACTIVE,
+    "success": DONE,
+    "error": FAILED, "needs_verification": FAILED, "uncertain": FAILED, "interrupted": FAILED,
+    "cancelled": CANCELLED,
+}
+TERMINAL_STATES = frozenset({DONE, FAILED, CANCELLED})
+_SELECT_JOBS = "SELECT id, kind, status, payload, created_at, updated_at FROM jobs WHERE kind = ?"
+
+
+def canonical_state(status: str) -> str:
+    """Map a kind-specific status onto pending / active / done / failed / cancelled."""
+    try:
+        return _STATES[status]
+    except KeyError:
+        raise ValueError(f"Unknown job status: {status!r}") from None
+
+
+@dataclass(frozen=True)
+class JobRecord:
+    id: str
+    kind: str
+    status: str
+    payload: dict[str, Any]
+    created_at: float
+    updated_at: float
+
+    @property
+    def state(self) -> str:
+        return canonical_state(self.status)
+
+
+@dataclass(frozen=True)
+class StepRecord:
+    job_id: str
+    name: str
+    status: str
+    percent: float
+    detail: str
+    updated_at: float
+
+
+class _Transaction:
+    """BEGIN IMMEDIATE ... COMMIT under the store lock; rolls back on any error."""
+
+    def __init__(self, db: sqlite3.Connection, lock: threading.RLock) -> None:
+        self._db = db
+        self._lock = lock
+        self._owner = False
+
+    def __enter__(self) -> None:
+        self._lock.acquire()
+        try:
+            self._owner = not self._db.in_transaction
+            if self._owner:
+                self._db.execute("BEGIN IMMEDIATE")
+        except BaseException:
+            # __exit__ does not run when __enter__ raises (closed connection, or the
+            # database stayed locked by another process), so release the lock here.
+            self._lock.release()
+            raise
+
+    def __exit__(self, exc_type: object, exc: object, traceback: object) -> None:
+        try:
+            if not self._owner:
+                return
+            if exc_type is not None:
+                self._rollback_quietly()
+                return
+            try:
+                self._db.execute("COMMIT")
+            except BaseException:
+                # A failed COMMIT can leave the transaction open; the next call must start clean.
+                self._rollback_quietly()
+                raise
+        finally:
+            self._lock.release()
+
+    def _rollback_quietly(self) -> None:
+        try:
+            self._db.execute("ROLLBACK")
+        except sqlite3.Error:
+            # SQLite already rolled back, or the connection is closed. The error that
+            # brought us here is the one the caller needs to see.
+            pass
+
+
+class JobStore:
+    """Thread-safe store; every public method is one committed transaction."""
+
+    def __init__(self, path: str | os.PathLike[str], *, clock: Callable[[], float] = time.time,
+                 busy_timeout: float = 10.0) -> None:
+        """``busy_timeout`` is how long a write waits for another process that holds the database."""
+        self.path = Path(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._clock = clock
+        self._lock = threading.RLock()
+        self._db = sqlite3.connect(self.path, check_same_thread=False, isolation_level=None, timeout=busy_timeout)
+        self._db.execute("PRAGMA journal_mode=WAL")
+        self._db.execute("PRAGMA synchronous=NORMAL")
+        self._db.execute("PRAGMA foreign_keys=ON")
+        try:
+            self._create_schema()
+        except BaseException:
+            self._db.close()      # a store that failed to open must not keep the file locked
+            raise
+
+    def _create_schema(self) -> None:
+        with self._transaction():
+            self._db.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+            self._db.execute(
+                "CREATE TABLE IF NOT EXISTS jobs (id TEXT NOT NULL, kind TEXT NOT NULL, status TEXT NOT NULL, "
+                "payload TEXT NOT NULL, created_at REAL NOT NULL, updated_at REAL NOT NULL, PRIMARY KEY (kind, id))")
+            self._db.execute(
+                "CREATE TABLE IF NOT EXISTS steps (kind TEXT NOT NULL, job_id TEXT NOT NULL, name TEXT NOT NULL, "
+                "status TEXT NOT NULL, percent REAL NOT NULL DEFAULT 0, detail TEXT NOT NULL DEFAULT '', "
+                "updated_at REAL NOT NULL, PRIMARY KEY (kind, job_id, name), "
+                "FOREIGN KEY (kind, job_id) REFERENCES jobs (kind, id) ON DELETE CASCADE)")
+            self._db.execute("CREATE INDEX IF NOT EXISTS jobs_kind_created ON jobs (kind, created_at)")
+            stored = self._db.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()
+            if stored is None:
+                self._db.execute("INSERT INTO meta (key, value) VALUES ('schema_version', ?)", (str(SCHEMA_VERSION),))
+            elif int(stored[0]) > SCHEMA_VERSION:
+                raise RuntimeError(f"{self.path.name} was written by a newer version (schema {stored[0]}).")
+
+    def _transaction(self) -> _Transaction:
+        return _Transaction(self._db, self._lock)
+
+    def close(self) -> None:
+        with self._lock:
+            self._db.close()
+
+    # -- meta -----------------------------------------------------------------
+    def get_meta(self, key: str) -> str | None:
+        with self._lock:
+            row = self._db.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+        return None if row is None else str(row[0])
+
+    def set_meta(self, key: str, value: str) -> None:
+        with self._transaction():
+            self._db.execute("INSERT INTO meta (key, value) VALUES (?, ?) "
+                             "ON CONFLICT (key) DO UPDATE SET value = excluded.value", (key, value))
+
+    # -- jobs -----------------------------------------------------------------
+    def save_job(self, kind: str, job_id: str, status: str, payload: dict[str, Any], *,
+                 created_at: float | None = None) -> None:
+        """Insert or update one job; its creation time is kept on update."""
+        canonical_state(status)
+        encoded = json.dumps(payload, ensure_ascii=False, allow_nan=False)
+        now = self._clock()
+        with self._transaction():
+            self._db.execute(
+                "INSERT INTO jobs (id, kind, status, payload, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT (kind, id) DO UPDATE SET status = excluded.status, payload = excluded.payload, "
+                "updated_at = excluded.updated_at",
+                (job_id, kind, status, encoded, now if created_at is None else created_at, now))
+
+    def get_job(self, kind: str, job_id: str) -> JobRecord | None:
+        with self._lock:
+            row = self._db.execute(_SELECT_JOBS + " AND id = ?", (kind, job_id)).fetchone()
+        return None if row is None else _job(row)
+
+    def list_jobs(self, kind: str, *, states: Iterable[str] | None = None, limit: int | None = None,
+                  offset: int = 0, newest_first: bool = False) -> list[JobRecord]:
+        order = " ORDER BY created_at DESC, rowid DESC" if newest_first else " ORDER BY created_at ASC, rowid ASC"
+        with self._lock:
+            rows = self._db.execute(_SELECT_JOBS + order, (kind,)).fetchall()
+        records = [_job(row) for row in rows]
+        if states is not None:
+            wanted = frozenset(states)
+            records = [record for record in records if record.state in wanted]
+        return records[offset:None if limit is None else offset + limit]
+
+    def count_jobs(self, kind: str) -> int:
+        with self._lock:
+            return int(self._db.execute("SELECT COUNT(*) FROM jobs WHERE kind = ?", (kind,)).fetchone()[0])
+
+    def delete_jobs(self, kind: str, job_ids: Iterable[str]) -> int:
+        with self._transaction():
+            return sum(self._db.execute("DELETE FROM jobs WHERE kind = ? AND id = ?", (kind, job_id)).rowcount
+                       for job_id in job_ids)
+
+    def prune_finished(self, kind: str, keep: int) -> int:
+        """Delete the oldest finished jobs of a kind beyond the newest ``keep``.
+
+        Unfinished jobs are never deleted, whatever their age.
+        """
+        if isinstance(keep, bool) or keep < 0:
+            raise ValueError("keep must be a non-negative integer")
+        finished = [record.id for record in self.list_jobs(kind, newest_first=True)
+                    if record.state in TERMINAL_STATES]
+        return self.delete_jobs(kind, finished[keep:])
+
+    def fail_unfinished(self, kind: str, status: str = "interrupted") -> list[str]:
+        """After a restart nothing is running: give every unfinished job of a kind a terminal status."""
+        if canonical_state(status) not in TERMINAL_STATES:
+            raise ValueError("fail_unfinished needs a terminal status")
+        unfinished = [record.id for record in self.list_jobs(kind, states=(ACTIVE, PENDING))]
+        now = self._clock()
+        with self._transaction():
+            for job_id in unfinished:
+                self._db.execute("UPDATE jobs SET status = ?, updated_at = ? WHERE kind = ? AND id = ?",
+                                 (status, now, kind, job_id))
+        return unfinished
+
+    # -- steps ----------------------------------------------------------------
+    def record_step(self, kind: str, job_id: str, name: str, status: str, *, percent: float = 0.0,
+                    detail: str = "") -> None:
+        canonical_state(status)
+        with self._transaction():
+            self._db.execute(
+                "INSERT INTO steps (kind, job_id, name, status, percent, detail, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT (kind, job_id, name) DO UPDATE SET status = excluded.status, "
+                "percent = excluded.percent, detail = excluded.detail, updated_at = excluded.updated_at",
+                (kind, job_id, name, status, float(percent), detail, self._clock()))
+
+    def steps(self, kind: str, job_id: str) -> list[StepRecord]:
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT job_id, name, status, percent, detail, updated_at FROM steps "
+                "WHERE kind = ? AND job_id = ? ORDER BY updated_at, rowid", (kind, job_id)).fetchall()
+        return [StepRecord(*row) for row in rows]
+
+
+def _job(row: tuple[Any, ...]) -> JobRecord:
+    return JobRecord(row[0], row[1], row[2], json.loads(row[3]), row[4], row[5])
