@@ -211,7 +211,7 @@ Nhánh PR: `upgrade/v3-phase2`, xếp chồng lên `upgrade/v3-phase1`. Nguyên 
 | 2 | Hợp nhất 4 bộ parse SRT về `srt_utils` (giữ cờ `allow_empty`) | Xong |
 | 3 | Chuyển `manifest`, `storage`, `redaction`, `srt_utils` vào `vietsub/core/` | Xong |
 | 4 | `AppContext`: `EditorAPI`, `UploaderAPI` không còn nhận module `app`; bỏ `globals().get` | Xong |
-| 5 | `vietsub/desktop/`: `platform_win`, `SecretStore`, token qua `js_api`, updater | Chưa làm |
+| 5 | `vietsub/desktop/`: `platform_win`, `SecretStore`, token qua `js_api`, updater | Xong |
 | 6 | `vietsub/services/`: tách OCR và dịch khỏi `app.py` | Chưa làm |
 | 7 | Tách các hàm hạng F theo pha; `options.normalize` theo schema khai báo | Chưa làm |
 | 8 | `vietsub/api/`: blueprint theo workspace và kiểm tra schema | Chưa làm |
@@ -256,3 +256,16 @@ Nhánh PR: `upgrade/v3-phase2`, xếp chồng lên `upgrade/v3-phase1`. Nguyên 
 - Bỏ cả 12 chỗ `globals().get("editor_api" | "uploader_api")`: hai biến này được khai báo sớm bằng `None` và gán ở cuối module.
 - Còn lại: `vietsub/publish.py` (`request_notebook`) vẫn nhận module chủ vì dùng khoảng 15 hàm tự động hoá Gemini của `app.py`. Hai API gọi nó qua một thành viên context (`request_notebook`); phần này sẽ gỡ khi tách dịch vụ dịch ở Task 6. `job engine` và `provider registry` sẽ thêm vào context khi có (Task 9 và Giai đoạn 3).
 - Test: mới `tests/test_core_context.py` (5 test). 901 test Python đạt (bỏ qua 6), 224 test Node đạt, cổng lint đạt.
+
+### GĐ2 Task 5 — Tầng `vietsub/desktop/`
+
+- Mới: gói `vietsub/desktop/` (mọi thứ gắn với hệ điều hành hoặc cách phát hành; không import Flask).
+  - `platform_win.py`: hai hàm DPAPI (`dpapi_protect`, `dpapi_unprotect`) tách khỏi `app.py`. Import được ở mọi hệ điều hành; chỉ chạy được trên Windows.
+  - `secrets.py`: Protocol `SecretStore`, `DpapiSecretStore` (Windows) và `UnavailableSecretStore` (hệ khác). Ngoài Windows app nay **từ chối lưu** bí mật thay vì ghi `plain:`; giá trị `plain:` cũ vẫn đọc được nên không mất dữ liệu. Định dạng `dpapi:` và các thông báo lỗi giữ nguyên, nên cấu hình hiện có trên Windows không đổi.
+  - `updater.py`: chuyển từ `vietsub/updater.py` sang, nội dung không đổi một byte (tên asset, cấu trúc ZIP, khoá công khai Ed25519 giữ nguyên). Đường dẫn cũ là bí danh module như ở Task 3.
+- Token qua cầu nối native: ở cửa sổ desktop, trang chủ được trả về với thẻ meta token rỗng; `static/api-token.js` (mới, nạp đầu tiên) lấy token bằng `window.pywebview.api.get_api_token()` rồi mới cho các hàm gọi API chạy. Chế độ `--server` vẫn nhúng token trong trang như cũ. `SECURITY.md` đã cập nhật mô hình đe doạ.
+- Kiểm chứng bằng WebView2 thật trên máy này (cấu hình cô lập): trang lấy qua HTTP không chứa token; trong cửa sổ, token 43 ký tự đến qua cầu nối; gọi API có token trả 200, không token trả 403; toàn bộ lượt gọi khởi động của giao diện trả 200. Không còn tiến trình nào bị bỏ lại.
+- Sửa thêm một test chập chờn vừa bắt được trong lần chạy thường: `test_capcut_poll...test_running_poll_expires_within_sentence_budget` nay chấp nhận cả hai cách báo hết thời gian (giữa hai lần poll hoặc khi một truy vấn đang chạy) và không còn ngưỡng 0,5 giây theo đồng hồ thật.
+- Test: mới `tests/test_desktop_secrets.py` (6), `tests/test_desktop_token.py` (3), `tests/frontend/api-token.test.mjs` (4). 910 test Python đạt (bỏ qua 7), 228 test Node đạt, cổng lint đạt.
+- Còn lại cho Giai đoạn 4: chuyển các phần Windows khác của `app.py` (bảng TCP, dòng lệnh tiến trình, thu nhỏ cửa sổ, shortcut, thư mục hệ thống) vào `platform_win.py`.
+- **[CHƯA KIỂM CHỨNG]** bản EXE đóng gói ở chế độ cửa sổ với token qua cầu nối (mới thử khi chạy từ mã nguồn).

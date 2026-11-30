@@ -324,6 +324,9 @@
    "RUF022": 1,
    "TRY004": 4
   },
+  "vietsub/desktop/updater.py": {
+   "TRY004": 2
+  },
   "vietsub/editor/alignment.py": {
    "UP035": 1
   },
@@ -437,9 +440,6 @@
   },
   "vietsub/sources/ytdlp_source.py": {
    "PLW1510": 1
-  },
-  "vietsub/updater.py": {
-   "TRY004": 2
   },
   "vietsub/uploader/adapters.py": {
    "B023": 6,

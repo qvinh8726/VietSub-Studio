@@ -13,7 +13,6 @@ import urllib.error
 import urllib.request
 import json
 import math
-import base64
 import http.client
 import webbrowser
 import hashlib
@@ -37,6 +36,7 @@ from vietsub import srt_utils
 from vietsub import updater as app_updater
 from vietsub.core import fsio
 from vietsub.core.context import LateBoundContext
+from vietsub.desktop import secrets as desktop_secrets
 from vietsub.sources import browser as browser_source
 from vietsub.sources import browser_capture
 from vietsub.sources import cookies as cookie_utils
@@ -288,6 +288,9 @@ queue_persistence_enabled = False
 queue_revision = 0
 update_cache_lock = Lock()
 update_install_lock = Lock()
+# True while the native window is the client: the index page then carries no token and
+# asks DesktopApi.get_api_token() over the pywebview bridge instead.
+desktop_bridge_token = False
 # Feature APIs, registered at the end of this module; None until then.
 editor_api = None
 uploader_api = None
@@ -987,6 +990,10 @@ def request_app_shutdown():
         log_to_app("Đóng trình duyệt của app chưa phản hồi; không tiếp tục chờ khi thoát.", "error")
 
 
+# DPAPI on Windows. Elsewhere secrets are not stored at all (legacy plain: values still load).
+SECRET_STORE = desktop_secrets.default_secret_store()
+
+
 def protect_config_secret(secret):
     secret = validate_translation_api_key(secret, allow_empty=True)
     return protect_text_secret(secret)
@@ -997,33 +1004,7 @@ def protect_text_secret(secret):
     if not secret:
         return ""
     redaction.register_secret(secret)
-    raw = secret.encode("utf-8")
-    if os.name != "nt":
-        return "plain:" + base64.b64encode(raw).decode("ascii")
-
-    import ctypes
-
-    class DataBlob(ctypes.Structure):
-        _fields_ = [("size", ctypes.c_ulong), ("data", ctypes.POINTER(ctypes.c_byte))]
-
-    input_buffer = ctypes.create_string_buffer(raw)
-    input_blob = DataBlob(len(raw), ctypes.cast(input_buffer, ctypes.POINTER(ctypes.c_byte)))
-    output_blob = DataBlob()
-    if not ctypes.windll.crypt32.CryptProtectData(
-        ctypes.byref(input_blob),
-        None,
-        None,
-        None,
-        None,
-        0x01,
-        ctypes.byref(output_blob),
-    ):
-        raise OSError("Windows không thể mã hoá API key.")
-    try:
-        encrypted = ctypes.string_at(output_blob.data, output_blob.size)
-    finally:
-        ctypes.windll.kernel32.LocalFree(output_blob.data)
-    return "dpapi:" + base64.b64encode(encrypted).decode("ascii")
+    return SECRET_STORE.protect(secret)
 
 
 def unprotect_config_secret(protected):
@@ -1031,40 +1012,7 @@ def unprotect_config_secret(protected):
         return ""
     if not isinstance(protected, str):
         raise ValueError("API key đã lưu không hợp lệ.")
-    if protected.startswith("plain:"):
-        plain = base64.b64decode(protected[6:], validate=True).decode("utf-8")
-        redaction.register_secret(plain)
-        return plain
-    if not protected.startswith("dpapi:") or os.name != "nt":
-        raise ValueError("API key đã lưu không thể giải mã trên máy này.")
-
-    import ctypes
-
-    class DataBlob(ctypes.Structure):
-        _fields_ = [("size", ctypes.c_ulong), ("data", ctypes.POINTER(ctypes.c_byte))]
-
-    encrypted = base64.b64decode(protected[6:], validate=True)
-    input_buffer = ctypes.create_string_buffer(encrypted)
-    input_blob = DataBlob(
-        len(encrypted),
-        ctypes.cast(input_buffer, ctypes.POINTER(ctypes.c_byte)),
-    )
-    output_blob = DataBlob()
-    if not ctypes.windll.crypt32.CryptUnprotectData(
-        ctypes.byref(input_blob),
-        None,
-        None,
-        None,
-        None,
-        0x01,
-        ctypes.byref(output_blob),
-    ):
-        raise OSError("Windows không thể giải mã API key đã lưu.")
-    try:
-        raw = ctypes.string_at(output_blob.data, output_blob.size)
-    finally:
-        ctypes.windll.kernel32.LocalFree(output_blob.data)
-    text = raw.decode("utf-8")
+    text = SECRET_STORE.unprotect(protected)
     redaction.register_secret(text)
     return text
 
@@ -7533,13 +7481,13 @@ def handle_api_internal_error(error):
 # Web routes
 @app.route('/')
 def index():
-    return render_template('index.html', app_version=APP_VERSION, api_token=API_TOKEN)
+    return render_template('index.html', app_version=APP_VERSION, api_token="" if desktop_bridge_token else API_TOKEN)
 
 
 @app.route('/static/<path:filename>')
 def static_asset(filename):
     if filename not in {
-        "app.js", "editor.js", "uploader.js", "uploader-THIRD-PARTY.txt", "editor-THIRD-PARTY.txt", "style.css", "motion.css", "sakuga-vfx.js", "workbench.js", "fonts.css", "sakuga-LICENSE.txt",
+        "api-token.js", "app.js", "editor.js", "uploader.js", "uploader-THIRD-PARTY.txt", "editor-THIRD-PARTY.txt", "style.css", "motion.css", "sakuga-vfx.js", "workbench.js", "fonts.css", "sakuga-LICENSE.txt",
         "fonts/be-vietnam-pro-regular.ttf", "fonts/be-vietnam-pro-medium.ttf",
         "fonts/be-vietnam-pro-semibold.ttf", "fonts/be-vietnam-pro-bold.ttf",
         "fonts/noto-sans-sc.ttf", "fonts/jetbrains-mono.ttf",
@@ -8902,6 +8850,10 @@ class DesktopApi:
         self._webview = webview_module
         self._window = None
 
+    def get_api_token(self):
+        """The per-launch token for the page in the native window (see static/api-token.js)."""
+        return API_TOKEN
+
     def select_output_directory(self, initial_directory=""):
         directory = ""
         try:
@@ -8985,10 +8937,12 @@ def run_desktop_app():
     except ImportError as error:
         raise RuntimeError("Không tìm thấy pywebview. Hãy cài lại ứng dụng.") from error
 
+    global desktop_bridge_token
     server = make_server("127.0.0.1", 0, app, threaded=True)
     port = server.server_port
     Thread(target=server.serve_forever, daemon=True).start()
     try:
+        desktop_bridge_token = True
         desktop_api = DesktopApi(webview)
         window = webview.create_window(
             "VietSub Studio",
@@ -9020,6 +8974,7 @@ def run_desktop_app():
         if native_failed.is_set():
             raise RuntimeError("Native WebView không tải được giao diện trong 20 giây.")
     finally:
+        desktop_bridge_token = False
         request_app_shutdown()
         server.shutdown()
         server.server_close()

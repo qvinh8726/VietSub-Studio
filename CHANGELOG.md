@@ -10,6 +10,8 @@ All notable changes to VietSub Studio are documented here.
 
 ### Bảo mật
 
+- Trong cửa sổ desktop, token API không còn nằm trong trang HTML: trang nhận token qua cầu nối native của pywebview, nên chương trình khác tải trang qua loopback không đọc được token. Chế độ `--server` giữ nguyên cách cũ.
+- Ngoài Windows, app từ chối lưu API key, cookie và token thay vì ghi dạng văn bản thường (`plain:`); giá trị `plain:` đã lưu trước đây vẫn đọc được.
 - Trình duyệt tự động hoá không còn mở cổng DevTools cố định `9222` kèm `--remote-allow-origins=*`: trình duyệt tự chọn một cổng loopback ngẫu nhiên, app đọc lại cổng đó từ profile riêng, và lớp kiểm tra Origin của Chrome được giữ nguyên.
 - CSP không còn `'unsafe-inline'` cho style: hai thuộc tính `style` nội tuyến cuối cùng trong giao diện đã chuyển thành class CSS.
 

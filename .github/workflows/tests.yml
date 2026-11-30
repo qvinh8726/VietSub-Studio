@@ -38,6 +38,7 @@ jobs:
         run: python -m unittest discover -s tests -v
       - name: Check frontend syntax
         run: |
+          node --check static/api-token.js
           node --check static/app.js
           node --check static/workbench.js
           node --check static/editor.js
