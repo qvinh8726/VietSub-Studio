@@ -198,7 +198,7 @@
   2. Dò NVENC trên GPU NVIDIA đời khác; máy ít nhân CPU khi bỏ giới hạn luồng filter (Task 2, 3).
   3. Cửa sổ WebView2 thật: không chớp sáng lúc mở (Task 5), nút "Sao chép mã" (Task 6), hộp thoại chọn thư mục VideOCR (Task 7), CSP không còn `'unsafe-inline'` (Task 9).
   4. Trình duyệt tự động hoá với Chrome và Edge bản ổn định, kể cả cửa sổ đăng nhập, và trường hợp trình duyệt của bản 2.1.0 còn đang chạy trên cổng 9222 lúc nâng cấp (Task 8).
-  5. Workflow GitHub Actions mới và bản build bằng Python 3.12 của CI (Task 11).
+  5. ~~Workflow GitHub Actions mới và bản build bằng Python 3.12 của CI (Task 11).~~ Đã kiểm chứng: cả 5 job của PR #25 đều xanh, gồm `static-checks` và `package-smoke`.
 - Việc để lại cho người bảo trì: tăng `APP_VERSION` lên 2.1.1, ký và phát hành theo `RELEASING.md`.
 
 ## Giai đoạn 2 (v2.2 → v2.5) — Rã khối `app.py` và Job Engine thống nhất
