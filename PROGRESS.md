@@ -413,3 +413,15 @@ Ghi chú cho người làm tiếp mục tìm kiếm và lọc hàng đợi: ph�
 
 - Kiểm chứng trên cây cuối của giai đoạn: 982 test Python đạt trên cả Python 3.12 và 3.14 (bỏ qua 7), 229 test Node đạt; cổng lint và pyright đạt; 2 test Playwright trên DOM thật và 5 script QA giao diện đạt. Ba luồng mới (công cụ SRT, công tắc cập nhật, gói chẩn đoán) đều được chạy thật trong Chromium với Flask thật.
 - Các mục **[CHƯA KIỂM CHỨNG]**: bảng nổi "Công cụ" và hai mục Thiết lập mới trong cửa sổ WebView2 thật; mở Explorer sau khi xuất gói chẩn đoán; bản EXE đóng gói của cây này (chờ job `package-smoke` của CI).
+
+## Giai đoạn 4 — Đóng gói, tự động hoá, đa nền tảng
+
+Nhánh PR: `upgrade/v3-phase4`, xếp chồng lên `upgrade/v3-phase3`.
+
+### GĐ4 — Một file spec, tắt UPX
+
+- `VietSub Studio.spec` nay là công thức build duy nhất, chọn kiểu đóng gói bằng biến môi trường `VIETSUB_BUILD_LAYOUT` (`onefile` mặc định, hoặc `onedir`); giá trị khác bị từ chối. `VietSub Studio Portable.spec` đã xoá. `build_portable.bat`, `build_app.bat` và job `package-smoke` của CI dùng file spec chung.
+- Tắt UPX (`USE_UPX = False` cho cả EXE lẫn COLLECT): file nén UPX hay bị phần mềm diệt virus báo nhầm, và với `upx=True` kết quả build phụ thuộc việc máy build có cài UPX hay không. Trên máy này UPX không được cài nên kích thước không đổi (75,9 MB); trên máy có UPX, EXE sẽ lớn hơn trước.
+- Kiểm chứng bằng build thật (PyInstaller 6.22.3): cả hai kiểu build được; cả hai EXE qua `--self-check-crypto`, chạy `--server`, phục vụ tài nguyên tĩnh, từ chối gọi API không token (403), mở `jobs.sqlite3`. Bản onefile đóng gói được bằng `tools/make_release.py` và qua 13 test hợp đồng phát hành.
+- Test: thêm `BuildRecipeTests` vào `tests/test_quality_gates.py`. 983 test Python đạt (bỏ qua 7), 229 test Node đạt; cổng lint đạt.
+- **[CHƯA KIỂM CHỨNG]** job `package-smoke` của CI với file spec mới (sẽ thấy ở PR Giai đoạn 4); kích thước EXE trên máy build có cài UPX.
