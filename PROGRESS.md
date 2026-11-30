@@ -14,7 +14,7 @@
 | 2 | Bỏ `-filter_complex_threads 1` ở renderer | Xong |
 | 3 | Dò NVENC 256×256, hiện encoder trên UI, cân `-cq` | Xong |
 | 4 | Tích hợp PR #24, xử lý PR #23 | Xong |
-| 5 | Tương phản WCAG AA, nền cửa sổ native | Chưa làm |
+| 5 | Tương phản WCAG AA, nền cửa sổ native | Xong |
 | 6 | Dữ liệu thô trên UI Publish Hub và Auto Edit | Chưa làm |
 | 7 | Tự dò và chọn đường dẫn VideOCR | Chưa làm |
 | 8 | CDP: bỏ `--remote-allow-origins=*`, cổng ngẫu nhiên | Chưa làm |
@@ -82,3 +82,11 @@
 - PR #23 (`fix/analysis-findings`, mở 09/11): tách từ `de36318`, xung đột với `main` (riêng `app.py` +1.093/−2.143 dòng trên một file đã lớn thêm 3.700 dòng). Phần chính của nó (thay Douzy bằng bộ tải tích hợp, tách gói `vietsub/`) đã vào `main` theo cách khác ở v1.5.4 và v1.6.0 (`29e49e3`, `d6344cb`). Đã đóng PR kèm ghi chú; nhánh vẫn được giữ. Hai thứ chưa có trên `main`: Ruff trong CI (làm lại ở Task 11) và `docs/IMPROVEMENT_PLAN.md`.
 - QA giao diện sau khi merge: `tools/workbench_qa.py` (104 kiểm tra), `phase1_qa.py`, `phase3_qa.py`, `system_qa.py` đều đạt, `issues` rỗng.
 - Test: 875 test Python đạt (bỏ qua 6), 219 test Node đạt.
+
+### Task 5 — Tương phản WCAG AA, nền cửa sổ native
+
+- Sửa: `static/style.css` (`--on-accent` thành `#0a0b0d`, `--text-3` thành `#8a92a1`, token mới `--switch-knob` giữ núm công tắc màu sáng), `app.py` (hằng `WINDOW_BACKGROUND_COLOR = "#111214"` dùng cho cửa sổ pywebview).
+- Test mới `tests/frontend/contrast.test.mjs`: tính tương phản WCAG từ token; chữ `text-1/2/3` trên 5 bề mặt và chữ trên nền accent ở 3 trạng thái đều phải từ 4,5:1; màu nền cửa sổ native phải trùng `--surface-0`.
+- Kết quả tính: chữ nút chính 5,92:1 (hover 7,09:1, active 4,66:1); `--text-3` trên `surface-3` 4,59:1.
+- `tools/workbench_qa.py` đạt. Test: 875 test Python đạt (bỏ qua 6), 222 test Node đạt.
+- **[CHƯA KIỂM CHỨNG]** hiện tượng chớp sáng khi mở cửa sổ WebView2 thật (chỉ sửa theo mã, chưa quan sát bằng mắt).

@@ -236,6 +236,9 @@ WINDOWS_RESERVED_NAMES = {
     *(f"COM{number}" for number in range(1, 10)),
     *(f"LPT{number}" for number in range(1, 10)),
 }
+# Native window colour shown before the page paints; must equal --surface-0 in
+# static/style.css, otherwise the dark UI opens with a light flash.
+WINDOW_BACKGROUND_COLOR = "#111214"
 API_TOKEN = secrets.token_urlsafe(32)
 API_TOKEN_HEADER = "X-VietSub-Token"
 redaction.register_secret(API_TOKEN, pinned=True)
@@ -9255,7 +9258,7 @@ def run_desktop_app():
             width=1320,
             height=880,
             min_size=(960, 680),
-            background_color="#f5f1e8",
+            background_color=WINDOW_BACKGROUND_COLOR,
         )
         desktop_api._window = window
         native_ready = Event()
