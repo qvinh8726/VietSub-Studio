@@ -3120,12 +3120,7 @@ def format_videocr_time(seconds):
     return f"{hours:02d}:{minutes:02d}:{secs:02d}"
 
 
-def format_srt_timestamp(milliseconds):
-    total = max(0, int(milliseconds))
-    hours, remainder = divmod(total, 3_600_000)
-    minutes, remainder = divmod(remainder, 60_000)
-    seconds, millis = divmod(remainder, 1_000)
-    return f"{hours:02d}:{minutes:02d}:{seconds:02d},{millis:03d}"
+format_srt_timestamp = srt_utils.format_timestamp_clamped
 
 
 def align_crop_for_h264(pixel_crop, resolution):
@@ -3715,14 +3710,8 @@ def resolve_url_via_browser(short_url, notebook_url=""):
         log_to_app(f"Lỗi giải mã link share qua {label}: {e}", "error")
         return None
 
-SRT_TIMECODE_PATTERN = re.compile(
-    r"(?m)^\s*(\d{2}:\d{2}:\d{2}[,.]\d{3})\s*-->\s*"
-    r"(\d{2}:\d{2}:\d{2}[,.]\d{3})(?:\s+.*)?\s*$"
-)
-SRT_TIMECODE_LINE_PATTERN = re.compile(
-    r"^\s*\d{2}:\d{2}:\d{2}[,.]\d{3}\s*-->\s*"
-    r"\d{2}:\d{2}:\d{2}[,.]\d{3}(?:\s+.*)?\s*$"
-)
+SRT_TIMECODE_PATTERN = srt_utils.TIMECODE_PATTERN
+SRT_TIMECODE_LINE_PATTERN = srt_utils.TIMECODE_LINE_PATTERN
 
 
 # Default instructions for community builds: neutral rules for any kind of video.
@@ -4189,10 +4178,7 @@ def extract_api_translated_srt(content, source_srt, source_lang=None):
     return normalize_translated_srt(source_srt, translated_srt.strip(), source_lang=source_lang)
 
 
-def format_srt_blocks(blocks):
-    return "\n\n".join(
-        f"{index}\n{timecode}\n{text}" for index, timecode, text in blocks
-    ) + "\n"
+format_srt_blocks = srt_utils.format_blocks
 
 
 def split_srt_for_translation(srt_content, video_duration_seconds=None):
@@ -4409,63 +4395,16 @@ def validate_translation_language(source_srt, translated_srt, source_lang=None):
     return translated_srt
 
 
-def parse_srt_blocks(srt_content):
-    blocks = []
-    for chunk in re.split(r"\n\s*\n", srt_content.replace("\r\n", "\n").strip()):
-        lines = [line.rstrip() for line in chunk.splitlines()]
-        if len(lines) < 3 or not lines[0].strip().isdigit():
-            return []
-        if not SRT_TIMECODE_LINE_PATTERN.fullmatch(lines[1]):
-            return []
-        text = "\n".join(lines[2:]).strip()
-        if not text:
-            return []
-        blocks.append((lines[0].strip(), lines[1].strip(), text))
-    return blocks
+parse_srt_blocks = srt_utils.parse_blocks
 
 
-def srt_timestamp_milliseconds(value):
-    hours, minutes, rest = value.replace(",", ".").split(":")
-    seconds, milliseconds = rest.split(".")
-    return (
-        int(hours) * 3_600_000
-        + int(minutes) * 60_000
-        + int(seconds) * 1_000
-        + int(milliseconds)
-    )
+srt_timestamp_milliseconds = srt_utils.timecode_ms
 
 
-def validate_srt_structure(srt_content, label="SRT"):
-    blocks = parse_srt_blocks(srt_content)
-    if not blocks:
-        raise ValueError(f"{label} không có cấu trúc block hợp lệ.")
-    indexes = [int(block[0]) for block in blocks]
-    if any(current <= previous for previous, current in zip(indexes, indexes[1:])):
-        raise ValueError(f"{label} có số thứ tự trùng hoặc không tăng dần.")
-    previous_start = -1
-    for _, timecode, _ in blocks:
-        match = SRT_TIMECODE_PATTERN.fullmatch(timecode)
-        if not match:
-            raise ValueError(f"{label} có mốc thời gian không hợp lệ.")
-        start = srt_timestamp_milliseconds(match.group(1))
-        end = srt_timestamp_milliseconds(match.group(2))
-        if end <= start:
-            raise ValueError(f"{label} có đoạn kết thúc trước hoặc bằng lúc bắt đầu.")
-        if start < previous_start:
-            raise ValueError(f"{label} có mốc bắt đầu không tăng dần.")
-        previous_start = start
-    return blocks
+validate_srt_structure = srt_utils.validate_blocks
 
 
-def srt_block_times(blocks):
-    times = []
-    for _, timecode, _ in blocks:
-        match = SRT_TIMECODE_PATTERN.fullmatch(timecode)
-        times.append(
-            (srt_timestamp_milliseconds(match.group(1)), srt_timestamp_milliseconds(match.group(2)))
-            if match else None
-        )
-    return times
+srt_block_times = srt_utils.block_times
 
 
 def normalize_translated_srt(source_srt, translated_srt, source_lang=None):

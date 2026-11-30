@@ -208,7 +208,7 @@ Nhánh PR: `upgrade/v3-phase2`, xếp chồng lên `upgrade/v3-phase1`. Nguyên 
 | # | Task | Trạng thái |
 |---|---|---|
 | 1 | `vietsub/core/fsio.py`: một cài đặt duy nhất cho ghi file atomic | Xong |
-| 2 | Hợp nhất 4 bộ parse SRT về `srt_utils` (giữ cờ `allow_empty`) | Chưa làm |
+| 2 | Hợp nhất 4 bộ parse SRT về `srt_utils` (giữ cờ `allow_empty`) | Xong |
 | 3 | Chuyển `manifest`, `storage`, `redaction`, `srt_utils` vào `vietsub/core/` | Chưa làm |
 | 4 | `AppContext`: `EditorAPI`, `UploaderAPI` không còn nhận module `app`; bỏ `globals().get` | Chưa làm |
 | 5 | `vietsub/desktop/`: `platform_win`, `SecretStore`, token qua `js_api`, updater | Chưa làm |
@@ -227,3 +227,15 @@ Nhánh PR: `upgrade/v3-phase2`, xếp chồng lên `upgrade/v3-phase1`. Nguyên 
 - Số nơi gọi `os.replace` giảm từ 39 xuống 24 (cộng 1 trong `fsio`). Các nơi còn lại là thao tác chuyển file đã tạo xong vào vị trí (render, cache TTS, tải video, khôi phục `.bak`), không phải ghi nội dung.
 - Ghi chú: ba bộ ghi của `app.py` (cấu hình, văn bản, hàng đợi) vẫn không fsync như ở v2.1.0 để không đổi hành vi trong commit tái cấu trúc; hàng đợi sẽ chuyển sang SQLite ở Task 9.
 - Test: mới `tests/test_core_fsio.py` (9 test). 889 test Python đạt (bỏ qua 6), 224 test Node đạt, cổng lint đạt.
+
+### GĐ2 Task 2 — Một ngữ pháp SRT duy nhất trong `srt_utils`
+
+- `vietsub/srt_utils.py` có thêm `parse_cues()` (ngữ pháp SRT chặt duy nhất), `SrtLimits` (giới hạn sức chứa của từng nơi dùng) và `SrtSyntaxError` (mang mã lỗi để mỗi nơi tự diễn đạt). Ba bộ parse chặt nay dùng chung: `srt_utils.parse_srt_text` (trình sửa SRT), `vietsub/editor/alignment.parse_srt` (TTS) và `vietsub/editor/subtitles._parse_srt` (phụ đề ASS). Chữ ký, kiểu lỗi và câu chữ thông báo của từng nơi giữ nguyên.
+- Bộ parse thứ tư trong `app.py` (đọc khoan dung cho đầu ra của VideOCR và mô hình dịch, trả `[]` thay vì báo lỗi) được chuyển nguyên văn vào `srt_utils` (`parse_blocks`, `validate_blocks`, `block_times`, `format_blocks`, `timecode_ms`, `format_timestamp_clamped`, hai mẫu regex). `app.py` giữ tên cũ dưới dạng bí danh. Không đổi hành vi, nên các kiểm tra bản dịch không bị ảnh hưởng.
+- Thay đổi hành vi do hợp nhất ngữ pháp (có chủ ý):
+  - TTS nay nhận giờ 1 chữ số và số thứ tự tới 12 chữ số như trình sửa SRT. Giới hạn 1.000 câu, 2 giờ, 200.000 ký tự của TTS vẫn còn; đó là sức chứa, sẽ xử lý ở Giai đoạn 3.
+  - TTS nay từ chối ký tự DEL và trường hợp dòng thời gian lọt vào nội dung câu (thiếu dòng trống giữa hai câu), giống trình sửa SRT. Trước đây phần đó bị đọc thành lời.
+  - Bộ ghi ASS nay yêu cầu dấu cách hoặc tab quanh `-->` (không nhận khoảng trắng Unicode) và bỏ khoảng trắng cuối mỗi dòng nội dung.
+  - Khi file vượt số câu tối đa, lỗi "vượt giới hạn" được báo trước mọi lỗi của từng block.
+- Văn bản câu trả về cho TTS giữ nguyên cách chuẩn hoá cũ (bỏ khoảng trắng hai đầu mỗi dòng), và khoá cache TTS vốn gộp khoảng trắng trước khi băm, nên cache không bị ảnh hưởng.
+- Test: mới `tests/test_srt_grammar.py` (7 test) khẳng định ba nơi dùng nhận và từ chối cùng một tập file, chỉ khác sức chứa. 896 test Python đạt (bỏ qua 6), 224 test Node đạt, cổng lint đạt.

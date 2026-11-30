@@ -7,6 +7,8 @@ non-empty text, blank line separator). File I/O refuses symlinks/junctions via
 """
 from __future__ import annotations
 
+from dataclasses import dataclass
+from itertools import pairwise
 import os
 from pathlib import Path
 import re
@@ -19,6 +21,9 @@ __all__ = [
     "MAX_CUE_CHARS",
     "format_timestamp_ms",
     "parse_timestamp_ms",
+    "SrtSyntaxError",
+    "SrtLimits",
+    "parse_cues",
     "parse_srt_text",
     "validate_cues",
     "serialize_srt",
@@ -27,6 +32,14 @@ __all__ = [
     "write_srt_atomic",
     "restore_srt_backup",
     "match_raw_cues",
+    "TIMECODE_PATTERN",
+    "TIMECODE_LINE_PATTERN",
+    "parse_blocks",
+    "timecode_ms",
+    "validate_blocks",
+    "block_times",
+    "format_blocks",
+    "format_timestamp_clamped",
 ]
 
 MAX_SRT_BYTES = 8 * 1024 * 1024
@@ -68,6 +81,104 @@ def _check_control_chars(text: str, label: str = "SRT") -> None:
         raise ValueError(f"{label} chứa ký tự điều khiển hoặc Unicode không hợp lệ.")
 
 
+class SrtSyntaxError(ValueError):
+    """An SRT text was refused; ``code`` says why, so each consumer can word it."""
+
+    def __init__(self, code: str, message: str, *, cue: int | None = None, position: int | None = None,
+                 limit: int | None = None) -> None:
+        super().__init__(message)
+        self.code = code
+        self.cue = cue
+        self.position = position
+        self.limit = limit
+
+
+@dataclass(frozen=True)
+class SrtLimits:
+    """Capacity of one consumer. The grammar itself is the same for every consumer."""
+
+    max_cues: int = MAX_CUES
+    max_cue_chars: int = MAX_CUE_CHARS
+    max_total_chars: int | None = None
+    max_end_ms: int | None = None
+    max_bytes: int | None = MAX_SRT_BYTES
+    max_chars: int | None = None
+
+
+def parse_cues(text: str, *, allow_empty: bool = False, limits: SrtLimits = SrtLimits(),
+               strip_lines: bool = False) -> list[dict]:
+    """The single strict SRT grammar: ``[{index, start_ms, end_ms, text}, ...]``.
+
+    A BOM, CRLF and a dot before the milliseconds are accepted; hours have one to
+    three digits. Indices are positive and unique, starts never go backwards and
+    every end is after its start. A malformed block is an error, never skipped.
+    ``allow_empty`` keeps timed cues without text (TTS leaves them silent);
+    ``strip_lines`` also removes leading whitespace of every text line.
+    """
+    if (limits.max_bytes is not None and len(text.encode("utf-8", errors="replace")) > limits.max_bytes) or (
+            limits.max_chars is not None and len(text) > limits.max_chars):
+        raise SrtSyntaxError("too_large", "SRT vượt quá giới hạn 8 MiB.", limit=limits.max_bytes or limits.max_chars)
+    normalized = text.lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
+    if any((ord(ch) < 32 and ch not in "\n\t") or ord(ch) == 127 or 0xD800 <= ord(ch) <= 0xDFFF for ch in normalized):
+        raise SrtSyntaxError("control_chars", "SRT chứa ký tự điều khiển hoặc Unicode không hợp lệ.")
+    stripped = normalized.strip()
+    if not stripped:
+        raise SrtSyntaxError("empty", "SRT không có dòng phụ đề nào.")
+    blocks = re.split(r"\n(?:[ \t]*\n)+", stripped)
+    if len(blocks) > limits.max_cues:
+        raise SrtSyntaxError("too_many_cues", f"SRT vượt quá giới hạn {limits.max_cues} câu.", limit=limits.max_cues)
+
+    cues: list[dict] = []
+    seen: set[int] = set()
+    previous_start = -1
+    total_chars = 0
+    for position, block in enumerate(blocks, 1):
+        lines = block.split("\n")
+        first = lines[0].strip()
+        if len(lines) < (2 if allow_empty else 3) or not re.fullmatch(r"[0-9]+", first):
+            raise SrtSyntaxError("block_shape", "Mỗi block SRT cần số thứ tự dương, dòng mốc thời gian và nội dung.",
+                                 position=position)
+        if len(first) > 12:
+            raise SrtSyntaxError("index_too_long", "Mỗi block SRT cần số thứ tự dương, dòng mốc thời gian và nội dung.",
+                                 position=position)
+        cue_id = int(first)
+        if cue_id <= 0 or cue_id in seen:
+            raise SrtSyntaxError("index_invalid", f"Số thứ tự SRT {cue_id} phải dương và không trùng lặp.",
+                                 cue=cue_id, position=position)
+        seen.add(cue_id)
+        match = _TIMING_RE.fullmatch(lines[1].strip())
+        if not match:
+            raise SrtSyntaxError("timing_invalid", f"Mốc thời gian không hợp lệ ở câu {cue_id}.", cue=cue_id,
+                                 position=position)
+        vals = tuple(int(part) for part in match.groups())
+        start_ms = ((vals[0] * 60 + vals[1]) * 60 + vals[2]) * 1000 + vals[3]
+        end_ms = ((vals[4] * 60 + vals[5]) * 60 + vals[6]) * 1000 + vals[7]
+        if end_ms <= start_ms or start_ms < previous_start:
+            raise SrtSyntaxError("timing_order", f"Mốc thời gian bị đảo ngược hoặc không tăng dần ở câu {cue_id}.",
+                                 cue=cue_id, position=position)
+        if limits.max_end_ms is not None and end_ms > limits.max_end_ms:
+            raise SrtSyntaxError("timing_too_late", f"Câu {cue_id} kết thúc sau giới hạn thời lượng cho phép.",
+                                 cue=cue_id, position=position, limit=limits.max_end_ms)
+        body_lines = lines[2:]
+        if any(_TIMING_RE.fullmatch(line.strip()) for line in body_lines):
+            raise SrtSyntaxError(
+                "missing_separator",
+                f"Thiếu dòng trống ngăn cách block hoặc dòng thời gian lọt trong nội dung ở câu {cue_id}.",
+                cue=cue_id, position=position)
+        body = "\n".join(line.strip() if strip_lines else line.rstrip() for line in body_lines).strip()
+        if (not body and not allow_empty) or len(body) > limits.max_cue_chars:
+            raise SrtSyntaxError("text_empty" if not body else "text_too_long",
+                                 f"Nội dung câu {cue_id} trống hoặc vượt quá {limits.max_cue_chars} ký tự.",
+                                 cue=cue_id, position=position, limit=limits.max_cue_chars)
+        total_chars += len(body)
+        if limits.max_total_chars is not None and total_chars > limits.max_total_chars:
+            raise SrtSyntaxError("total_text_too_long", f"SRT vượt quá {limits.max_total_chars} ký tự nội dung.",
+                                 limit=limits.max_total_chars)
+        cues.append({"index": cue_id, "start_ms": start_ms, "end_ms": end_ms, "text": body})
+        previous_start = start_ms
+    return cues
+
+
 def parse_srt_text(
     text: str,
     *,
@@ -78,50 +189,7 @@ def parse_srt_text(
     """Strictly parse SRT text into ``[{index, start_ms, end_ms, text}, ...]``."""
     if not isinstance(text, str):
         raise ValueError("Nội dung SRT phải là văn bản UTF-8.")
-    if len(text.encode("utf-8", errors="replace")) > MAX_SRT_BYTES:
-        raise ValueError("SRT vượt quá giới hạn 8 MiB.")
-    normalized = text.lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
-    _check_control_chars(normalized, "SRT")
-    stripped = normalized.strip()
-    if not stripped:
-        raise ValueError("SRT không có dòng phụ đề nào.")
-
-    cues: list[dict] = []
-    seen: set[int] = set()
-    previous_start = -1
-    for block in re.split(r"\n(?:[ \t]*\n)+", stripped):
-        lines = block.split("\n")
-        min_lines = 2 if allow_empty else 3
-        if len(lines) < min_lines or not re.fullmatch(r"[0-9]{1,12}", lines[0].strip()):
-            raise ValueError("Mỗi block SRT cần số thứ tự dương, dòng mốc thời gian và nội dung.")
-        cue_id = int(lines[0].strip())
-        if cue_id <= 0 or cue_id in seen:
-            raise ValueError(f"Số thứ tự SRT {cue_id} phải dương và không trùng lặp.")
-        seen.add(cue_id)
-        match = _TIMING_RE.fullmatch(lines[1].strip())
-        if not match:
-            raise ValueError(f"Mốc thời gian không hợp lệ ở câu {cue_id}.")
-        vals = tuple(int(part) for part in match.groups())
-        start_ms = ((vals[0] * 60 + vals[1]) * 60 + vals[2]) * 1000 + vals[3]
-        end_ms = ((vals[4] * 60 + vals[5]) * 60 + vals[6]) * 1000 + vals[7]
-        if end_ms <= start_ms or start_ms < previous_start:
-            raise ValueError(f"Mốc thời gian bị đảo ngược hoặc không tăng dần ở câu {cue_id}.")
-        body_lines = lines[2:]
-        if any(_TIMING_RE.fullmatch(line.strip()) for line in body_lines):
-            raise ValueError(f"Thiếu dòng trống ngăn cách block hoặc dòng thời gian lọt trong nội dung ở câu {cue_id}.")
-        body = "\n".join(line.rstrip() for line in body_lines).strip()
-        if (not body and not allow_empty) or len(body) > max_cue_chars:
-            raise ValueError(f"Nội dung câu {cue_id} trống hoặc vượt quá {max_cue_chars} ký tự.")
-        cues.append({
-            "index": cue_id,
-            "start_ms": start_ms,
-            "end_ms": end_ms,
-            "text": body,
-        })
-        previous_start = start_ms
-        if len(cues) > max_cues:
-            raise ValueError(f"SRT vượt quá giới hạn {max_cues} câu.")
-    return cues
+    return parse_cues(text, allow_empty=allow_empty, limits=SrtLimits(max_cues=max_cues, max_cue_chars=max_cue_chars))
 
 
 def validate_cues(
@@ -284,3 +352,96 @@ def match_raw_cues(vi_cues: list[dict], raw_cues: list[dict]) -> list[str]:
         else:
             matched.append("")
     return matched
+
+
+# ---------------------------------------------------------------------------
+# Tolerant block reader for machine output (VideOCR results, LLM translations).
+#
+# parse_cues() above is the grammar for files the app keeps. Text coming back from
+# a model is first read with this lenient splitter, which keeps the index and the
+# timecode line verbatim so the translation checks can compare them with the source.
+# It never raises: text that is not a clean sequence of blocks yields [].
+# ---------------------------------------------------------------------------
+TIMECODE_PATTERN = re.compile(
+    r"(?m)^\s*(\d{2}:\d{2}:\d{2}[,.]\d{3})\s*-->\s*"
+    r"(\d{2}:\d{2}:\d{2}[,.]\d{3})(?:\s+.*)?\s*$"
+)
+TIMECODE_LINE_PATTERN = re.compile(
+    r"^\s*\d{2}:\d{2}:\d{2}[,.]\d{3}\s*-->\s*"
+    r"\d{2}:\d{2}:\d{2}[,.]\d{3}(?:\s+.*)?\s*$"
+)
+
+Block = tuple[str, str, str]
+
+
+def parse_blocks(srt_content: str) -> list[Block]:
+    """Split SRT-like text into ``(index, timecode line, text)``; ``[]`` if any block is malformed."""
+    blocks: list[Block] = []
+    for chunk in re.split(r"\n\s*\n", srt_content.replace("\r\n", "\n").strip()):
+        lines = [line.rstrip() for line in chunk.splitlines()]
+        if len(lines) < 3 or not lines[0].strip().isdigit():
+            return []
+        if not TIMECODE_LINE_PATTERN.fullmatch(lines[1]):
+            return []
+        text = "\n".join(lines[2:]).strip()
+        if not text:
+            return []
+        blocks.append((lines[0].strip(), lines[1].strip(), text))
+    return blocks
+
+
+def timecode_ms(value: str) -> int:
+    """Milliseconds of an ``HH:MM:SS,mmm`` string already matched by TIMECODE_PATTERN."""
+    hours, minutes, rest = value.replace(",", ".").split(":")
+    seconds, milliseconds = rest.split(".")
+    return (
+        int(hours) * 3_600_000
+        + int(minutes) * 60_000
+        + int(seconds) * 1_000
+        + int(milliseconds)
+    )
+
+
+def validate_blocks(srt_content: str, label: str = "SRT") -> list[Block]:
+    """Blocks of ``srt_content`` when indices and times are strictly ordered, else ValueError."""
+    blocks = parse_blocks(srt_content)
+    if not blocks:
+        raise ValueError(f"{label} không có cấu trúc block hợp lệ.")
+    indexes = [int(block[0]) for block in blocks]
+    if any(current <= previous for previous, current in pairwise(indexes)):
+        raise ValueError(f"{label} có số thứ tự trùng hoặc không tăng dần.")
+    previous_start = -1
+    for _, timecode, _ in blocks:
+        match = TIMECODE_PATTERN.fullmatch(timecode)
+        if not match:
+            raise ValueError(f"{label} có mốc thời gian không hợp lệ.")
+        start = timecode_ms(match.group(1))
+        end = timecode_ms(match.group(2))
+        if end <= start:
+            raise ValueError(f"{label} có đoạn kết thúc trước hoặc bằng lúc bắt đầu.")
+        if start < previous_start:
+            raise ValueError(f"{label} có mốc bắt đầu không tăng dần.")
+        previous_start = start
+    return blocks
+
+
+def block_times(blocks: list[Block]) -> list[tuple[int, int] | None]:
+    """``(start_ms, end_ms)`` per block, or None where the timecode line does not parse."""
+    times: list[tuple[int, int] | None] = []
+    for _, timecode, _ in blocks:
+        match = TIMECODE_PATTERN.fullmatch(timecode)
+        times.append((timecode_ms(match.group(1)), timecode_ms(match.group(2))) if match else None)
+    return times
+
+
+def format_blocks(blocks: list[Block]) -> str:
+    return "\n\n".join(f"{index}\n{timecode}\n{text}" for index, timecode, text in blocks) + "\n"
+
+
+def format_timestamp_clamped(milliseconds: float) -> str:
+    """``HH:MM:SS,mmm`` for merged OCR output: negative values clamp to zero, no upper bound."""
+    total = max(0, int(milliseconds))
+    hours, remainder = divmod(total, 3_600_000)
+    minutes, remainder = divmod(remainder, 60_000)
+    seconds, millis = divmod(remainder, 1_000)
+    return f"{hours:02d}:{minutes:02d}:{seconds:02d},{millis:03d}"

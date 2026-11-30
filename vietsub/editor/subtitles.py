@@ -27,14 +27,13 @@ import os
 from pathlib import Path
 import re
 
+from vietsub import srt_utils
 from vietsub.core import fsio
 
 from .filters import _canvas_crop, _decimal, _dimensions, _layout, _validated_options
 
 __all__ = ["write_ass"]
 
-_TIMING = re.compile(r"(\d{1,3}):([0-5]\d):([0-5]\d)[,.](\d{3})\s+-->\s+"
-                     r"(\d{1,3}):([0-5]\d):([0-5]\d)[,.](\d{3})\Z")
 _PRESETS = {
     "standard": {"bold": 0, "border": 1, "spacing": 0},
     "anime": {"bold": -1, "border": 1, "spacing": 0.4},
@@ -47,7 +46,27 @@ _STRONG_PUNCT = frozenset(".!?。！？…")
 _SOFT_PUNCT = frozenset(",;:،、—–")
 
 
+def _srt_error_message(error):
+    cue = error.cue
+    text = f"Invalid SRT text or missing cue separator in cue {cue}"
+    return {
+        "too_large": "SRT exceeds the 8 MiB limit",
+        "empty": "SRT has no cues",
+        "control_chars": "SRT contains control characters",
+        "too_many_cues": "SRT exceeds the cue limit",
+        "block_shape": "SRT cue requires a numeric ID, timing and nonempty text",
+        "index_too_long": "SRT cue ID is too long",
+        "index_invalid": "SRT cue IDs must be positive and unique",
+        "timing_invalid": f"Invalid SRT timing in cue {cue}",
+        "timing_order": f"Reversed or out-of-order SRT timing in cue {cue}",
+        "missing_separator": text,
+        "text_empty": text,
+        "text_too_long": text,
+    }[error.code]
+
+
 def _parse_srt(path):
+    """Read an SRT file with the app's single grammar as ``(id, start_ms, end_ms, text)`` tuples."""
     with open(path, "rb") as handle:
         raw = handle.read(8 * 1024 * 1024 + 1)
     if len(raw) > 8 * 1024 * 1024:
@@ -56,39 +75,11 @@ def _parse_srt(path):
         text = raw.decode("utf-8-sig")
     except UnicodeDecodeError as exc:
         raise ValueError("SRT must be UTF-8") from exc
-    text = text.replace("\r\n", "\n").replace("\r", "\n")
-    if any(ord(char) < 32 and char not in "\n\t" for char in text) or "\x7f" in text:
-        raise ValueError("SRT contains control characters")
-    if not text.strip():
-        raise ValueError("SRT has no cues")
-    cues, seen = [], set()
-    previous_start = -1
-    for block in re.split(r"\n(?:[ \t]*\n)+", text.strip()):
-        lines = block.split("\n")
-        if len(lines) < 3 or not re.fullmatch(r"[0-9]+", lines[0].strip()):
-            raise ValueError("SRT cue requires a numeric ID, timing and nonempty text")
-        if len(lines[0].strip()) > 12:
-            raise ValueError("SRT cue ID is too long")
-        cue_id = int(lines[0].strip())
-        if cue_id <= 0 or cue_id in seen:
-            raise ValueError("SRT cue IDs must be positive and unique")
-        seen.add(cue_id)
-        match = _TIMING.fullmatch(lines[1].strip())
-        if not match:
-            raise ValueError(f"Invalid SRT timing in cue {cue_id}")
-        values = tuple(map(int, match.groups()))
-        start = ((values[0] * 60 + values[1]) * 60 + values[2]) * 1000 + values[3]
-        end = ((values[4] * 60 + values[5]) * 60 + values[6]) * 1000 + values[7]
-        if end <= start or start < previous_start:
-            raise ValueError(f"Reversed or out-of-order SRT timing in cue {cue_id}")
-        body = "\n".join(lines[2:]).strip()
-        if not body or len(body) > 10000 or any(_TIMING.fullmatch(line.strip()) for line in lines[2:]):
-            raise ValueError(f"Invalid SRT text or missing cue separator in cue {cue_id}")
-        cues.append((cue_id, start, end, body))
-        previous_start = start
-        if len(cues) > 100000:
-            raise ValueError("SRT exceeds the cue limit")
-    return cues
+    try:
+        cues = srt_utils.parse_cues(text)
+    except srt_utils.SrtSyntaxError as error:
+        raise ValueError(_srt_error_message(error)) from None
+    return [(cue["index"], cue["start_ms"], cue["end_ms"], cue["text"]) for cue in cues]
 
 
 def _escape_text(text):

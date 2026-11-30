@@ -4,6 +4,10 @@ All notable changes to VietSub Studio are documented here.
 
 ## [Unreleased]
 
+### Phụ đề
+
+- Trình sửa SRT, lồng tiếng TTS và bộ ghi phụ đề ASS dùng chung một bộ đọc SRT. File mà trình sửa nhận (ví dụ mốc giờ 1 chữ số) nay cũng được TTS và render nhận; file hỏng (thiếu dòng trống giữa hai câu, ký tự điều khiển) bị cả ba từ chối với cùng một quy tắc.
+
 ### Bảo mật
 
 - Trình duyệt tự động hoá không còn mở cổng DevTools cố định `9222` kèm `--remote-allow-origins=*`: trình duyệt tự chọn một cổng loopback ngẫu nhiên, app đọc lại cổng đó từ profile riêng, và lớp kiểm tra Origin của Chrome được giữ nguyên.
