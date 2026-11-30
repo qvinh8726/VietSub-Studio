@@ -386,3 +386,30 @@ Nhánh PR: `upgrade/v3-phase3`, xếp chồng lên `upgrade/v3-phase2`. Giai đo
 - Kiểm chứng bằng trình duyệt thật: bấm nút tạo được gói và hiện đường dẫn; không có lỗi console. Cũng xác nhận lại nhãn phiên bản chỉ ghi `v2.1.0` khi kiểm tra cập nhật thất bại.
 - 982 test Python đạt (bỏ qua 7), 229 test Node đạt; cổng lint và pyright đạt.
 - **[CHƯA KIỂM CHỨNG]** việc mở Explorer trỏ tới file sau khi tạo (trong lần thử tôi thay `explorer.exe` bằng lệnh vô hại để không bật cửa sổ trên máy).
+
+### Tổng kết Giai đoạn 3
+
+Giai đoạn 3 của kế hoạch rất rộng. **Phần lớn chưa làm.** Tôi chỉ làm ba mục kiểm chứng được trọn vẹn trên máy này; bảng dưới ghi đúng thực trạng.
+
+| Mục của kế hoạch | Kết quả |
+|---|---|
+| Protocol và registry cho provider (nguồn, OCR, ASR, dịch, TTS, đăng) | **Chưa làm** |
+| Preset nhà cung cấp dịch thành file dữ liệu | **Chưa làm** |
+| OCR worker thường trú | **Chưa làm** (cần VideOCR thật để thiết kế và thử) |
+| `AsrProvider` cục bộ (kiểu Whisper) | **Chưa làm** |
+| Dịch song song, giới hạn tốc độ, cache, ngữ cảnh, ước tính chi phí | **Chưa làm** |
+| Tham số hoá ngôn ngữ đích | **Chưa làm** |
+| Xuất SRT, VTT, ASS, song ngữ | Một phần: WebVTT và SRT song ngữ. ASS độc lập chưa có |
+| Hậu kỳ: tách, gộp, giãn theo tốc độ đọc, xem diff, áp dụng từng phần | Một phần: tách và gộp (chỉ API), giãn theo tốc độ đọc và dời mốc (API + giao diện). Xem diff và áp dụng từng phần chưa có |
+| TTS tiếng Việt chính thức, chia lô file dài | **Chưa làm** |
+| Publish Hub bền hơn | **Chưa làm** |
+| Hàng đợi có tìm kiếm, lọc; player; xem phóng to | **Chưa làm** |
+| Trình sửa SRT ảo hoá, cảnh báo CPS, undo/redo, dịch từng dòng, song ngữ | Một phần: kiểm tra dễ đọc theo yêu cầu, dời mốc hàng loạt. Phần còn lại chưa có |
+| i18n vi/en, cỡ giao diện, hộp xác nhận chuẩn, toast lỗi giữ lại, phím tắt | **Chưa làm** |
+| Công tắc kiểm tra cập nhật | Xong |
+| Xuất gói chẩn đoán | Xong |
+
+Ghi chú cho người làm tiếp mục tìm kiếm và lọc hàng đợi: phần chọn và xoá hàng loạt (`setQueueSelection`, `updateBulkControls`) hiện tính trên toàn bộ hàng đợi. Khi thêm bộ lọc, việc chọn phải được giới hạn trong các job đang hiển thị, nếu không người dùng có thể xoá job mà họ không nhìn thấy. Tôi không làm mục này vội vì nó đụng tới luồng xoá file.
+
+- Kiểm chứng trên cây cuối của giai đoạn: 982 test Python đạt trên cả Python 3.12 và 3.14 (bỏ qua 7), 229 test Node đạt; cổng lint và pyright đạt; 2 test Playwright trên DOM thật và 5 script QA giao diện đạt. Ba luồng mới (công cụ SRT, công tắc cập nhật, gói chẩn đoán) đều được chạy thật trong Chromium với Flask thật.
+- Các mục **[CHƯA KIỂM CHỨNG]**: bảng nổi "Công cụ" và hai mục Thiết lập mới trong cửa sổ WebView2 thật; mở Explorer sau khi xuất gói chẩn đoán; bản EXE đóng gói của cây này (chờ job `package-smoke` của CI).
