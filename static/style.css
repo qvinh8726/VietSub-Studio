@@ -946,9 +946,6 @@ html[data-motion="on"] .uploader-job[data-status="running"], html[data-motion="o
     /* Narrow and short window: drop secondary hints (the ? tooltip and placeholder still explain the field) */
     .source-fields .field-label small, .source-fields .help-inline-row > span:first-child { display: none; }
     .source-fields .help-inline-row { justify-content: flex-end; margin-top: 2px; }
-    .source-fields .field-label { white-space: nowrap; }
-    .source-fields .field-label > span { overflow: hidden; text-overflow: ellipsis; }
-    .source-sidebar .inline-fields { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
     .local-source-copy span { display: none; }
 }
 @media (max-width: 1200px) {
@@ -1012,8 +1009,11 @@ html[data-motion="on"] .uploader-job[data-status="running"], html[data-motion="o
     #url-input { height: 46px; min-height: 46px; }
     .source-fields .help-inline-row > span:first-child { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
     .project-field, .source-details { margin-top: 6px; }
-    .source-fields .field { margin-bottom: 6px; }
-    .source-sidebar .inline-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .source-fields .field { margin-bottom: 4px; }
+    /* Two half-width columns clip "Tiếng Trung" / "Chưa chuẩn bị"; use one row per field with the label beside its control */
+    .source-sidebar .inline-fields { grid-template-columns: minmax(0, 1fr); gap: 0; }
+    .source-sidebar .inline-fields .field { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 8px; }
+    .source-sidebar .inline-fields .field-label { margin-bottom: 0; white-space: nowrap; }
     .staging-header { min-height: 40px; padding: 3px 2px 6px; }
     .staging-header p { display: none; }
     .editor-footer .project-status { display: none; }
@@ -1029,6 +1029,13 @@ html[data-motion="on"] .uploader-job[data-status="running"], html[data-motion="o
     /* Workspace 3 Queue visibility guarantee at 1280x720: NO 32% cap! */
     .uploader-stage-project { flex: 0 1 188px; min-height: 146px; max-height: 196px; }
     .uploader-stage .uploader-publish-queue { flex: 1 1 244px; min-height: 230px; max-height: none; }
+}
+@media (max-height: 760px) and (max-width: 1100px) {
+    /* A 200px sidebar cannot hold label and control on one row; stack them at full width */
+    .source-sidebar .inline-fields .field:first-child { display: block; }
+    .source-sidebar .inline-fields .field:first-child .field-label { margin-bottom: 4px; }
+    .field-label[for="url-input"] > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+    .project-field, .source-details { margin-top: 4px; }
 }
 @media (max-height: 580px) {
     .source-sidebar { overflow-y: auto; }
