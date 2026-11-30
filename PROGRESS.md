@@ -281,3 +281,10 @@ Nhánh PR: `upgrade/v3-phase2`, xếp chồng lên `upgrade/v3-phase1`. Nguyên 
 - `app.py`: 9.169 → 8.638 dòng (so với 9.348 dòng ở v2.1.0).
 - Chưa tách được ở task này: phần điều phối có trạng thái (`run_videocr`, `execute_videocr_command`, `transcode_videocr_chunk`, `translate_srt_via_api`, `translate_api_chunk`, `translate_srt_via_gemini_edge`, `translate_gemini_chunk`). Chúng gọi `log_to_app`, `check_cancel_requested`, sổ đăng ký tiến trình và các hàm trình duyệt mà test đang patch trên `app`, nên phải chuyển cùng lúc với việc đổi các test đó sang patch qua context. `vietsub/publish.py` vì vậy vẫn nhận module chủ.
 - Test: mới `tests/test_services_layout.py` (3 test, gồm kiểm tra quy tắc phân tầng: `core` không import tầng trên, `services` không import Flask hay desktop). 913 test Python đạt (bỏ qua 7), 228 test Node đạt, cổng lint đạt.
+
+### GĐ2 Task 9 (phần 1) — Lõi Job Engine: `JobStore` (SQLite WAL) và `ResourceLocks`
+
+- Mới: `vietsub/core/jobstore.py`. Một mô hình `Job → Step` cho mọi loại job (`vietsub`, `editor`, `upload`), lưu trên SQLite ở chế độ WAL, an toàn đa luồng, mỗi thao tác là một transaction. Có `canonical_state` ánh xạ trạng thái riêng của từng loại về 5 trạng thái chung, `fail_unfinished` để đánh dấu job dở dang sau khi khởi động lại, bảng `meta` cho mốc di chuyển dữ liệu, và từ chối mở file do phiên bản mới hơn ghi.
+- Mới: `vietsub/core/resources.py`. `ResourceLocks` khoá theo nhóm tài nguyên (`gpu`, `cpu`, `network`) với sức chứa từng nhóm; luôn lấy khoá theo thứ tự tên nên không thể deadlock; hỗ trợ timeout và huỷ.
+- Test: mới `tests/test_core_jobstore.py` (9 test). 922 test Python đạt (bỏ qua 7), 228 test Node đạt, cổng lint đạt.
+- **Chưa làm** (phần 2): nối `EditorJobs` vào `JobStore` để lịch sử Auto Edit không mất khi tắt app; chuyển hàng đợi VietSub và `UploadQueue` từ JSON sang `JobStore` kèm tự di chuyển dữ liệu; dùng `ResourceLocks` thay các lock thủ công. Ba hệ thống job hiện vẫn chạy như cũ.
