@@ -18,6 +18,7 @@ from flask import Blueprint, jsonify, request, send_file
 
 from vietsub import glossary as translation_glossary
 from vietsub import manifest, publish, redaction, srt_utils, storage
+from vietsub.core.context import AppContext
 from .jobs import EditorJobs, TERMINAL
 from .options import DEFAULTS, FONTS, PRESETS, SUBTITLE_ANIMATIONS, normalize
 from . import renderer, runtime
@@ -54,24 +55,24 @@ def _png(data):
 
 
 class EditorAPI:
-    def __init__(self, app_runtime):
-        self.app = app_runtime
+    def __init__(self, context: AppContext):
+        self.ctx = context
         self.jobs = EditorJobs()
         self.blueprint = Blueprint("editor", __name__)
         self._routes()
 
     def config(self):
-        return self.app.load_app_config()
+        return self.ctx.load_config()
 
     def _project(self, job_id, *, require_ready=False):
-        job, result = self.app.project_for_job(job_id)
+        job, result = self.ctx.project_for_job(job_id)
         if require_ready:
             if (job.get("status") != "success" or not job.get("result_ready")
-                    or job_id in {self.app.current_job_id, self.app.prefetch_job_id}):
+                    or job_id in {self.ctx.current_job_id, self.ctx.prefetch_job_id}):
                 raise RuntimeError("Chỉ Auto Edit dự án VietSub đã hoàn tất và không còn xử lý.")
-            self.app.validate_project_result(result)
+            self.ctx.validate_project_result(result)
         value = manifest.snapshot(result, video_id=job.get("video_id") or "", source_url=job.get("source_url") or "",
-                                  status=job.get("status") or "error", geometry_fallback=self.app.project_geometry_fallback(job))
+                                  status=job.get("status") or "error", geometry_fallback=self.ctx.project_geometry_fallback(job))
         if require_ready:
             for key in ("video", "translated_srt"):
                 if not value["assets"][key] or not storage.safe_regular(value["assets"][key]):
@@ -95,7 +96,7 @@ class EditorAPI:
         path = task.get("output_path") or ""
         if task.get("status") == "success" and path and storage.safe_regular(path):
             text = f"editor|{task['id']}|{path}".encode("utf-8")
-            signature = hmac.new(self.app.API_TOKEN.encode("ascii"), text, hashlib.sha256).hexdigest()
+            signature = hmac.new(self.ctx.api_token.encode("ascii"), text, hashlib.sha256).hexdigest()
             task["output_url"] = f"/api/editor/jobs/{task['id']}/output?signature={signature}"
         else:
             task["output_url"] = ""
@@ -110,7 +111,7 @@ class EditorAPI:
             message = values.get("message")
             if message and message != last_message:
                 level = "error" if values.get("level") in {"error", "warning"} else "system"
-                self.app.log_to_app(f"[Auto Edit {identifier[:8]}] {message}", level)
+                self.ctx.log(f"[Auto Edit {identifier[:8]}] {message}", level)
                 last_message = message
         return report
 
@@ -153,7 +154,7 @@ class EditorAPI:
                 storage.delete_inventory({path: inventory[path] for path in stale})
             except (OSError, ValueError):
                 pass  # A cache cleanup failure must not invalidate a committed result.
-        self.app.log_to_app(f"[Auto Edit] {task['action']}: {state}" + (f" · {task.get('error')}" if state == "error" else ""),
+        self.ctx.log(f"[Auto Edit] {task['action']}: {state}" + (f" · {task.get('error')}" if state == "error" else ""),
                             "error" if state == "error" else "system")
 
     def _restored_task(self, job_id, result, value):
@@ -235,9 +236,9 @@ class EditorAPI:
     def _srt_lock_reason(self, job_id, translated_srt):
         if self.jobs.active(job_id):
             return "Không thể sửa phụ đề trong khi Auto Edit đang chạy tác vụ cho dự án này."
-        if job_id in {self.app.current_job_id, self.app.prefetch_job_id}:
+        if job_id in {self.ctx.current_job_id, self.ctx.prefetch_job_id}:
             return "Không thể sửa phụ đề trong khi VietSub đang xử lý dự án này."
-        uploader = getattr(self.app, "uploader_api", None)
+        uploader = self.ctx.uploader_api
         if uploader is not None:
             protected = {storage.canonical(path) for path in uploader.protected_paths() if path}
             if storage.canonical(translated_srt) in protected:
@@ -256,9 +257,9 @@ class EditorAPI:
         return enriched, bool(raw_cues)
 
     def _check_admission_open(self):
-        if self.app.shutdown_event.is_set():
+        if self.ctx.shutdown_event.is_set():
             raise RuntimeError("App đang đóng.")
-        update_lock = getattr(self.app, "update_install_lock", None)
+        update_lock = self.ctx.update_install_lock
         if update_lock is not None and update_lock.locked():
             raise RuntimeError("App đang chuẩn bị cài đặt bản cập nhật; hãy thử lại sau.")
 
@@ -304,7 +305,7 @@ class EditorAPI:
         return saved_cues
 
     def _prune_global_previews(self, keep_output_path=""):
-        directory = Path(self.app.CONFIG_DIR) / "editor-previews"
+        directory = Path(self.ctx.config_dir) / "editor-previews"
         try:
             manifest._safe_path(str(directory))
             if not directory.is_dir():
@@ -342,7 +343,7 @@ class EditorAPI:
         checked_runtime_python = None
         for _attempt in range(2):
             runtime_probe_python = None
-            with self.app.operation_admission_lock, self.app.queue_state_lock, manifest.LOCK:
+            with self.ctx.operation_admission_lock, self.ctx.queue_state_lock, manifest.LOCK:
                 self._check_admission_open()
                 _, result, value = self._project(job_id, require_ready=True)
                 if allow_preset_watermark and isinstance(submitted_options, dict):
@@ -359,7 +360,7 @@ class EditorAPI:
                 options = self._options(value, submitted_options if submitted_options is not None else {})
                 if action == "tts" and not options["tts_voice"].strip():
                     raise ValueError("Hãy chọn giọng TTS trước khi tạo audio.")
-                ffmpeg, ffprobe = self.app.resolve_ffmpeg_executable(), self.app.resolve_ffprobe_executable()
+                ffmpeg, ffprobe = self.ctx.ffmpeg(), self.ctx.ffprobe()
                 if not ffmpeg or not ffprobe:
                     raise RuntimeError("Auto Edit cần FFmpeg và FFprobe trong PATH.")
                 config = self.config()
@@ -380,7 +381,7 @@ class EditorAPI:
                     def execute(identifier, cancel, update):
                         return renderer.execute(
                             identifier, task_project, options, action, ffmpeg=ffmpeg, ffprobe=ffprobe,
-                            fonts_dir=os.path.join(self.app.RESOURCE_DIR, "static", "fonts"),
+                            fonts_dir=os.path.join(self.ctx.resource_dir, "static", "fonts"),
                             cancel=cancel, update=self._progress_update(identifier, update),
                             runtime_python=config.get("editor_runtime_python"),
                             capcut_config={
@@ -419,7 +420,7 @@ class EditorAPI:
         import inspect
 
         deadline = time.monotonic() + float(deadline_seconds)
-        api_fn = self.app.call_openai_compatible_api
+        api_fn = self.ctx.call_translation_api
         try:
             sig = inspect.signature(api_fn)
             accepts_timeout = "timeout" in sig.parameters or any(
@@ -440,7 +441,7 @@ class EditorAPI:
             def remember_response(resp):
                 state["response"] = resp
                 if state["aborted"]:
-                    self.app.close_quietly(resp)
+                    self.ctx.close_quietly(resp)
 
             call_kwargs = {"max_tokens": 512, "stream": False, "response_hook": remember_response}
             if accepts_timeout:
@@ -456,16 +457,16 @@ class EditorAPI:
 
             Thread(target=worker, name="editor-suggest-hooks", daemon=True).start()
             while not done.wait(0.25):
-                if self.app.shutdown_event.is_set() or time.monotonic() >= deadline:
+                if self.ctx.shutdown_event.is_set() or time.monotonic() >= deadline:
                     state["aborted"] = True
-                    self.app.close_in_background(state["response"])
-                    if self.app.shutdown_event.is_set():
+                    self.ctx.close_in_background(state["response"])
+                    if self.ctx.shutdown_event.is_set():
                         raise RuntimeError("Ứng dụng đang đóng; đã huỷ gợi ý Hook AI.")
                     raise TimeoutError("Gợi ý Hook AI quá thời gian chờ (60 giây).")
             if "error" not in outcome:
                 return outcome.get("value")
             err = outcome["error"]
-            retryable = isinstance(err, self.app.TranslationApiError) and (
+            retryable = isinstance(err, self.ctx.translation_api_error) and (
                 getattr(err, "retryable", False)
                 or getattr(err, "status_code", None) in {429, 500, 502, 503, 504}
                 or any(code in str(err) for code in ("429", "500", "502", "503", "504", "timed out", "timeout"))
@@ -473,7 +474,7 @@ class EditorAPI:
             if attempt + 1 < max_attempts and retryable and (deadline - time.monotonic()) > 6.0:
                 backoff_end = time.monotonic() + 1.2
                 while time.monotonic() < backoff_end:
-                    if self.app.shutdown_event.is_set():
+                    if self.ctx.shutdown_event.is_set():
                         raise RuntimeError("Ứng dụng đang đóng; đã huỷ gợi ý Hook AI.")
                     time.sleep(0.1)
                 continue
@@ -499,7 +500,7 @@ class EditorAPI:
         @bp.get("/api/editor/capabilities")
         def capabilities():
             config = self.config()
-            ffmpeg, ffprobe = self.app.resolve_ffmpeg_executable(), self.app.resolve_ffprobe_executable()
+            ffmpeg, ffprobe = self.ctx.ffmpeg(), self.ctx.ffprobe()
             return jsonify({"ffmpeg": bool(ffmpeg), "ffprobe": bool(ffprobe),
                             "encoders": renderer.detect_encoders(ffmpeg),
                             "optional": runtime.availability(config.get("editor_runtime_python")),
@@ -518,8 +519,8 @@ class EditorAPI:
             data = self._body(("python_path", "model_dir", "model_filename", "capcut_compat"))
             if not data:
                 raise ValueError("Chưa có thiết lập runtime để lưu.")
-            with self.app.config_write_lock:
-                config = self.app.load_app_config(strict=True)
+            with self.ctx.config_write_lock:
+                config = self.ctx.load_config(strict=True)
                 if "python_path" in data:
                     if not isinstance(data["python_path"], str):
                         raise ValueError("Runtime path phải là chuỗi.")
@@ -539,14 +540,14 @@ class EditorAPI:
                     if type(data["capcut_compat"]) is not bool:
                         raise ValueError("Tuỳ chọn CapCut phải là boolean.")
                     config["editor_capcut_compat"] = data["capcut_compat"]
-                self.app.save_app_config(config)
+                self.ctx.save_config(config)
             return jsonify({"optional": runtime.availability(config.get("editor_runtime_python")),
                             "runtime_python": config.get("editor_runtime_python") or "",
                             "capcut_compat": config.get("editor_capcut_compat") is True})
 
         @bp.route("/api/editor/projects/<job_id>", methods=["GET", "POST"])
         def project_options(job_id):
-            with self.app.operation_admission_lock, self.app.queue_state_lock, manifest.LOCK:
+            with self.ctx.operation_admission_lock, self.ctx.queue_state_lock, manifest.LOCK:
                 job, result, value = self._project(job_id)
                 if request.method == "POST":
                     if self.jobs.active(job_id):
@@ -555,7 +556,7 @@ class EditorAPI:
                     value["editor_options"] = self._options(value, data["options"])
                     manifest.write_atomic(manifest.path_for(result), value)
                 task = self._restored_task(job_id, result, value)
-                return jsonify({"snapshot": self.app.project_handoff_payload(job, result, value, "editor"),
+                return jsonify({"snapshot": self.ctx.project_handoff_payload(job, result, value, "editor"),
                                 "options": self._options(value),
                                 "last_render": self._last_render(job_id, result, value),
                                 "active_task": self._signed(task) if task else None})
@@ -564,7 +565,7 @@ class EditorAPI:
         def project_srt(job_id):
             if request.method == "PUT":
                 data = self._body(("cues",), ("cues",))
-            with self.app.operation_admission_lock, self.app.queue_state_lock, manifest.LOCK:
+            with self.ctx.operation_admission_lock, self.ctx.queue_state_lock, manifest.LOCK:
                 _, result, value = self._project(job_id)
                 translated_srt, raw_srt = self._srt_paths(result, value)
                 lock_reason = self._srt_lock_reason(job_id, translated_srt)
@@ -589,7 +590,7 @@ class EditorAPI:
                 )
                 enriched, has_raw = self._attach_raw(saved, raw_srt)
                 has_backup = storage.safe_regular(srt_utils.backup_path_for(translated_srt))
-                self.app.log_to_app(f"[Auto Edit] Đã lưu phụ đề SRT thủ công ({len(saved)} câu) cho {value['project_name']}.")
+                self.ctx.log(f"[Auto Edit] Đã lưu phụ đề SRT thủ công ({len(saved)} câu) cho {value['project_name']}.")
                 return jsonify({
                     "job_id": job_id,
                     "cues": enriched,
@@ -609,10 +610,10 @@ class EditorAPI:
                 raise ValueError("Tham số save phải là boolean.")
             glossary_id = data.get("glossary_id")
             if glossary_id:
-                profile = translation_glossary.get_glossary(self.app.CONFIG_DIR, glossary_id)
+                profile = translation_glossary.get_glossary(self.ctx.config_dir, glossary_id)
             else:
-                profile = translation_glossary.get_active_glossary(self.app.CONFIG_DIR)
-            with self.app.operation_admission_lock, self.app.queue_state_lock, manifest.LOCK:
+                profile = translation_glossary.get_active_glossary(self.ctx.config_dir)
+            with self.ctx.operation_admission_lock, self.ctx.queue_state_lock, manifest.LOCK:
                 _, result, value = self._project(job_id)
                 translated_srt, raw_srt = self._srt_paths(result, value)
                 if "cues" in data and data["cues"] is not None:
@@ -643,7 +644,7 @@ class EditorAPI:
         @bp.post("/api/editor/projects/<job_id>/srt/restore-backup")
         def restore_srt_backup_route(job_id):
             self._body(())
-            with self.app.operation_admission_lock, self.app.queue_state_lock, manifest.LOCK:
+            with self.ctx.operation_admission_lock, self.ctx.queue_state_lock, manifest.LOCK:
                 _, result, value = self._project(job_id)
                 translated_srt, raw_srt = self._srt_paths(result, value)
                 lock_reason = self._srt_lock_reason(job_id, translated_srt)
@@ -658,7 +659,7 @@ class EditorAPI:
                     raise KeyError(str(error)) from error
                 enriched, has_raw = self._attach_raw(restored, raw_srt)
                 has_backup = storage.safe_regular(srt_utils.backup_path_for(translated_srt))
-                self.app.log_to_app(f"[Auto Edit] Đã hoàn tác phụ đề SRT từ bản sao lưu .bak cho {value['project_name']}.")
+                self.ctx.log(f"[Auto Edit] Đã hoàn tác phụ đề SRT từ bản sao lưu .bak cho {value['project_name']}.")
                 return jsonify({
                     "job_id": job_id,
                     "cues": enriched,
@@ -677,7 +678,7 @@ class EditorAPI:
                 raise ValueError("Hãy chọn ảnh PNG.")
             data = image.stream.read(8 * 1024 * 1024 + 1)
             _png(data)
-            with self.app.operation_admission_lock, self.app.queue_state_lock, manifest.LOCK:
+            with self.ctx.operation_admission_lock, self.ctx.queue_state_lock, manifest.LOCK:
                 _, result, value = self._project(job_id, require_ready=True)
                 if self.jobs.active(job_id):
                     raise RuntimeError("Hãy chờ Auto Edit xong trước khi thay watermark.")
@@ -698,7 +699,7 @@ class EditorAPI:
             max_chars = data.get("max_chars", publish.DEFAULT_HOOK_MAX_CHARS)
             if isinstance(max_chars, bool) or not isinstance(max_chars, int) or not 20 <= max_chars <= 100:
                 raise ValueError("max_chars phải là số nguyên từ 20 đến 100.")
-            with self.app.operation_admission_lock, self.app.queue_state_lock, manifest.LOCK:
+            with self.ctx.operation_admission_lock, self.ctx.queue_state_lock, manifest.LOCK:
                 self._check_admission_open()
                 job, result, value = self._project(job_id)
                 translated_srt, _ = self._srt_paths(result, value)
@@ -710,18 +711,18 @@ class EditorAPI:
             if pinned_preset_id:
                 try:
                     from vietsub import channel_presets as preset_store
-                    preset = preset_store.get_active_preset(self.app.CONFIG_DIR, override_id=pinned_preset_id)
+                    preset = preset_store.get_active_preset(self.ctx.config_dir, override_id=pinned_preset_id)
                     if preset is not None:
-                        override_glossary_id = preset_store.resolve_preset(self.app.CONFIG_DIR, preset)["glossary_id"]
+                        override_glossary_id = preset_store.resolve_preset(self.ctx.config_dir, preset)["glossary_id"]
                 except Exception:
                     override_glossary_id = None
             try:
                 runtime_config = (
-                    self.app.get_translation_runtime_config(require_ready=True, glossary_id=override_glossary_id)
-                    if override_glossary_id else self.app.get_translation_runtime_config(require_ready=True)
+                    self.ctx.translation_runtime_config(require_ready=True, glossary_id=override_glossary_id)
+                    if override_glossary_id else self.ctx.translation_runtime_config(require_ready=True)
                 )
             except TypeError:
-                runtime_config = self.app.get_translation_runtime_config(require_ready=True)
+                runtime_config = self.ctx.translation_runtime_config(require_ready=True)
             if runtime_config.get("provider") == "notebook":
                 raise ValueError(
                     "Gợi ý Hook AI nhanh hiện chỉ hỗ trợ bộ dịch API (DeepSeek / OpenRouter / OpenAI-compatible). "
@@ -742,7 +743,7 @@ class EditorAPI:
                 raw_response = self._run_hook_api_call(runtime_config, messages, deadline_seconds=60.0)
             except TimeoutError as error:
                 return jsonify({"error": redaction.redact_error(error)}), 504
-            except self.app.TranslationApiError as error:
+            except self.ctx.translation_api_error as error:
                 return jsonify({"error": redaction.redact_error(error)}), 502
             try:
                 hooks = publish.parse_hooks_response(raw_response, max_chars=max_chars)
@@ -803,8 +804,8 @@ class EditorAPI:
                 return jsonify({"voices": catalog_voices(language), "warnings": [
                     "Danh sách giọng CapCut là catalog offline; không xác nhận quyền dùng giọng hoặc dịch vụ live."]})
             config = self.config()
-            service = create_tts_service(self.app.resolve_ffmpeg_executable() or "", self.app.resolve_ffprobe_executable() or "",
-                                         os.path.join(self.app.CONFIG_DIR, "editor-tts-cache"),
+            service = create_tts_service(self.ctx.ffmpeg() or "", self.ctx.ffprobe() or "",
+                                         os.path.join(self.ctx.config_dir, "editor-tts-cache"),
                                          runtime_python=config.get("editor_runtime_python"), config=config)
             return jsonify({"voices": service.voices(provider=provider, language=language), "warnings": []})
 
@@ -818,20 +819,20 @@ class EditorAPI:
                                  "tts_speed": data.get("speed", 1), "tts_pitch": data.get("pitch", 0),
                                  "tts_fallback": data.get("allow_fallback", True)})
             config = self.config()
-            ffmpeg, ffprobe = self.app.resolve_ffmpeg_executable(), self.app.resolve_ffprobe_executable()
+            ffmpeg, ffprobe = self.ctx.ffmpeg(), self.ctx.ffprobe()
             if not ffmpeg or not ffprobe:
                 raise RuntimeError("Nghe thử cần FFmpeg/FFprobe để xử lý tốc độ và cao độ.")
             def execute(identifier, cancel, update):
                 from .providers import service as create_tts_service
-                output = Path(self.app.CONFIG_DIR) / "editor-previews" / f"{identifier}.wav"
+                output = Path(self.ctx.config_dir) / "editor-previews" / f"{identifier}.wav"
                 output.parent.mkdir(parents=True, exist_ok=True)
-                service = create_tts_service(ffmpeg, ffprobe, os.path.join(self.app.CONFIG_DIR, "editor-tts-cache"),
+                service = create_tts_service(ffmpeg, ffprobe, os.path.join(self.ctx.config_dir, "editor-tts-cache"),
                                              runtime_python=config.get("editor_runtime_python"), cancel=cancel, config=config,
                                              progress=renderer.tts_progress(self._progress_update(identifier, update)))
                 result = service.preview(text, options["tts_voice"], str(output), provider=options["tts_provider"],
                                              speed=options["tts_speed"], pitch=options["tts_pitch"], allow_fallback=options["tts_fallback"])
                 return {"output_path": str(output), "output_kind": "audio", "warnings": result.get("warnings", [])}
-            with self.app.operation_admission_lock:
+            with self.ctx.operation_admission_lock:
                 self._check_admission_open()
                 task = self.jobs.submit(
                     "", "tts_preview", execute,
@@ -840,7 +841,7 @@ class EditorAPI:
             return jsonify(self._signed(task)), 202
 
 
-def register(app_runtime):
-    adapter = EditorAPI(app_runtime)
-    app_runtime.app.register_blueprint(adapter.blueprint)
+def register(context: AppContext):
+    adapter = EditorAPI(context)
+    context.flask_app.register_blueprint(adapter.blueprint)
     return adapter

@@ -210,7 +210,7 @@ Nhánh PR: `upgrade/v3-phase2`, xếp chồng lên `upgrade/v3-phase1`. Nguyên 
 | 1 | `vietsub/core/fsio.py`: một cài đặt duy nhất cho ghi file atomic | Xong |
 | 2 | Hợp nhất 4 bộ parse SRT về `srt_utils` (giữ cờ `allow_empty`) | Xong |
 | 3 | Chuyển `manifest`, `storage`, `redaction`, `srt_utils` vào `vietsub/core/` | Xong |
-| 4 | `AppContext`: `EditorAPI`, `UploaderAPI` không còn nhận module `app`; bỏ `globals().get` | Chưa làm |
+| 4 | `AppContext`: `EditorAPI`, `UploaderAPI` không còn nhận module `app`; bỏ `globals().get` | Xong |
 | 5 | `vietsub/desktop/`: `platform_win`, `SecretStore`, token qua `js_api`, updater | Chưa làm |
 | 6 | `vietsub/services/`: tách OCR và dịch khỏi `app.py` | Chưa làm |
 | 7 | Tách các hàm hạng F theo pha; `options.normalize` theo schema khai báo | Chưa làm |
@@ -247,3 +247,12 @@ Nhánh PR: `upgrade/v3-phase2`, xếp chồng lên `upgrade/v3-phase1`. Nguyên 
 - Baseline lint được ghi lại theo đường dẫn mới; số phát hiện không đổi (6 của Ruff, 1 của Bandit chỉ đổi đường dẫn).
 - Test: 896 test Python đạt (bỏ qua 6), 224 test Node đạt, cổng lint đạt.
 - **[CHƯA KIỂM CHỨNG]** bản đóng gói PyInstaller với các bí danh module này (sẽ kiểm ở cuối giai đoạn bằng một lần build thật).
+
+### GĐ2 Task 4 — `AppContext` thay cho việc truyền module `app`
+
+- Mới: `vietsub/core/context.py` với Protocol `AppContext` (39 thành viên: đường dẫn và token, các khoá và sự kiện điều phối, log, bộ dò FFmpeg/FFprobe/trình duyệt, cấu hình và bí mật, truy cập project, backend dịch, hai API bạn) và `LateBoundContext`, lớp tra cứu từng thành viên trong một namespace mỗi lần đọc.
+- `app.py` dựng `APP_CONTEXT` từ danh sách cặp tường minh (thành viên của context, tên trong module). `EditorAPI` và `UploaderAPI` chỉ nhận context này: 126 chỗ `self.app.X` đổi thành `self.ctx.<thành viên>`. Tên ngoài danh sách thì không truy cập được, nên bề mặt phụ thuộc của hai API nay nhìn thấy được ở một chỗ.
+- Tra cứu muộn giữ được hành vi cũ: giá trị bị test patch trên `app` (token, hàm log, bộ dò FFmpeg…) vẫn được hai API nhìn thấy ở lần đọc kế tiếp.
+- Bỏ cả 12 chỗ `globals().get("editor_api" | "uploader_api")`: hai biến này được khai báo sớm bằng `None` và gán ở cuối module.
+- Còn lại: `vietsub/publish.py` (`request_notebook`) vẫn nhận module chủ vì dùng khoảng 15 hàm tự động hoá Gemini của `app.py`. Hai API gọi nó qua một thành viên context (`request_notebook`); phần này sẽ gỡ khi tách dịch vụ dịch ở Task 6. `job engine` và `provider registry` sẽ thêm vào context khi có (Task 9 và Giai đoạn 3).
+- Test: mới `tests/test_core_context.py` (5 test). 901 test Python đạt (bỏ qua 6), 224 test Node đạt, cổng lint đạt.

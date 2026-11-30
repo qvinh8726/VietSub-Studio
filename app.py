@@ -36,6 +36,7 @@ from vietsub import manifest as project_manifest
 from vietsub import srt_utils
 from vietsub import updater as app_updater
 from vietsub.core import fsio
+from vietsub.core.context import LateBoundContext
 from vietsub.sources import browser as browser_source
 from vietsub.sources import browser_capture
 from vietsub.sources import cookies as cookie_utils
@@ -287,6 +288,9 @@ queue_persistence_enabled = False
 queue_revision = 0
 update_cache_lock = Lock()
 update_install_lock = Lock()
+# Feature APIs, registered at the end of this module; None until then.
+editor_api = None
+uploader_api = None
 operation_admission_lock = Lock()
 shutdown_event = Event()
 pipeline_state_lock = Lock()
@@ -944,10 +948,10 @@ def request_app_shutdown():
     shutdown_event.set()
     cancel_event.set()
     prefetch_cancel_event.set()
-    adapter = globals().get("editor_api")
+    adapter = editor_api
     if adapter:
         adapter.jobs.shutdown()
-    upload = globals().get("uploader_api")
+    upload = uploader_api
     if upload:
         upload.shutdown()
     with active_process_lock:
@@ -6012,8 +6016,8 @@ def pipeline_protected_paths():
 
 
 def editor_uses_job(job_id):
-    adapter = globals().get("editor_api")
-    upload = globals().get("uploader_api")
+    adapter = editor_api
+    upload = uploader_api
     return bool(
         (adapter and adapter.jobs.active(job_id))
         or (upload and upload.active(job_id))
@@ -6022,9 +6026,9 @@ def editor_uses_job(job_id):
 
 
 def editor_protected_paths():
-    adapter = globals().get("editor_api")
+    adapter = editor_api
     paths = adapter.jobs.protected_paths() if adapter else set()
-    upload = globals().get("uploader_api")
+    upload = uploader_api
     return paths | (upload.protected_paths() if upload else set()) | pipeline_protected_paths()
 
 
@@ -6900,7 +6904,7 @@ def generate_publish_pack(project, translation_config):
     prompt = publish.build_prompt(read_text_file(project["translated_srt"]), project["project_name"])
     check_cancel_requested()
     if translation_config["provider"] == "notebook":
-        response = publish.request_notebook(sys.modules[__name__], translation_config, prompt)
+        response = request_notebook_completion(translation_config, prompt)
     else:
         response = request_translation_completion(translation_config, [
             {"role": "system", "content": "Bạn là biên tập viên video tiếng Việt. Chỉ trả về JSON hợp lệ."},
@@ -6995,7 +6999,7 @@ def maybe_trigger_auto_pipeline(job_id, *, pre_reserved=False):
         config = load_app_config()
         if config.get("auto_edit_after_translate") is not True:
             return None
-        editor = globals().get("editor_api")
+        editor = editor_api
         if editor is None:
             return None
 
@@ -7025,7 +7029,7 @@ def maybe_trigger_auto_pipeline(job_id, *, pre_reserved=False):
             preset = channel_presets.get_active_preset(CONFIG_DIR, override_id=requested_preset_id or None)
         auto_publish_requested = config.get("auto_queue_publish") is True
 
-        uploader = globals().get("uploader_api")
+        uploader = uploader_api
         uploader_profiles = None
         if uploader is not None:
             try:
@@ -7603,13 +7607,13 @@ def install_update():
         if workflow_lock.locked() or preview_lock.locked() or queue_active:
             update_install_lock.release()
             return jsonify({"error": "Hãy chờ mọi job và preview hiện tại chạy xong rồi cập nhật app."}), 409
-        editor = globals().get("editor_api")
+        editor = editor_api
         if (editor and editor.jobs.any_active()) or pipeline_any_active():
             update_install_lock.release()
             return jsonify({
                 "error": "Auto Edit hoặc Auto Pipeline đang có tác vụ chờ hoặc đang chạy; hãy chờ hoàn tất hoặc huỷ trước khi cập nhật app."
             }), 409
-        uploader = globals().get("uploader_api")
+        uploader = uploader_api
         if uploader and uploader.any_active():
             update_install_lock.release()
             return jsonify({
@@ -8457,7 +8461,7 @@ def handle_glossary_item(glossary_id):
 
 
 def _uploader_profiles_for_presets():
-    uploader = globals().get("uploader_api")
+    uploader = uploader_api
     if uploader is None:
         return None
     try:
@@ -8842,7 +8846,7 @@ def open_folder():
     return jsonify({"error": "Đường dẫn kết quả không còn tồn tại."}), 400
 
 def initialize_uploader_state():
-    adapter = globals().get('uploader_api')
+    adapter = uploader_api
     if adapter:
         try:
             adapter.initialize()
@@ -9075,11 +9079,37 @@ def main():
     return 0
 
 
+def request_notebook_completion(config, prompt):
+    """Ask the user's Gemini Notebook through this module's browser automation."""
+    return publish.request_notebook(sys.modules[__name__], config, prompt)
+
+
+# The feature APIs see the host only through these pairs (AppContext member, name in this
+# module). Members are resolved on every access, so they follow later changes.
+CONTEXT_MEMBERS = (
+    ("config_dir", "CONFIG_DIR"), ("resource_dir", "RESOURCE_DIR"), ("api_token", "API_TOKEN"), ("flask_app", "app"),
+    ("operation_admission_lock", "operation_admission_lock"), ("queue_state_lock", "queue_state_lock"),
+    ("workflow_lock", "workflow_lock"), ("preview_lock", "preview_lock"), ("config_write_lock", "config_write_lock"),
+    ("update_install_lock", "update_install_lock"), ("shutdown_event", "shutdown_event"), ("cancel_event", "cancel_event"),
+    ("workflow_context", "workflow_context"), ("current_job_id", "current_job_id"), ("prefetch_job_id", "prefetch_job_id"),
+    ("log", "log_to_app"), ("ffmpeg", "resolve_ffmpeg_executable"), ("ffprobe", "resolve_ffprobe_executable"),
+    ("browser_executable", "resolve_browser_executable"), ("browser_automation", "browser_automation"),
+    ("load_config", "load_app_config"), ("save_config", "save_app_config"), ("protect_secret", "protect_text_secret"),
+    ("unprotect_secret", "unprotect_config_secret"), ("project_for_job", "project_for_job"), ("project_handoff_payload", "project_handoff_payload"),
+    ("project_geometry_fallback", "project_geometry_fallback"), ("validate_project_result", "validate_project_result"),
+    ("validate_local_mp4", "validate_local_mp4_file"), ("read_text_file", "read_text_file"), ("translation_runtime_config", "get_translation_runtime_config"),
+    ("call_translation_api", "call_openai_compatible_api"), ("request_translation_completion", "request_translation_completion"),
+    ("request_notebook", "request_notebook_completion"), ("translation_api_error", "TranslationApiError"),
+    ("close_quietly", "close_quietly"), ("close_in_background", "close_in_background"), ("editor_api", "editor_api"),
+    ("uploader_api", "uploader_api"),
+)
+APP_CONTEXT = LateBoundContext(globals(), dict(CONTEXT_MEMBERS))
+
 # Editor is a separate queue/blueprint; the import is stdlib/FFmpeg-only.
 from vietsub.editor.api import register as register_editor_api
-editor_api = register_editor_api(sys.modules[__name__])
+editor_api = register_editor_api(APP_CONTEXT)
 from vietsub.uploader.api import register as register_uploader_api
-uploader_api = register_uploader_api(sys.modules[__name__])
+uploader_api = register_uploader_api(APP_CONTEXT)
 
 
 if __name__ == '__main__':
