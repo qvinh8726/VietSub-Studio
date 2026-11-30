@@ -310,7 +310,7 @@ Nhánh PR: `upgrade/v3-phase2`, xếp chồng lên `upgrade/v3-phase1`. Nguyên 
 - Mới: `requirements-test.txt` (ghim `coverage`), `tests/test_quality_gates.py` (3 test giữ cho cấu hình, danh sách module và bước CI khớp nhau).
 - Test: 945 test Python đạt (bỏ qua 7), 228 test Node đạt, cổng lint đạt, pyright 0 lỗi.
 - **Chưa làm:** test hợp đồng bằng fixture HTTP/CDP ghi lại cho `translate_srt_via_gemini_edge` và `download_via_browser_capture`. Fixture loại này phải được ghi từ phiên thật đã đăng nhập Gemini và nền tảng video trên máy của người bảo trì; tôi không tự tạo dữ liệu "ghi lại" giả.
-- **[CHƯA KIỂM CHỨNG]** hai bước CI mới (`coverage report`, `pyright`) trên runner GitHub; sẽ thấy kết quả khi PR Giai đoạn 2 chạy CI.
+- Hai bước CI mới (`coverage report`, `pyright`) đã chạy xanh trên runner GitHub ở PR #26.
 
 ### GĐ2 Task 10 (một phần) — Cache dung lượng đĩa cho hàng đợi
 
@@ -346,7 +346,70 @@ Giai đoạn này **chưa hoàn tất toàn bộ** 11 mục của kế hoạch. 
   - Build EXE portable thật bằng PyInstaller 6.22.3: `--self-check-crypto` đạt; chế độ `--server` chạy được với các bí danh module mới, phục vụ `static/api-token.js`, từ chối gọi API không có token (403), mở được `jobs.sqlite3` và trả lịch sử Auto Edit. Ở chế độ cửa sổ, EXE chỉ nghe trên `127.0.0.1` với cổng ngẫu nhiên, trang trả về có thẻ token rỗng, API không token trả 403.
 - Các mục **[CHƯA KIỂM CHỨNG]** của giai đoạn này:
   1. Trong bản EXE ở chế độ cửa sổ, việc trang nhận token qua cầu nối pywebview chưa quan sát được từ bên ngoài (đã kiểm khi chạy từ mã nguồn với WebView2 thật). Cách kiểm: mở EXE, nếu hàng đợi và Thiết lập tải được thì cầu nối hoạt động.
-  2. Hai bước CI mới (`coverage report`, `pyright`) trên runner GitHub.
+  2. ~~Hai bước CI mới (`coverage report`, `pyright`) trên runner GitHub.~~ Đã kiểm chứng: cả 5 job của PR #26 đều xanh.
   3. Thay đổi hành vi của bộ đọc SRT hợp nhất (Task 2) trên file SRT thật của người dùng, nhất là file do công cụ khác xuất ra.
   4. `jobs.sqlite3` khi chạy từ mã nguồn trong thư mục OneDrive.
   5. Trên máy không phải Windows, app nay từ chối lưu bí mật (Task 5); chưa chạy thử trên macOS hay Linux.
+
+## Giai đoạn 3 — Tính năng nâng cao và giao diện
+
+Nhánh PR: `upgrade/v3-phase3`, xếp chồng lên `upgrade/v3-phase2`. Giai đoạn này rất rộng; tôi làm theo thứ tự các mục kiểm chứng được trên máy này và ghi rõ mục nào chưa làm.
+
+### GĐ3 — Công cụ phụ đề: xuất định dạng khác, kiểm tra dễ đọc, thao tác mốc thời gian
+
+- Mới: `vietsub/core/subtitle_ops.py` (thuần, kiểm tra kiểu strict): `to_webvtt`, `to_bilingual`, `shift`, `split_cue`, `merge_cues`, `reading_speed`, `analyze`, `extend_for_reading_speed`. Không hàm nào sửa dữ liệu đầu vào.
+- Ba route mới trong API Auto Edit:
+  - `POST /api/editor/projects/<job>/srt/export` (`vtt` hoặc `bilingual`): ghi file cạnh file SRT trong thư mục dự án (`clip.vi.vtt`, `clip.vi.bilingual.srt`). Ghi file vào thư mục dự án thay vì tải qua HTTP vì cửa sổ desktop không bật tải file.
+  - `POST .../srt/check`: báo cáo câu khó đọc (đọc quá nhanh, dòng quá dài, quá nhiều dòng, hiện quá ngắn hoặc quá lâu, đè lên câu sau). Ngưỡng mặc định 20 ký tự/giây, 42 ký tự/dòng, 2 dòng, 0,7–7 giây; đổi được qua tham số.
+  - `POST .../srt/transform` (`shift`, `split`, `merge`, `extend`): trả danh sách câu mới, không tự lưu.
+- Giao diện: nút "Công cụ" trong trình sửa SRT mở một bảng nổi gồm Kiểm tra dễ đọc, Giãn câu quá nhanh, Dời tất cả (± ms), Xuất WebVTT, Xuất song ngữ. Bảng nổi không chiếm chiều cao khi đóng và tự đóng khi có thông báo kết quả. (Bản đầu tôi đặt thành một hàng cố định; ảnh chụp ở 1280×720 cho thấy nó đẩy danh sách câu xuống khỏi vùng nhìn thấy, nên tôi đổi sang bảng nổi.)
+- Kiểm chứng bằng trình duyệt thật (Chromium, Flask thật, FFmpeg thật) ở 1280×720: bảng nổi nằm gọn trong thẻ SRT; Kiểm tra dễ đọc báo đúng câu quá nhanh; Giãn câu kéo câu 1 tới cách câu sau 80 ms; Dời +250 ms; Lưu SRT ghi đúng file và tạo `.bak`; hai file xuất có nội dung đúng; không có lỗi CSP hay lỗi console.
+- Test: mới `tests/test_core_subtitle_ops.py` (8), `tests/test_editor_srt_tools.py` (7), thêm 1 test vào `tests/frontend/editor.test.mjs`. 972 test Python đạt (bỏ qua 7), 229 test Node đạt; cổng lint và pyright đạt.
+- **Chưa làm:** nút tách và gộp câu trên từng dòng của giao diện (API đã có), undo/redo, danh sách ảo hoá, xem song ngữ trong trình sửa, xuất ASS độc lập với render.
+- **[CHƯA KIỂM CHỨNG]** bảng nổi "Công cụ" trong cửa sổ WebView2 thật (mới thử trên Chromium).
+
+### GĐ3 — Công tắc kiểm tra cập nhật
+
+- Thiết lập có mục "Cập nhật ứng dụng": công tắc "Tự kiểm tra bản mới khi mở app" (mặc định bật, lưu vào `check_updates_on_start`) và nút "Kiểm tra bản mới ngay".
+- Khi tắt, `GET /api/update` trả `check_disabled` mà không gọi GitHub; `GET /api/update?force=1` (nút bấm) vẫn kiểm tra.
+- Sửa một chỗ sai có từ trước: khi không kiểm tra được (mất mạng), nhãn phiên bản vẫn ghi "mới nhất". Nay nhãn chỉ ghi số phiên bản khi app chưa biết.
+- Kiểm chứng bằng trình duyệt thật: bật mặc định gọi GitHub 1 lần; tắt rồi tải lại trang thì 0 lần gọi và nhãn là `v2.1.0`; bấm nút thì gọi đúng 1 lần và báo kết quả; không có lỗi console.
+- `SECURITY.md` và hướng dẫn sử dụng đã cập nhật câu nói về việc kết nối GitHub.
+- Test: mới `tests/test_update_toggle.py` (4).
+
+### GĐ3 — Gói chẩn đoán
+
+- Mới: `vietsub/services/diagnostics.py` (kiểm tra kiểu strict) và route `POST /api/diagnostics/export`. Gói là file ZIP `vietsub-diagnostics-<ngày-giờ>.zip` trong thư mục `diagnostics` của thư mục cấu hình, gồm `summary.json` (phiên bản app, Python, hệ điều hành, công cụ, kết quả kiểm tra sức khoẻ, số job theo trạng thái, thiết lập), `log.txt` (1 MiB cuối của nhật ký), `editor-history.json` và `README.txt`. Giữ tối đa 5 gói gần nhất.
+- Thiết lập được đưa vào theo danh sách cho phép: 9 khoá ghi nguyên giá trị; 7 khoá có thể lộ danh tính (URL Notebook, URL API, thư mục, đường dẫn…) chỉ ghi "set" hoặc "not set"; bí mật đã mã hoá chỉ ghi tên vị trí. Khoá không có trong danh sách thì không bao giờ được chép. Mọi chuỗi đều đi qua bộ che bí mật của app (kèm che thư mục người dùng) trước khi ghi.
+- Giao diện: Thiết lập có mục "Hỗ trợ khi gặp lỗi" với nút "Xuất gói chẩn đoán", kèm lời nhắc rằng nhật ký có thể nhắc tên video và link đã xử lý.
+- Test: mới `tests/test_diagnostics.py` (6). Test nạp API key (trong header Authorization), cookie, URL Notebook riêng, chuỗi `dpapi:` và đường dẫn thư mục người dùng vào cấu hình và nhật ký, rồi khẳng định không cái nào xuất hiện trong gói.
+- Kiểm chứng bằng trình duyệt thật: bấm nút tạo được gói và hiện đường dẫn; không có lỗi console. Cũng xác nhận lại nhãn phiên bản chỉ ghi `v2.1.0` khi kiểm tra cập nhật thất bại.
+- 982 test Python đạt (bỏ qua 7), 229 test Node đạt; cổng lint và pyright đạt.
+- **[CHƯA KIỂM CHỨNG]** việc mở Explorer trỏ tới file sau khi tạo (trong lần thử tôi thay `explorer.exe` bằng lệnh vô hại để không bật cửa sổ trên máy).
+
+### Tổng kết Giai đoạn 3
+
+Giai đoạn 3 của kế hoạch rất rộng. **Phần lớn chưa làm.** Tôi chỉ làm ba mục kiểm chứng được trọn vẹn trên máy này; bảng dưới ghi đúng thực trạng.
+
+| Mục của kế hoạch | Kết quả |
+|---|---|
+| Protocol và registry cho provider (nguồn, OCR, ASR, dịch, TTS, đăng) | **Chưa làm** |
+| Preset nhà cung cấp dịch thành file dữ liệu | **Chưa làm** |
+| OCR worker thường trú | **Chưa làm** (cần VideOCR thật để thiết kế và thử) |
+| `AsrProvider` cục bộ (kiểu Whisper) | **Chưa làm** |
+| Dịch song song, giới hạn tốc độ, cache, ngữ cảnh, ước tính chi phí | **Chưa làm** |
+| Tham số hoá ngôn ngữ đích | **Chưa làm** |
+| Xuất SRT, VTT, ASS, song ngữ | Một phần: WebVTT và SRT song ngữ. ASS độc lập chưa có |
+| Hậu kỳ: tách, gộp, giãn theo tốc độ đọc, xem diff, áp dụng từng phần | Một phần: tách và gộp (chỉ API), giãn theo tốc độ đọc và dời mốc (API + giao diện). Xem diff và áp dụng từng phần chưa có |
+| TTS tiếng Việt chính thức, chia lô file dài | **Chưa làm** |
+| Publish Hub bền hơn | **Chưa làm** |
+| Hàng đợi có tìm kiếm, lọc; player; xem phóng to | **Chưa làm** |
+| Trình sửa SRT ảo hoá, cảnh báo CPS, undo/redo, dịch từng dòng, song ngữ | Một phần: kiểm tra dễ đọc theo yêu cầu, dời mốc hàng loạt. Phần còn lại chưa có |
+| i18n vi/en, cỡ giao diện, hộp xác nhận chuẩn, toast lỗi giữ lại, phím tắt | **Chưa làm** |
+| Công tắc kiểm tra cập nhật | Xong |
+| Xuất gói chẩn đoán | Xong |
+
+Ghi chú cho người làm tiếp mục tìm kiếm và lọc hàng đợi: phần chọn và xoá hàng loạt (`setQueueSelection`, `updateBulkControls`) hiện tính trên toàn bộ hàng đợi. Khi thêm bộ lọc, việc chọn phải được giới hạn trong các job đang hiển thị, nếu không người dùng có thể xoá job mà họ không nhìn thấy. Tôi không làm mục này vội vì nó đụng tới luồng xoá file.
+
+- Kiểm chứng trên cây cuối của giai đoạn: 982 test Python đạt trên cả Python 3.12 và 3.14 (bỏ qua 7), 229 test Node đạt; cổng lint và pyright đạt; 2 test Playwright trên DOM thật và 5 script QA giao diện đạt. Ba luồng mới (công cụ SRT, công tắc cập nhật, gói chẩn đoán) đều được chạy thật trong Chromium với Flask thật.
+- Các mục **[CHƯA KIỂM CHỨNG]**: bảng nổi "Công cụ" và hai mục Thiết lập mới trong cửa sổ WebView2 thật; mở Explorer sau khi xuất gói chẩn đoán; bản EXE đóng gói của cây này (chờ job `package-smoke` của CI).

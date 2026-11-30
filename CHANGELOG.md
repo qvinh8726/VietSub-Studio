@@ -4,6 +4,15 @@ All notable changes to VietSub Studio are documented here.
 
 ## [Unreleased]
 
+### Thiết lập
+
+- Thêm nút "Xuất gói chẩn đoán": tạo file ZIP trong thư mục cấu hình gồm phiên bản app và công cụ, thiết lập không nhạy cảm và phần cuối nhật ký đã che bí mật, để gửi kèm khi báo lỗi.
+- Thêm công tắc "Tự kiểm tra bản mới khi mở app" và nút "Kiểm tra bản mới ngay". Khi tắt, app không kết nối GitHub lúc mở. Nhãn phiên bản không còn ghi "mới nhất" khi app chưa kiểm tra được.
+
+### Phụ đề (công cụ mới)
+
+- Trình sửa SRT có menu "Công cụ": kiểm tra câu khó đọc, giãn câu đọc quá nhanh, dời toàn bộ mốc thời gian, xuất WebVTT và SRT song ngữ vào thư mục dự án.
+
 ### Hiệu năng
 
 - Hàng đợi VietSub không còn kiểm kê lại file của mọi job mỗi lần thay đổi: dung lượng của job đã kết thúc được dùng lại khi file không đổi. Với 500 job, mỗi lần chụp hàng đợi giảm từ khoảng 0,49 giây xuống 0,02 giây.
