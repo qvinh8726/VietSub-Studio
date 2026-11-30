@@ -218,7 +218,7 @@ jobs:
             if (-not $ready) {
               throw "Packaged app did not become ready within 60 seconds."
             }
-            foreach ($asset in @("avatar.jpg", "static/app.js", "static/editor.js", "static/uploader.js", "static/editor-THIRD-PARTY.txt", "static/uploader-THIRD-PARTY.txt", "static/style.css", "static/motion.css", "static/workbench.js", "static/sakuga-vfx.js", "static/fonts.css", "static/sakuga-LICENSE.txt", "static/fonts/be-vietnam-pro-regular.ttf", "static/fonts/be-vietnam-pro-medium.ttf", "static/fonts/be-vietnam-pro-semibold.ttf", "static/fonts/be-vietnam-pro-bold.ttf", "static/fonts/noto-sans-sc.ttf", "static/fonts/jetbrains-mono.ttf", "static/fonts/be-vietnam-pro-OFL.txt", "static/fonts/noto-sans-sc-OFL.txt", "static/fonts/jetbrains-mono-OFL.txt")) {
+            foreach ($asset in @("avatar.jpg", "static/api-token.js", "static/app.js", "static/editor.js", "static/uploader.js", "static/editor-THIRD-PARTY.txt", "static/uploader-THIRD-PARTY.txt", "static/style.css", "static/motion.css", "static/workbench.js", "static/sakuga-vfx.js", "static/fonts.css", "static/sakuga-LICENSE.txt", "static/fonts/be-vietnam-pro-regular.ttf", "static/fonts/be-vietnam-pro-medium.ttf", "static/fonts/be-vietnam-pro-semibold.ttf", "static/fonts/be-vietnam-pro-bold.ttf", "static/fonts/noto-sans-sc.ttf", "static/fonts/jetbrains-mono.ttf", "static/fonts/be-vietnam-pro-OFL.txt", "static/fonts/noto-sans-sc-OFL.txt", "static/fonts/jetbrains-mono-OFL.txt")) {
               $assetResponse = Invoke-WebRequest -UseBasicParsing -Uri "http://127.0.0.1:5000/$asset" -TimeoutSec 5
               if ($assetResponse.StatusCode -ne 200) {
                 throw "Packaged asset $asset was not served correctly."

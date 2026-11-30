@@ -320,3 +320,33 @@ Nhánh PR: `upgrade/v3-phase2`, xếp chồng lên `upgrade/v3-phase1`. Nguyên 
 - Giới hạn đã biết: thay đổi mà khoá không nhìn thấy (số hard link bị đổi từ bên ngoài, ổ exFAT không cập nhật thời điểm sửa thư mục) được hiển thị chậm tối đa 30 giây.
 - Test: mới `tests/test_core_cache.py` (6) và `tests/test_queue_disk_cache.py` (6). 957 test Python đạt (bỏ qua 7), 228 test Node đạt, cổng lint và pyright đạt.
 - **Chưa làm** trong Task 10: kênh SSE thay polling, tiến độ thật kèm ETA, log JSON có cấu trúc, phân trang hàng đợi. Phân trang và SSE đòi hỏi sửa cả giao diện hàng đợi (`static/app.js`), nên sẽ làm cùng phần giao diện hàng đợi của Giai đoạn 3.
+
+### Tổng kết Giai đoạn 2
+
+Giai đoạn này **chưa hoàn tất toàn bộ** 11 mục của kế hoạch. Phần đã làm là phần nền, đã kiểm chứng; các mục còn lại ghi rõ bên dưới.
+
+| # | Mục | Kết quả |
+|---|---|---|
+| 1 | `core/fsio.py` | Xong |
+| 2 | Một ngữ pháp SRT | Xong |
+| 3 | 4 module lõi vào `vietsub/core/` | Xong |
+| 4 | `AppContext` | Xong (riêng `publish.request_notebook` còn nhận module chủ) |
+| 5 | Tầng `desktop/` (DPAPI, `SecretStore`, token qua cầu nối, updater) | Xong; phần Windows còn lại của `app.py` để Giai đoạn 4 |
+| 6 | Tầng `services/` | Một phần: đã tách phần thuần của dịch và OCR (37 tên); phần điều phối có trạng thái còn trong `app.py` |
+| 7 | Tách hàm hạng F, `options.normalize` khai báo | **Chưa làm** |
+| 8 | `vietsub/api/` blueprint theo workspace | **Chưa làm** (Auto Edit và Publish Hub vốn đã là blueprint; các route VietSub vẫn nằm trong `app.py`) |
+| 9 | Job Engine | Một phần: `JobStore` (SQLite WAL), `ResourceLocks`, lịch sử Auto Edit bền và API lịch sử. Hàng đợi VietSub và Publish Hub **vẫn dùng JSON**; `ResourceLocks` chưa thay các lock cũ |
+| 10 | SSE, ETA, phân trang, dung lượng đĩa | Một phần: cache dung lượng đĩa (487 ms → 22 ms với 500 job). SSE, ETA, phân trang **chưa làm** |
+| 11 | Chuẩn kiểm thử | Một phần: ngưỡng coverage 85% cho `core` + `services` (đang 89%), pyright strict cho 7 module mới, test FFmpeg thật. Fixture HTTP/CDP ghi lại **chưa làm** |
+
+- `app.py`: 9.348 dòng (v2.1.0) → 8.717 dòng. Mục tiêu "rã khối" mới đi được bước đầu; phần lớn route và điều phối vẫn ở đây.
+- Kiểm chứng trên cây cuối của giai đoạn:
+  - 957 test Python đạt (bỏ qua 7), 228 test Node đạt; cổng lint đạt; pyright 0 lỗi; coverage `core` + `services` 89%.
+  - 2 test Playwright trên DOM thật và 5 script QA giao diện đạt (Playwright 1.64.1 + Chromium 156).
+  - Build EXE portable thật bằng PyInstaller 6.22.3: `--self-check-crypto` đạt; chế độ `--server` chạy được với các bí danh module mới, phục vụ `static/api-token.js`, từ chối gọi API không có token (403), mở được `jobs.sqlite3` và trả lịch sử Auto Edit. Ở chế độ cửa sổ, EXE chỉ nghe trên `127.0.0.1` với cổng ngẫu nhiên, trang trả về có thẻ token rỗng, API không token trả 403.
+- Các mục **[CHƯA KIỂM CHỨNG]** của giai đoạn này:
+  1. Trong bản EXE ở chế độ cửa sổ, việc trang nhận token qua cầu nối pywebview chưa quan sát được từ bên ngoài (đã kiểm khi chạy từ mã nguồn với WebView2 thật). Cách kiểm: mở EXE, nếu hàng đợi và Thiết lập tải được thì cầu nối hoạt động.
+  2. Hai bước CI mới (`coverage report`, `pyright`) trên runner GitHub.
+  3. Thay đổi hành vi của bộ đọc SRT hợp nhất (Task 2) trên file SRT thật của người dùng, nhất là file do công cụ khác xuất ra.
+  4. `jobs.sqlite3` khi chạy từ mã nguồn trong thư mục OneDrive.
+  5. Trên máy không phải Windows, app nay từ chối lưu bí mật (Task 5); chưa chạy thử trên macOS hay Linux.
