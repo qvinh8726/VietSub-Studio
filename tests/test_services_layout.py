@@ -30,6 +30,41 @@ def imported_modules(path):
     return names
 
 
+def host_names(path):
+    """Names a module reads or rebinds on the host: every ``host.<name>`` of a module that imports HOST."""
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    imports_host = any(
+        isinstance(node, ast.ImportFrom) and node.module == "vietsub.core.context"
+        and any((alias.name, alias.asname) == ("HOST", "host") for alias in node.names)
+        for node in tree.body)
+    if not imports_host:
+        return set()
+    return {node.attr for node in ast.walk(tree)
+            if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "host"}
+
+
+class HostSurfaceTests(unittest.TestCase):
+    def test_every_host_name_used_by_moved_code_is_defined_by_the_application(self):
+        users = 0
+        for path in sorted((ROOT / "vietsub").rglob("*.py")):
+            names = host_names(path)
+            users += bool(names)
+            for name in sorted(names):
+                with self.subTest(file=path.relative_to(ROOT).as_posix(), name=name):
+                    self.assertTrue(hasattr(app, name), "a typo here would only fail when the line runs")
+        self.assertGreaterEqual(users, 3)
+
+    def test_the_web_routes_live_in_blueprints_and_app_py_only_registers_them(self):
+        source = (ROOT / "app.py").read_text(encoding="utf-8")
+        self.assertNotIn("@app.route(", source)
+        owners = {rule.endpoint.split(".")[0] for rule in app.app.url_map.iter_rules() if "." in rule.endpoint}
+        self.assertEqual(owners, {"system", "settings", "vietsub", "editor", "uploader"})
+        self.assertFalse([rule.endpoint for rule in app.app.url_map.iter_rules() if "." not in rule.endpoint],
+                         "every route belongs to a blueprint")
+        for name in ("system", "settings", "vietsub"):
+            self.assertTrue((ROOT / "vietsub" / "api" / f"routes_{name}.py").is_file())
+
+
 class ServicesLayoutTests(unittest.TestCase):
     def test_app_names_are_aliases_of_the_moved_objects(self):
         for module, names in MOVED.items():

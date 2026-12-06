@@ -54,8 +54,7 @@
  },
  "ruff": {
   "app.py": {
-   "BLE001": 42,
-   "F401": 1,
+   "BLE001": 37,
    "FURB188": 2,
    "I001": 3,
    "PLW1510": 2,
@@ -307,6 +306,15 @@
    "I001": 1,
    "RUF059": 1,
    "SIM114": 1
+  },
+  "vietsub/api/routes_settings.py": {
+   "BLE001": 2
+  },
+  "vietsub/api/routes_system.py": {
+   "BLE001": 2
+  },
+  "vietsub/api/routes_vietsub.py": {
+   "BLE001": 1
   },
   "vietsub/capcut_draft.py": {
    "I001": 1

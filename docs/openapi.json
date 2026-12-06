@@ -39,7 +39,7 @@
   "paths": {
     "/api/cancel": {
       "post": {
-        "operationId": "cancel_process_post",
+        "operationId": "vietsub_cancel_process_post",
         "summary": "Cancel process",
         "tags": [
           "VietSub"
@@ -53,7 +53,7 @@
     },
     "/api/channel-presets": {
       "get": {
-        "operationId": "handle_channel_presets_get",
+        "operationId": "settings_handle_channel_presets_get",
         "summary": "Handle channel presets",
         "tags": [
           "VietSub"
@@ -65,7 +65,7 @@
         }
       },
       "post": {
-        "operationId": "handle_channel_presets_post",
+        "operationId": "settings_handle_channel_presets_post",
         "summary": "Handle channel presets",
         "tags": [
           "VietSub"
@@ -79,7 +79,7 @@
     },
     "/api/channel-presets/active": {
       "post": {
-        "operationId": "set_active_channel_preset_route_post",
+        "operationId": "settings_set_active_channel_preset_route_post",
         "summary": "Set active channel preset route",
         "tags": [
           "VietSub"
@@ -93,7 +93,7 @@
     },
     "/api/channel-presets/{preset_id}": {
       "delete": {
-        "operationId": "handle_channel_preset_item_delete",
+        "operationId": "settings_handle_channel_preset_item_delete",
         "summary": "Handle channel preset item",
         "tags": [
           "VietSub"
@@ -115,7 +115,7 @@
         ]
       },
       "put": {
-        "operationId": "handle_channel_preset_item_put",
+        "operationId": "settings_handle_channel_preset_item_put",
         "summary": "Handle channel preset item",
         "tags": [
           "VietSub"
@@ -139,7 +139,7 @@
     },
     "/api/channel-presets/{preset_id}/apply": {
       "post": {
-        "operationId": "apply_channel_preset_route_post",
+        "operationId": "settings_apply_channel_preset_route_post",
         "summary": "Apply channel preset route",
         "tags": [
           "VietSub"
@@ -163,7 +163,7 @@
     },
     "/api/channel-presets/{preset_id}/watermark": {
       "post": {
-        "operationId": "channel_preset_watermark_post",
+        "operationId": "settings_channel_preset_watermark_post",
         "summary": "Channel preset watermark",
         "tags": [
           "VietSub"
@@ -187,7 +187,7 @@
     },
     "/api/check-edge": {
       "get": {
-        "operationId": "check_edge_get",
+        "operationId": "system_check_edge_get",
         "summary": "Check edge",
         "tags": [
           "VietSub"
@@ -201,7 +201,7 @@
     },
     "/api/diagnostics/export": {
       "post": {
-        "operationId": "export_diagnostics_post",
+        "operationId": "system_export_diagnostics_post",
         "summary": "Write a support bundle (versions, non-sensitive settings, redacted log tail) into the config folder",
         "tags": [
           "VietSub"
@@ -215,7 +215,7 @@
     },
     "/api/edge/show": {
       "post": {
-        "operationId": "show_edge_post",
+        "operationId": "system_show_edge_post",
         "summary": "Show edge",
         "tags": [
           "VietSub"
@@ -413,7 +413,7 @@
     },
     "/api/editor/projects/{job_id}/capcut-draft": {
       "post": {
-        "operationId": "export_capcut_draft_post",
+        "operationId": "vietsub_export_capcut_draft_post",
         "summary": "Reserve a desktop draft export in the same cancellable editor queue",
         "tags": [
           "Auto Edit"
@@ -693,7 +693,7 @@
     },
     "/api/glossaries": {
       "get": {
-        "operationId": "handle_glossaries_get",
+        "operationId": "settings_handle_glossaries_get",
         "summary": "Handle glossaries",
         "tags": [
           "VietSub"
@@ -705,7 +705,7 @@
         }
       },
       "post": {
-        "operationId": "handle_glossaries_post",
+        "operationId": "settings_handle_glossaries_post",
         "summary": "Handle glossaries",
         "tags": [
           "VietSub"
@@ -719,7 +719,7 @@
     },
     "/api/glossaries/active": {
       "post": {
-        "operationId": "set_active_glossary_route_post",
+        "operationId": "settings_set_active_glossary_route_post",
         "summary": "Set active glossary route",
         "tags": [
           "VietSub"
@@ -733,7 +733,7 @@
     },
     "/api/glossaries/export": {
       "post": {
-        "operationId": "export_glossaries_route_post",
+        "operationId": "settings_export_glossaries_route_post",
         "summary": "Write every glossary that has content into one JSON file in the config folder",
         "tags": [
           "VietSub"
@@ -747,7 +747,7 @@
     },
     "/api/glossaries/import": {
       "post": {
-        "operationId": "import_glossaries_route_post",
+        "operationId": "settings_import_glossaries_route_post",
         "summary": "Add the glossaries of an exported file as new profiles; existing ones are never changed",
         "tags": [
           "VietSub"
@@ -761,7 +761,7 @@
     },
     "/api/glossaries/{glossary_id}": {
       "delete": {
-        "operationId": "handle_glossary_item_delete",
+        "operationId": "settings_handle_glossary_item_delete",
         "summary": "Handle glossary item",
         "tags": [
           "VietSub"
@@ -783,7 +783,7 @@
         ]
       },
       "put": {
-        "operationId": "handle_glossary_item_put",
+        "operationId": "settings_handle_glossary_item_put",
         "summary": "Handle glossary item",
         "tags": [
           "VietSub"
@@ -807,7 +807,7 @@
     },
     "/api/health": {
       "get": {
-        "operationId": "health_get",
+        "operationId": "system_health_get",
         "summary": "Health",
         "tags": [
           "VietSub"
@@ -821,7 +821,7 @@
     },
     "/api/history": {
       "get": {
-        "operationId": "get_history_get",
+        "operationId": "vietsub_get_history_get",
         "summary": "Get history",
         "tags": [
           "VietSub"
@@ -835,7 +835,7 @@
     },
     "/api/open-folder": {
       "post": {
-        "operationId": "open_folder_post",
+        "operationId": "system_open_folder_post",
         "summary": "Open folder",
         "tags": [
           "VietSub"
@@ -849,7 +849,7 @@
     },
     "/api/openapi.json": {
       "get": {
-        "operationId": "openapi_document_get",
+        "operationId": "system_openapi_document_get",
         "summary": "OpenAPI description of this local API, generated from the route table",
         "tags": [
           "VietSub"
@@ -863,7 +863,7 @@
     },
     "/api/previews": {
       "post": {
-        "operationId": "prepare_preview_post",
+        "operationId": "vietsub_prepare_preview_post",
         "summary": "Prepare preview",
         "tags": [
           "VietSub"
@@ -877,7 +877,7 @@
     },
     "/api/previews/local": {
       "post": {
-        "operationId": "prepare_local_preview_post",
+        "operationId": "vietsub_prepare_local_preview_post",
         "summary": "Prepare local preview",
         "tags": [
           "VietSub"
@@ -891,7 +891,7 @@
     },
     "/api/previews/{preview_id}/video": {
       "get": {
-        "operationId": "stream_preview_video_get",
+        "operationId": "vietsub_stream_preview_video_get",
         "summary": "Stream preview video",
         "tags": [
           "VietSub"
@@ -915,7 +915,7 @@
     },
     "/api/process": {
       "post": {
-        "operationId": "process_post",
+        "operationId": "vietsub_process_post",
         "summary": "Process",
         "tags": [
           "VietSub"
@@ -929,7 +929,7 @@
     },
     "/api/progress": {
       "get": {
-        "operationId": "get_progress_get",
+        "operationId": "vietsub_get_progress_get",
         "summary": "Get progress",
         "tags": [
           "VietSub"
@@ -943,7 +943,7 @@
     },
     "/api/projects/{job_id}": {
       "get": {
-        "operationId": "get_project_get",
+        "operationId": "vietsub_get_project_get",
         "summary": "Get project",
         "tags": [
           "VietSub"
@@ -967,7 +967,7 @@
     },
     "/api/projects/{job_id}/handoff": {
       "post": {
-        "operationId": "handoff_project_post",
+        "operationId": "vietsub_handoff_project_post",
         "summary": "Handoff project",
         "tags": [
           "VietSub"
@@ -991,7 +991,7 @@
     },
     "/api/projects/{job_id}/video": {
       "get": {
-        "operationId": "stream_project_video_get",
+        "operationId": "vietsub_stream_project_video_get",
         "summary": "Stream project video",
         "tags": [
           "VietSub"
@@ -1015,7 +1015,7 @@
     },
     "/api/queue": {
       "get": {
-        "operationId": "handle_queue_get",
+        "operationId": "vietsub_handle_queue_get",
         "summary": "Handle queue",
         "tags": [
           "VietSub"
@@ -1027,7 +1027,7 @@
         }
       },
       "post": {
-        "operationId": "handle_queue_post",
+        "operationId": "vietsub_handle_queue_post",
         "summary": "Handle queue",
         "tags": [
           "VietSub"
@@ -1041,7 +1041,7 @@
     },
     "/api/queue/bulk-delete": {
       "post": {
-        "operationId": "bulk_delete_queue_post",
+        "operationId": "vietsub_bulk_delete_queue_post",
         "summary": "Bulk delete queue",
         "tags": [
           "VietSub"
@@ -1055,7 +1055,7 @@
     },
     "/api/queue/finished": {
       "delete": {
-        "operationId": "clear_queue_finished_delete",
+        "operationId": "vietsub_clear_queue_finished_delete",
         "summary": "Clear queue finished",
         "tags": [
           "VietSub"
@@ -1069,7 +1069,7 @@
     },
     "/api/queue/start": {
       "post": {
-        "operationId": "start_queue_post",
+        "operationId": "vietsub_start_queue_post",
         "summary": "Start queue",
         "tags": [
           "VietSub"
@@ -1083,7 +1083,7 @@
     },
     "/api/queue/{job_id}": {
       "delete": {
-        "operationId": "delete_queue_job_delete",
+        "operationId": "vietsub_delete_queue_job_delete",
         "summary": "Delete queue job",
         "tags": [
           "VietSub"
@@ -1107,7 +1107,7 @@
     },
     "/api/queue/{job_id}/retry": {
       "post": {
-        "operationId": "retry_job_post",
+        "operationId": "vietsub_retry_job_post",
         "summary": "Retry job",
         "tags": [
           "VietSub"
@@ -1131,7 +1131,7 @@
     },
     "/api/settings": {
       "get": {
-        "operationId": "handle_settings_get",
+        "operationId": "settings_handle_settings_get",
         "summary": "Handle settings",
         "tags": [
           "VietSub"
@@ -1143,7 +1143,7 @@
         }
       },
       "post": {
-        "operationId": "handle_settings_post",
+        "operationId": "settings_handle_settings_post",
         "summary": "Handle settings",
         "tags": [
           "VietSub"
@@ -1157,7 +1157,7 @@
     },
     "/api/shortcut": {
       "post": {
-        "operationId": "create_shortcut_post",
+        "operationId": "system_create_shortcut_post",
         "summary": "Create shortcut",
         "tags": [
           "VietSub"
@@ -1171,7 +1171,7 @@
     },
     "/api/sources/sessions": {
       "get": {
-        "operationId": "source_sessions_get",
+        "operationId": "settings_source_sessions_get",
         "summary": "Source sessions",
         "tags": [
           "VietSub"
@@ -1185,7 +1185,7 @@
     },
     "/api/sources/{site_key}/open": {
       "post": {
-        "operationId": "open_source_login_post",
+        "operationId": "settings_open_source_login_post",
         "summary": "Open source login",
         "tags": [
           "VietSub"
@@ -1209,7 +1209,7 @@
     },
     "/api/translation/test": {
       "post": {
-        "operationId": "test_translation_connection_post",
+        "operationId": "settings_test_translation_connection_post",
         "summary": "Test translation connection",
         "tags": [
           "VietSub"
@@ -1223,7 +1223,7 @@
     },
     "/api/update": {
       "get": {
-        "operationId": "check_update_get",
+        "operationId": "system_check_update_get",
         "summary": "Check update",
         "tags": [
           "VietSub"
@@ -1237,7 +1237,7 @@
     },
     "/api/update/install": {
       "post": {
-        "operationId": "install_update_post",
+        "operationId": "system_install_update_post",
         "summary": "Install update",
         "tags": [
           "VietSub"
@@ -1251,7 +1251,7 @@
     },
     "/api/update/open": {
       "post": {
-        "operationId": "open_update_post",
+        "operationId": "system_open_update_post",
         "summary": "Open update",
         "tags": [
           "VietSub"
