@@ -39,11 +39,17 @@ include = [
     "vietsub/core/context.py",
     "vietsub/core/fsio.py",
     "vietsub/core/jobstore.py",
+    "vietsub/core/providers.py",
     "vietsub/core/resources.py",
     "vietsub/core/subtitle_ops.py",
     "vietsub/desktop/platform_win.py",
     "vietsub/desktop/secrets.py",
     "vietsub/services/diagnostics.py",
+    "vietsub/services/tts/__init__.py",
+    "vietsub/services/tts/azure_speech.py",
+    "vietsub/services/tts/elevenlabs.py",
+    "vietsub/services/tts/http.py",
+    "vietsub/services/tts/settings.py",
 ]
 typeCheckingMode = "strict"
 pythonVersion = "3.12"
