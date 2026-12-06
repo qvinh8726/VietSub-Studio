@@ -3106,6 +3106,9 @@ request_translation_completion = translate_api_client.request_translation_comple
 
 
 translation_cache_fingerprint = translate_api.translation_cache_fingerprint
+read_cached_chunk = translate_api.read_cached_chunk
+translate_chunks_in_parallel = translate_api.translate_chunks_in_parallel
+translate_pending_chunks = translate_api.translate_pending_chunks
 translate_srt_via_api = translate_api.translate_srt_via_api
 
 
