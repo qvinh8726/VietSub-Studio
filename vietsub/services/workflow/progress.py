@@ -1,9 +1,44 @@
 """Live state of the running VietSub job: status, step, result and the visible download progress."""
+import contextlib
 import copy
+import sqlite3
 import time
 
 from vietsub import redaction
 from vietsub.core.context import HOST as host
+from vietsub.core.eta import StepRates
+from vietsub.services.workflow.tracker import RATES_KEY, StepTracker
+
+#: Step timing of the running job: real progress and the remaining time shown in the UI.
+TRACKER = StepTracker()
+
+
+def load_step_rates(store):
+    """Continue from the step durations learned in earlier sessions."""
+    TRACKER.rates = StepRates.load(store.get_meta(RATES_KEY))
+
+
+def _save_step_rates():
+    if host.app.config.get("TESTING") or not host.queue_persistence_enabled:
+        return
+    # The estimate is a convenience: a failed save is made up for by the next finished job.
+    with contextlib.suppress(OSError, RuntimeError, sqlite3.Error):
+        host.open_job_store().set_meta(RATES_KEY, TRACKER.rates.dump())
+
+
+def report_step_progress(done, total):
+    """Tell the progress bar how far the running step is, as ``done`` of ``total`` units."""
+    if host.download_progress_is_silent() or not total or total <= 0:
+        return
+    TRACKER.report(done / total)
+    host.EVENTS.bump()
+
+
+def note_video_duration(video_path):
+    """Remember how long the job's video is; the remaining time is estimated per second of video."""
+    # Without a duration there is simply no estimate.
+    with contextlib.suppress(OSError, RuntimeError, ValueError):
+        TRACKER.set_video_seconds(host.get_video_duration_seconds(video_path))
 
 
 def reset_progress(job_id=""):
@@ -26,6 +61,8 @@ def reset_progress(job_id=""):
                 "translated_srt": "",
             }
         })
+    TRACKER.start_job(job_id)
+    host.EVENTS.bump()
 
 
 def mark_current_job_persistence_error(error):
@@ -55,6 +92,11 @@ def update_progress(*, status=None, step=None, error=None, result=None, result_r
             host.progress_status["result"].update(result)
         if result_ready is not None:
             host.progress_status["result_ready"] = bool(result_ready)
+    if step is not None:
+        TRACKER.enter(step)
+    if status in {"success", "error", "cancelled"} and TRACKER.finish(status == "success"):
+        _save_step_rates()
+    host.EVENTS.bump()
     if host.current_job_id:
         try:
             with host.queue_state_lock:
@@ -105,6 +147,7 @@ def reset_download_progress(source=""):
         host.download_progress.clear()
         host.download_progress.update(host.idle_download_progress())
         host.download_progress.update({"active": True, "source": source, "phase": "start"})
+    host.EVENTS.bump()
 
 
 def clear_download_progress():
@@ -113,6 +156,7 @@ def clear_download_progress():
     with host.download_progress_lock:
         host.download_progress.clear()
         host.download_progress.update(host.idle_download_progress())
+    host.EVENTS.bump()
 
 
 def set_download_progress(**values):
@@ -120,6 +164,7 @@ def set_download_progress(**values):
         return
     with host.download_progress_lock:
         host.download_progress.update(values)
+    host.EVENTS.bump()
 
 
 def format_megabytes(value):
@@ -146,6 +191,9 @@ def report_download_progress(downloaded, total=None, speed=None):
         should_log = bucket is not None and bucket > host.download_progress.get("logged_bucket", -1)
         if should_log:
             host.download_progress["logged_bucket"] = bucket
+    if total:
+        TRACKER.report(downloaded / total)
+    host.EVENTS.bump()
     if should_log:
         speed_text = f", {host.format_megabytes(speed)}/s" if speed else ""
         host.log_to_app(
@@ -224,6 +272,8 @@ def progress_snapshot(after_log_index=0):
             "result": dict(host.progress_status["result"])
         }
     snapshot["download"] = host.download_progress_snapshot()
+    # Real progress of the running job: percent of the whole job and the estimated seconds left.
+    snapshot["progress"] = TRACKER.snapshot() if snapshot["status"] == "running" else None
     # Validation already ran when the job succeeded; polling only re-checks file presence.
     snapshot["result_ready"] = (
         snapshot["status"] == "success"

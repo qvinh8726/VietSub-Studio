@@ -38,6 +38,7 @@ from vietsub.services.ocr import runner as ocr_runner
 from vietsub.services.translate import api_client as translate_api_client
 from vietsub.services.translate import api_translate as translate_api
 from vietsub.services.translate import gemini as translate_gemini
+from vietsub.services.workflow import events as workflow_events
 from vietsub.services.workflow import pipeline as workflow_pipeline
 from vietsub.services.workflow import progress as workflow_progress
 from vietsub.services.workflow import queue as workflow_queue
@@ -47,6 +48,7 @@ from vietsub.services.translate import prompts as translate_prompts
 from vietsub.services.translate import chunking as translate_chunking
 from vietsub.services.translate import validation as translate_validation
 from vietsub.core.context import HOST, LateBoundContext
+from vietsub.core.events import ChangeSignal
 from vietsub.core.jobstore import JobStore
 from vietsub.desktop import secrets as desktop_secrets
 from vietsub.sources import browser as browser_source
@@ -301,6 +303,8 @@ queue_state_initialized = False
 # the desktop queue, so its empty in-memory list must never reach the file.
 queue_persistence_enabled = False
 queue_revision = 0
+# Bumped whenever the queue, the running job's state or its log changes; /api/events sleeps on it.
+EVENTS = ChangeSignal()
 update_cache_lock = Lock()
 update_install_lock = Lock()
 # True while the native window is the client: the index page then carries no token and
@@ -433,6 +437,10 @@ download_progress.update(idle_download_progress())
 
 
 progress_snapshot = workflow_progress.progress_snapshot
+load_step_rates = workflow_progress.load_step_rates
+report_step_progress = workflow_progress.report_step_progress
+note_video_duration = workflow_progress.note_video_duration
+event_stream = workflow_events.event_stream
 
 
 def validate_notebook_url(value, allow_empty=False):
@@ -725,6 +733,7 @@ def request_app_shutdown():
     shutdown_event.set()
     cancel_event.set()
     prefetch_cancel_event.set()
+    EVENTS.close()      # ends every open /api/events stream
     adapter = editor_api
     if adapter:
         adapter.jobs.shutdown()
@@ -1229,6 +1238,7 @@ def log_to_app(msg, log_type="system", *, durable=True, quiet=None):
         if overflow > 0:
             del progress_status["logs"][:overflow]
             progress_status["log_base_index"] += overflow
+    EVENTS.bump()
 
 from vietsub.sources.browser_lifecycle import BrowserLifecycle, HeadedBrowserRequired
 
@@ -2772,6 +2782,7 @@ videocr_settings_fields = ocr_runner.videocr_settings_fields
 
 
 videocr_timeout_seconds = ocr_videocr.videocr_timeout_seconds
+videocr_progress = ocr_videocr.videocr_progress
 
 
 write_process_failure_tail = ocr_runner.write_process_failure_tail
@@ -4595,6 +4606,7 @@ def main():
                 shutdown_event.clear()
                 cancel_event.clear()
                 prefetch_cancel_event.clear()
+                EVENTS.reopen()
                 # Desktop fallback reopens the local app session, not a permanently
                 # closed editor queue from the failed embedded window cleanup.
                 from vietsub.editor.jobs import EditorJobs

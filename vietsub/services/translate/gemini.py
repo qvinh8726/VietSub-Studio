@@ -278,6 +278,7 @@ def translate_srt_via_gemini_edge(
                     host.set_browser_window_visibility(context, gemini_page, True)
                     raise host.EdgeLoginRequired(str(error)) from error
                 raise
+            host.report_step_progress(chunk_index, len(translation_chunks))
 
     translated_srt = host.normalize_translated_srt(
         srt_content,

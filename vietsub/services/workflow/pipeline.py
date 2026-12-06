@@ -145,6 +145,7 @@ def _update_pipeline_status(job_id, result, updates):
                 existing.update(merged)
                 item["pipeline"] = existing
                 host.queue_revision += 1
+                host.EVENTS.bump()
                 try:
                     host.persist_queue_state_locked()
                 except (OSError, UnicodeError):

@@ -1,6 +1,7 @@
 """Pure helpers for driving the VideOCR command line: option checks, crop maths and timeouts."""
 
 import math
+import re
 
 SUPPORTED_OCR_LANGS = {"ch", "en", "ja", "ko", "vi"}
 
@@ -129,3 +130,28 @@ def videocr_timeout_seconds(span_seconds):
     if not math.isfinite(span) or span <= 0:
         return VIDEOCR_UNKNOWN_SPAN_TIMEOUT_SECONDS
     return max(VIDEOCR_PROCESS_TIMEOUT_SECONDS, math.ceil(span * 3) + 600)
+
+
+# What VideOCR prints while it works (recorded from the CLI: tests/fixtures/videocr/).
+_PROGRESS_TIME = re.compile(r"Step 1/3: Processing video\.\.\. Current: (\d+):(\d+):(\d+) / (\d+):(\d+):(\d+)")
+_PROGRESS_IMAGE = re.compile(r"Step ([23])/3: Performing .+ on image (\d+) of (\d+)")
+#: The part of one VideOCR run each of its three steps covers.
+_PROGRESS_SPANS = {1: (0.0, 0.45), 2: (0.45, 0.55), 3: (0.55, 1.0)}
+
+
+def videocr_progress(line):
+    """How far one VideOCR run is (0..1) according to a line of its output; None for any other line."""
+    match = _PROGRESS_TIME.search(line)
+    if match:
+        hours, minutes, seconds, total_hours, total_minutes, total_seconds = (int(part) for part in match.groups())
+        step, done = 1, hours * 3600 + minutes * 60 + seconds
+        total = total_hours * 3600 + total_minutes * 60 + total_seconds
+    else:
+        match = _PROGRESS_IMAGE.search(line)
+        if not match:
+            return None
+        step, done, total = (int(part) for part in match.groups())
+    if total <= 0:
+        return None
+    start, end = _PROGRESS_SPANS[step]
+    return start + (end - start) * min(1.0, done / total)

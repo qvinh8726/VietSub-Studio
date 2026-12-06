@@ -218,6 +218,11 @@ def execute_videocr_command(cmd, output_srt, *, allow_empty=False, timeout_secon
         if line_str:
             recent_output.append(line_str)
             host.log_to_app(line_str, "ocr", durable=False)
+            fraction = host.videocr_progress(line_str)
+            if fraction is not None:
+                # A long video is scanned in segments; each one covers its own part of the step.
+                start, end = getattr(host.workflow_context, "ocr_span", None) or (0.0, 1.0)
+                host.report_step_progress(start + (end - start) * fraction, 1)
 
     completed = False
     try:
@@ -393,6 +398,7 @@ def run_videocr(
     video_resolution=None,
 ):
     host.check_cancel_requested()
+    host.workflow_context.ocr_span = None       # a cancelled segmented run must not leave its span behind
     videocr_cli = host.resolve_videocr_cli()
     if not os.path.isfile(videocr_cli):
         raise FileNotFoundError(f"Không tìm thấy VideOCR CLI tại: {videocr_cli}")
@@ -466,6 +472,7 @@ def run_videocr(
         ) as temporary_dir:
             for chunk_index in range(chunk_count):
                 host.check_cancel_requested()
+                host.workflow_context.ocr_span = (chunk_index / chunk_count, (chunk_index + 1) / chunk_count)
                 start_seconds = chunk_index * host.VIDEOCR_CHUNK_SECONDS
                 end_seconds = min(duration, start_seconds + host.VIDEOCR_CHUNK_SECONDS)
                 chunk_timeout = host.videocr_timeout_seconds(end_seconds - start_seconds)
@@ -563,5 +570,6 @@ def run_videocr(
         # Without ffprobe the duration is unknown, so the generous 4-hour limit applies.
         host.execute_videocr_command(cmd, output_srt, timeout_seconds=host.videocr_timeout_seconds(duration))
 
+    host.workflow_context.ocr_span = None
     host.log_to_app(f"Quét phụ đề thành công: {output_srt}")
     return output_srt

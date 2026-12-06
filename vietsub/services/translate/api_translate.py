@@ -182,6 +182,7 @@ def translate_srt_via_api(srt_path, runtime_config, output_srt=None, source_lang
                 )
                 host.write_text_atomic(part_path, translated)
             translated_chunks.append(translated)
+            host.report_step_progress(chunk_index, len(translation_chunks))
 
         translated_srt = host.normalize_translated_srt(
             srt_content,

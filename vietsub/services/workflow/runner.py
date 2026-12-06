@@ -249,6 +249,7 @@ def run_workflow_thread(
             _start_project(run, video_url, project_name, prepared_video, notebook_url, output_dir)
         _record_requested_geometry(run.project, crop_coords, use_saved_crop, video_resolution)
         run.write_manifest("processing")
+        host.note_video_duration(run.project["video"])
 
         raw_srt = _ocr_step(run.project, resume_step, ocr_lang, crop_coords, use_saved_crop, video_resolution)
         translated_srt = _translate_step(run.project, raw_srt, translation_config, notebook_url, ocr_lang)

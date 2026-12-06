@@ -268,6 +268,7 @@ def persist_queue_state_locked(jobs=None):
 def replace_queue_jobs_locked(candidate_jobs):
     host.workflow_jobs[:] = candidate_jobs
     host.queue_revision += 1
+    host.EVENTS.bump()
 
 
 def commit_queue_jobs_locked(candidate_jobs, *, retain_on_failure=False):
@@ -557,6 +558,8 @@ def initialize_queue_state():
             return
         host.queue_state_initialized = True
         store, complete = _open_queue_store()
+        if store is not None:
+            host.load_step_rates(store)
         try:
             records = store.list_jobs(QUEUE_KIND, by_insertion=True) if store is not None else None
         except sqlite3.Error as error:
