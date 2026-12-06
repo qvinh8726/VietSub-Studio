@@ -1786,6 +1786,9 @@
                   },
                   "check_updates_on_start": {
                     "type": "boolean"
+                  },
+                  "ui_language": {
+                    "type": "string"
                   }
                 }
               }

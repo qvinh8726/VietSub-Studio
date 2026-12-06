@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
 import vm from 'node:vm';
+import {loadStrings} from './i18n-loader.mjs';
 
 const source = readFileSync(new URL('../../static/editor.js', import.meta.url), 'utf8');
 const workbench = readFileSync(new URL('../../static/workbench.js', import.meta.url), 'utf8');
@@ -34,7 +35,7 @@ function eventTarget() {
         }};
 }
 function harness({handler, capabilities = caps(), withWorkbench = false, storage = new Map(), storageError = false} = {}) {
-    const elements = {}, calls = [], timers = new Map(), copies = [], handoffs = [], observers = [];
+    const elements = {}, calls = [], timers = new Map(), copies = [], handoffs = [], observers = [], frames = [];
     let timerId = 0, navigation = 0;
     const document = Object.assign(eventTarget(), {activeElement: null, documentElement: {dataset: {}, classList: {add() {}, remove() {}}},
         getElementById(id) { assert.ok(elements[id], `Missing real markup #${id}`); return elements[id]; },
@@ -52,8 +53,19 @@ function harness({handler, capabilities = caps(), withWorkbench = false, storage
                 toggle(key, value) { if (value ?? !classes.has(key)) classes.add(key); else classes.delete(key); }},
             setAttribute(key, value) { attrs[key] = String(value); }, getAttribute: key => attrs[key] ?? null,
             removeAttribute(key) { delete attrs[key]; if (key === 'src') delete this.src; },
-            appendChild(child) { this.children.push(child); child.parentElement = this; return child; },
+            appendChild(child) { this.children.push(child); child.parentElement = child.parentNode = this; return child; },
             replaceChildren(...children) { this.children = []; children.forEach(child => this.appendChild(child)); },
+            insertBefore(child, before) {
+                child.remove();
+                const at = before ? this.children.indexOf(before) : -1;
+                if (at < 0) this.children.push(child); else this.children.splice(at, 0, child);
+                child.parentElement = child.parentNode = this; return child;
+            },
+            remove() {
+                if (this.parentElement) this.parentElement.children = this.parentElement.children.filter(child => child !== this);
+                this.parentElement = this.parentNode = null;
+            },
+            blur() { if (document.activeElement === this) document.activeElement = null; },
             get options() { return this.children.filter(child => child.tagName === 'OPTION'); },
             focus() { document.activeElement = this; }, select() { this.selections++; },
             contains(other) { return this === other || this.children.some(child => child.contains(other)); },
@@ -106,7 +118,7 @@ function harness({handler, capabilities = caps(), withWorkbench = false, storage
         navigator: {clipboard: {async writeText(text) { copies.push(text); }}},
         ResizeObserver: class { constructor(fn) { this.fn = fn; observers.push(this); } observe() {} },
         setTimeout(fn, delay) { timers.set(++timerId, {fn, delay}); return timerId; }, clearTimeout: id => timers.delete(id),
-        requestAnimationFrame() { return 1; }, localStorage: {
+        requestAnimationFrame(fn) { frames.push(fn); return frames.length; }, localStorage: {
             getItem(key) { if (storageError) throw new Error('storage unavailable'); return storage.get(key) ?? null; },
             setItem(key, value) { if (storageError) throw new Error('storage full'); storage.set(key, value); },
         },
@@ -124,6 +136,7 @@ function harness({handler, capabilities = caps(), withWorkbench = false, storage
             return {ok: true, status: 200, json: async () => data ?? {}};
         },
     });
+    loadStrings(context);
     if (withWorkbench) vm.runInContext(workbench, context, {filename: 'static/workbench.js'});
     vm.runInContext(source, context, {filename: 'static/editor.js'});
     const editor = window.VietSubEditor;
@@ -146,6 +159,7 @@ function harness({handler, capabilities = caps(), withWorkbench = false, storage
     }
     return {editor, window, document, elements, calls, timers, copies, handoffs, observers, change, runTimer, storage,
         async init() { await window.emit('load').done; await settle(); },
+        flushFrames() { while (frames.length) frames.shift()(); },
         async receive(value = snapshot()) { editor.projectReceived(value); await settle(); },
         navigate() { navigation++; },
     };
@@ -1264,4 +1278,77 @@ test('SRT tools: readability check, timing operations and export talk to their e
     await h.elements['editor-srt-export-vtt-btn'].emit('click').done;
     assert.equal(calls.filter(call => call.action === 'export').length, exportsBefore, 'unsaved edits are not exported');
     assert.match(status(), /Lưu SRT.*trước khi xuất/);
+});
+
+
+test('srtWindow picks the rows around the viewport from prefix offsets', () => {
+    const offsets = Float64Array.from({length: 101}, (_, i) => i * 50);
+    assert.deepEqual([...helpers.srtWindow(offsets, 0, 200, 100)], [0, 7]);
+    assert.deepEqual([...helpers.srtWindow(offsets, 1000, 200, 100)], [18, 27]);
+    assert.deepEqual([...helpers.srtWindow(offsets, 99999, 200, 100)], [99, 100], 'a scroll past the end keeps the last row');
+    assert.deepEqual([...helpers.srtWindow(offsets, 0, 0)], [0, 40], 'without layout the first rows are shown');
+    assert.deepEqual([...helpers.srtWindow(new Float64Array(1), 0, 400)], [0, 0]);
+});
+
+test('a 2,400-cue SRT renders only the rows near the viewport, follows scrolling and playback, and keeps invalid times', async () => {
+    const cues = Array.from({length: 2400}, (_, i) => ({index: i + 1, start_ms: i * 1000, end_ms: i * 1000 + 900, text: `Câu số ${i + 1}`, raw_text: ''}));
+    const h = harness({handler: (url, opts) => {
+        if (url === '/api/editor/projects/job-a/srt' && (!opts?.method || opts.method === 'GET')) return {job_id: 'job-a', cues, has_raw: false, has_backup: false, locked: false};
+    }});
+    await h.init(); await h.receive();
+    const list = h.elements['editor-srt-list'];
+    const shown = () => list.children.map(row => Number(row.dataset.cueIndex));
+    const scrollTo = async top => { list.scrollTop = top; await list.emit('scroll').done; h.flushFrames(); };
+    assert.equal(h.editor.state().srtCount, 2400);
+    assert.ok(list.children.length > 0 && list.children.length <= 60, `rendered ${list.children.length} rows`);
+    assert.equal(shown()[0], 0);
+    // Rows measure 30px in this harness: the space below stands in for every row that is not rendered.
+    assert.equal(list.style['--srt-space-above'], '0px');
+    assert.equal(list.style['--srt-space-below'], `${(2400 - list.children.length) * 30}px`);
+    assert.equal(list.children[0].getAttribute('aria-setsize'), '2400');
+    assert.equal(list.children[1].getAttribute('aria-posinset'), '2');
+
+    // An invalid time stays with its cue while the row leaves the window and comes back.
+    const start0 = list.children[0].children[0].children[1];
+    start0.value = 'sai giờ';
+    await list.emit('change', {target: start0}).done;
+    assert.equal(h.editor.state().srtInvalidCount, 1);
+    await scrollTo(30000);
+    assert.ok(shown().includes(1000) && !shown().includes(0), shown().slice(0, 3).join());
+    assert.ok(list.children.length <= 60, `rendered ${list.children.length} rows`);
+    assert.equal(list.style['--srt-space-above'], `${shown()[0] * 30}px`);
+    await scrollTo(0);
+    const again = list.children[0].children[0].children[1];
+    assert.equal(again.value, 'sai giờ');
+    assert.equal(again.getAttribute('aria-invalid'), 'true');
+    assert.equal(h.editor.state().srtInvalidCount, 1);
+    assert.equal(h.elements['editor-srt-save-btn'].disabled, true);
+
+    // A field being edited is blurred, so its change is committed, before its row leaves the window.
+    let blurred = 0;
+    const text3 = list.children[3].children.at(-1);
+    text3.focus(); text3.blur = () => { blurred += 1; h.document.activeElement = null; };
+    await scrollTo(60000);
+    assert.equal(blurred, 1);
+
+    // Playback of a cue outside the window scrolls the list to it and renders it marked as playing.
+    const video = h.elements['editor-video'];
+    video.currentTime = 100.5;
+    await video.emit('timeupdate').done;
+    assert.equal(h.editor.state().activeCueIndex, 100);
+    assert.equal(list.scrollTop, 3000);
+    assert.equal(list.children.find(row => row.dataset.cueIndex === '100')?.dataset.active, 'true');
+
+    // Adding a cue far down the list focuses its new row.
+    await list.emit('click', {target: list.children.find(row => row.dataset.cueIndex === '100').children[0].children[0]}).done;
+    await scrollTo(0);
+    await h.elements['editor-srt-add-btn'].emit('click').done;
+    assert.equal(h.editor.state().srtCount, 2401);
+    assert.equal(h.document.activeElement?.dataset?.cueIndex, '101');
+
+    // Searching filters before windowing; a rebuild drops invalid times, as it always has.
+    h.elements['editor-srt-search'].value = 'Câu số 1999';
+    await h.elements['editor-srt-search'].emit('input').done;
+    assert.deepEqual(shown(), [1999]);
+    assert.equal(h.editor.state().srtInvalidCount, 0);
 });

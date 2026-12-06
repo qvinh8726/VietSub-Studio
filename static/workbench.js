@@ -1,6 +1,8 @@
 /* Presentation-only adapter. Business handlers, API requests and crop state stay in app.js. */
 (() => {
     'use strict';
+    // Interface strings come from static/locales (see static/i18n.js).
+    const t = (key, params) => window.VietSubI18n?.t(key, params) ?? key;
     const STORAGE_KEY = 'vietsub.studio.workbench.v1';
     const $ = id => document.getElementById(id);
     const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
@@ -69,10 +71,10 @@
         shell.classList.toggle('console-collapsed', layout.console_collapsed);
         const toggle = $('console-toggle-btn');
         toggle.setAttribute('aria-expanded', String(!layout.console_collapsed));
-        toggle.setAttribute('aria-label', layout.console_collapsed ? 'Mở rộng bảng nhật ký' : 'Thu gọn bảng nhật ký');
-        toggle.title = layout.console_collapsed ? 'Mở rộng nhật ký' : 'Thu gọn nhật ký';
+        toggle.setAttribute('aria-label', layout.console_collapsed ? t('workbench.mo_rong_bang_nhat_ky') : t('workbench.thu_gon_bang_nhat_ky'));
+        toggle.title = layout.console_collapsed ? t('workbench.mo_rong_nhat_ky') : t('workbench.thu_gon_nhat_ky');
         const toggleLabel = toggle.querySelector?.('.btn-label');
-        const toggleText = layout.console_collapsed ? 'Mở rộng' : 'Thu gọn';
+        const toggleText = layout.console_collapsed ? t('workbench.mo_rong') : t('workbench.thu_gon');
         if (toggleLabel) toggleLabel.textContent = toggleText;
         else if (!toggle.querySelector?.('svg')) toggle.textContent = toggleText;
         const side = $('sidebar-resizer'), bottom = $('console-resizer');
@@ -91,7 +93,7 @@
         saveChain = saveChain.then(() => adapter.request('/api/settings', {
             method: 'POST', body: JSON.stringify({workbench_layout: saved}),
         })).catch(error => {
-            if (sequence === saveSequence) adapter.notify(`Bố cục đã lưu trên trình duyệt; chưa lưu được vào app: ${error.message}`, 'error');
+            if (sequence === saveSequence) adapter.notify(t('workbench.bo_cuc_da_luu_tren', {message: error.message}), 'error');
         });
         return saveChain;
     }
@@ -223,15 +225,15 @@
             $(`${name}-back-source`).addEventListener('click', () => selectWorkspace('vietsub', true));
             $(`${name}-refresh-project`).addEventListener('click', () => adapter.refreshProject?.(name, projects[name]?.job_id));
             $(`${name}-video`).addEventListener('error', () => {
-                $(`${name}-video-status`).textContent = 'Không phát được video trong trình duyệt này. File và thông tin project vẫn được giữ; thử kiểm tra lại file.';
+                $(`${name}-video-status`).textContent = t('workbench.khong_phat_duoc_video_trong');
             });
         }
     }
     function cropText(box) {
-        if (!box) return 'Chưa có vùng OCR trong manifest';
+        if (!box) return t('workbench.chua_co_vung_ocr_trong');
         const {x, y, width, height} = box;
-        if (![x, y, width, height].every(Number.isFinite) || x < 0 || y < 0 || width <= 0 || height <= 0 || x + width > 1.000001 || y + height > 1.000001) return 'Crop không hợp lệ (cần toạ độ nguồn 0–1)';
-        return `x ${x.toFixed(4)} · y ${y.toFixed(4)} · rộng ${width.toFixed(4)} · cao ${height.toFixed(4)}`;
+        if (![x, y, width, height].every(Number.isFinite) || x < 0 || y < 0 || width <= 0 || height <= 0 || x + width > 1.000001 || y + height > 1.000001) return t('workbench.crop_khong_hop_le_can');
+        return t('workbench.x_fixed_y_fixed2_rong', {fixed: x.toFixed(4), fixed2: y.toFixed(4), fixed3: width.toFixed(4), fixed4: height.toFixed(4)});
     }
     function projectVideoUrl(value, jobId) {
         if (typeof value !== 'string' || !value || !jobId) return '';
@@ -255,7 +257,7 @@
         const manifest = snapshot.manifest, assets = manifest.assets || {}, metadata = manifest.metadata || {}, source = manifest.source || {};
         const text = (field, value) => {
             const node = $(`${name}-${field}`);
-            const formatted = typeof value === 'string' && value ? value : 'Chưa có';
+            const formatted = typeof value === 'string' && value ? value : t('workbench.chua_co');
             node.textContent = formatted;
             if (['video-path', 'srt', 'manifest', 'source'].includes(field)) node.title = formatted;
         };
@@ -263,17 +265,17 @@
         text('project-id', `${snapshot.job_id} / ${manifest.project_id || '—'}`);
         text('source', [source.url, source.video_id, source.original_video].filter(value => typeof value === 'string' && value).join(' · '));
         const selectedVideo = name === 'uploader' && assets.edited_video ? assets.edited_video : assets.video || assets.source_video;
-        text('video-path', snapshot.availability?.video === true ? selectedVideo : 'Video không còn khả dụng · không thể edit / upload');
-        text('srt', snapshot.availability?.translated_srt === true ? assets.translated_srt : 'Phụ đề Việt không còn khả dụng');
+        text('video-path', snapshot.availability?.video === true ? selectedVideo : t('workbench.video_khong_con_kha_dung'));
+        text('srt', snapshot.availability?.translated_srt === true ? assets.translated_srt : t('workbench.phu_de_viet_khong_con'));
         text('crop', cropText(manifest.crop_box));
         const resolution = manifest.source_resolution;
-        text('resolution', positive(resolution?.width) && positive(resolution?.height) ? `${resolution.width} × ${resolution.height}` : 'Chưa có độ phân giải nguồn');
+        text('resolution', positive(resolution?.width) && positive(resolution?.height) ? t('workbench.width_height', {width: resolution.width, height: resolution.height}) : t('workbench.chua_co_do_phan_giai'));
         text('manifest', snapshot.manifest_path);
         text('title', metadata.title); text('description', metadata.description);
         text('hashtags', Array.isArray(metadata.hashtags) ? metadata.hashtags.filter(value => typeof value === 'string').join(' ') : metadata.hashtags);
-        const stageNames = {vietsub: 'VietSub', editor: 'Auto Edit', uploader: 'Đăng đa nền tảng'};
-        const statuses = {success: 'Hoàn tất', not_started: 'Chưa bắt đầu', ready: 'Sẵn sàng', queued: 'Đang chờ', running: 'Đang chạy', error: 'Lỗi', cancelled: 'Đã huỷ'};
-        text('stages', Object.entries(stageNames).map(([key, label]) => `${label}: ${statuses[manifest.stages?.[key]?.status] || manifest.stages?.[key]?.status || 'Chưa bắt đầu'}`).join(' · '));
+        const stageNames = {vietsub: 'VietSub', editor: 'Auto Edit', uploader: t('workbench.dang_da_nen_tang')};
+        const statuses = {success: t('workbench.hoan_tat'), not_started: t('workbench.chua_bat_dau'), ready: t('workbench.san_sang'), queued: t('workbench.dang_cho'), running: t('workbench.dang_chay'), error: t('workbench.loi'), cancelled: t('workbench.da_huy')};
+        text('stages', Object.entries(stageNames).map(([key, label]) => `${label}: ${statuses[manifest.stages?.[key]?.status] || manifest.stages?.[key]?.status || t('workbench.chua_bat_dau')}`).join(' · '));
         const player = $(`${name}-video`), url = snapshot.availability?.video === true ? projectVideoUrl(snapshot.video_url, snapshot.job_id) : '';
         if (player.dataset.projectUrl !== url) {
             player.pause(); player.dataset.projectUrl = url;
@@ -281,9 +283,9 @@
             player.load();
         }
         player.hidden = !url; $(`${name}-video-placeholder`).hidden = Boolean(url);
-        $(`${name}-video-status`).textContent = url ? 'Preview video của đúng job; vùng OCR dùng toạ độ nguồn trong manifest, không lấy từ kích thước preview.' : 'Không có video preview khả dụng. Không tự mở đường dẫn file trong manifest.';
+        $(`${name}-video-status`).textContent = url ? t('workbench.preview_video_cua_dung_job') : t('workbench.khong_co_video_preview_kha');
         $(`${name}-empty`).hidden = true; $(`${name}-project`).hidden = false;
-        projectStatus(name, snapshot.ready === true ? 'Đã nhận project · chỉ chuẩn bị, chưa render / upload.' : 'Project thiếu video hoặc SRT; hãy khôi phục file trước khi tiếp tục.', snapshot.ready === true ? 'ready' : 'error');
+        projectStatus(name, snapshot.ready === true ? t('workbench.da_nhan_project_chi_chuan') : t('workbench.project_thieu_video_hoac_srt'), snapshot.ready === true ? 'ready' : 'error');
         // Auto Edit owns its draft and task state; never repaint its form from queue polling.
         if (name === 'editor') window.VietSubEditor?.projectReceived(snapshot, options);
         if (name === 'uploader') window.VietSubUploader?.projectReceived(snapshot, options);
@@ -389,13 +391,13 @@
         playBtn.disabled = !ready;
         const playLabel = playBtn.querySelector?.('.btn-label');
         const playPath = playBtn.querySelector?.('svg path');
-        if (playLabel) playLabel.textContent = player.paused ? 'Phát' : 'Tạm dừng';
-        else if (!playPath) playBtn.textContent = player.paused ? 'Phát' : 'Tạm dừng';
+        if (playLabel) playLabel.textContent = player.paused ? t('workbench.phat') : t('workbench.tam_dung');
+        else if (!playPath) playBtn.textContent = player.paused ? t('workbench.phat') : t('workbench.tam_dung');
         if (playPath) playPath.setAttribute('d', player.paused ? 'm8 5 11 7-11 7z' : 'M7 5h4v14H7zm6 0h4v14h-4z');
-        playBtn.setAttribute('aria-label', player.paused ? 'Phát video preview' : 'Tạm dừng video preview');
+        playBtn.setAttribute('aria-label', player.paused ? t('workbench.phat_video_preview') : t('workbench.tam_dung_video_preview'));
         for (const id of ['frame-back-btn', 'frame-forward-btn']) {
             $(id).disabled = !ready || !positive(fps);
-            $(id).title = positive(fps) ? `Một khung theo ${fps.toFixed(3)} fps; ước lượng với video VFR` : 'Chưa có FPS nguồn để tua từng khung';
+            $(id).title = positive(fps) ? t('workbench.mot_khung_theo_fixed_fps', {fixed: fps.toFixed(3)}) : t('workbench.chua_co_fps_nguon_de');
         }
         const seek = $('video-seek'); seek.disabled = !ready; seek.max = ready ? String(duration) : '1';
         seek.value = ready ? String(player.currentTime) : '0';
@@ -403,7 +405,7 @@
         $('video-timecode').textContent = `${formatTime(ready ? player.currentTime : 0)} / ${formatTime(ready ? duration : preview?.video_metadata?.duration)}`;
         const width = player.videoWidth || preview?.video_resolution?.width, height = player.videoHeight || preview?.video_resolution?.height;
         const details = [];
-        if (width && height) details.push(`${width} × ${height}`);
+        if (width && height) details.push(t('workbench.width_height', {width, height}));
         if (positive(fps)) details.push(`${Number(fps.toFixed(2))} fps`);
         $('video-metadata').textContent = details.join(' · ') || 'Video preview';
         scheduleFit();
@@ -412,7 +414,7 @@
         const player = $('preview-player');
         if ($('play-pause-btn').disabled) return;
         if (!player.paused) { player.pause(); return; }
-        try { await player.play(); } catch (error) { adapter.notify(`Không phát được preview: ${error.message}`, 'error'); }
+        try { await player.play(); } catch (error) { adapter.notify(t('workbench.khong_phat_duoc_preview_message', {message: error.message}), 'error'); }
     }
     function stepFrame(direction) {
         const player = $('preview-player');
@@ -432,7 +434,7 @@
         $('metric-speed').textContent = positive(download?.speed) ? (download.speed / 1048576).toLocaleString('vi-VN', {minimumFractionDigits: 1, maximumFractionDigits: 1}) : '—';
         const bitrate = preview?.video_metadata?.bit_rate;
         $('metric-bitrate').textContent = positive(bitrate) ? `${(bitrate / 1000000).toLocaleString('vi-VN', {maximumFractionDigits: 2})} Mb/s` : '—';
-        $('metric-bitrate').title = 'Bitrate của video preview';
+        $('metric-bitrate').title = t('workbench.bitrate_cua_video_preview');
     }
     function downloadChanged(download, prefix) {
         if (!initialized) return;
@@ -454,7 +456,7 @@
             } else {
                 for (const name of ['resolve', 'download', 'ocr', 'translate', 'done']) $(`step-${name}`).className = 'step';
                 $('workflow-progress').setAttribute('aria-valuenow', '0');
-                if ($('connection-banner').hidden) $('process-caption').textContent = 'Sẵn sàng';
+                if ($('connection-banner').hidden) $('process-caption').textContent = t('workbench.san_sang');
             }
         }
         window.VietSubVFX?.pipeline({jobId: data.job_id, step: data.step, status: data.status,
@@ -474,7 +476,7 @@
     }
     function motionHelp() {
         const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-        $('motion-help').textContent = reduced ? 'Windows đang yêu cầu giảm chuyển động; hiệu ứng được tạm tắt.' : 'Phản hồi nhẹ khi thao tác. Tự tắt khi Windows yêu cầu giảm chuyển động.';
+        $('motion-help').textContent = reduced ? t('workbench.windows_dang_yeu_cau_giam') : t('workbench.phan_hoi_nhe_khi_thao');
     }
     function applySettings(data) {
         if (!initialized) return;
@@ -494,7 +496,7 @@
         const next = checkbox.checked; window.VietSubVFX?.setEnabled(next);
         try {
             await adapter.request('/api/settings', {method: 'POST', body: JSON.stringify({sakuga_vfx_enabled: next})});
-            motionSaved = next; adapter.notify(next ? 'Đã bật hiệu ứng chuyển động.' : 'Đã tắt hiệu ứng chuyển động.');
+            motionSaved = next; adapter.notify(next ? t('workbench.da_bat_hieu_ung_chuyen') : t('workbench.da_tat_hieu_ung_chuyen'));
         } catch (error) {
             checkbox.checked = motionSaved; window.VietSubVFX?.setEnabled(motionSaved); adapter.notify(error.message, 'error');
         } finally { motionSaving = false; checkbox.disabled = false; motionHelp(); }
@@ -532,7 +534,7 @@
         $('video-seek').addEventListener('input', event => {
             if (!event.target.disabled) { player.currentTime = clamp(Number(event.target.value), 0, player.duration); refreshTransport(); }
         });
-        player.tabIndex = 0; player.setAttribute('aria-label', 'Video preview, dùng Space để phát hoặc dừng');
+        player.tabIndex = 0; player.setAttribute('aria-label', t('workbench.video_preview_dung_space_de'));
         player.addEventListener('keydown', event => {
             if (event.key === ' ') { event.preventDefault(); togglePlayback(); }
             if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') { event.preventDefault(); stepFrame(event.key === 'ArrowLeft' ? -1 : 1); }

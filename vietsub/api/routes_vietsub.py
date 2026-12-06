@@ -207,12 +207,13 @@ def handle_queue():
             client_revision = -1
         try:
             offset, limit = host.queue_paging(request.args)
+            wanted = host.queue_filter(request.args)
         except ValueError as error:
             return host.api_error(error, 400)
         with host.queue_state_lock:
             current_revision = host.queue_revision
             active_job_id = host.current_job_id
-        page = host.queue_page(offset, limit)
+        page = host.queue_page(offset, limit, wanted)
         if client_revision == current_revision:
             page["jobs"] = None         # the client's list is current; it only needs the totals
         return jsonify({
