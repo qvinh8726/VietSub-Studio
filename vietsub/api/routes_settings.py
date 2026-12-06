@@ -10,7 +10,7 @@ from vietsub import glossary as translation_glossary
 from vietsub import manifest as project_manifest
 from vietsub.api.accepts import accepts
 from vietsub.api.schema import Body, Field
-from vietsub.core import fsio
+from vietsub.core import fsio, ui_language
 from vietsub.core.context import HOST as host
 from vietsub.sources import browser as browser_source
 from vietsub.sources import ytdlp_source
@@ -28,7 +28,7 @@ SETTINGS_BODY = Body({
     "output_dir": Field("string", nullable=True), "crop_coords": Field("object", nullable=True),
     "edge_background": Field("boolean"), "sakuga_vfx_enabled": Field("boolean"),
     "workbench_layout": Field("object", nullable=True), "cookies_file": Field("string", nullable=True),
-    "source_cookies": Field("object"), "check_updates_on_start": Field("boolean"),
+    "source_cookies": Field("object"), "check_updates_on_start": Field("boolean"), "ui_language": Field("string"),
 })
 GLOSSARY_BODY = Body({"name": Field("string"), "entries": Field("array"), "style_note": Field("string"),
                       "activate": Field("boolean")})
@@ -167,6 +167,8 @@ def apply_settings_update(data):
             if not isinstance(data["check_updates_on_start"], bool):
                 raise ValueError("Tuỳ chọn tự kiểm tra bản mới phải là true hoặc false.")
             config["check_updates_on_start"] = data["check_updates_on_start"]
+        if "ui_language" in data:
+            config["ui_language"] = ui_language.validate(data["ui_language"])
         if "sakuga_vfx_enabled" in data:
             if type(data["sakuga_vfx_enabled"]) is not bool:
                 raise ValueError("Tuỳ chọn hiệu ứng chuyển động phải là true hoặc false.")
@@ -313,6 +315,7 @@ def handle_settings():
             **host.videocr_settings_fields(config),
             "edge_background": bool(config.get("edge_background", True)),
             "check_updates_on_start": host.update_check_enabled(config),
+            "ui_language": ui_language.saved(config),
             **host.workbench_settings_fields(config),
             **host.storage_settings_fields(config),
             **host.pipeline_settings_fields(config),

@@ -1,35 +1,37 @@
 /* Publish Hub owns only its workspace. All platform work is explicit and goes through the local app. */
 (() => {
     'use strict';
+    // Interface strings come from static/locales (see static/i18n.js).
+    const t = (key, params) => window.VietSubI18n?.t(key, params) ?? key;
     const $ = id => document.getElementById(id), clone = value => JSON.parse(JSON.stringify(value));
     const platformLabels = Object.freeze({ tiktok: 'TikTok', youtube: 'YouTube', facebook: 'Facebook', douyin: 'Douyin', bilibili: 'Bilibili', xiaohongshu: 'Xiaohongshu' });
-    const modes = ['public', 'private', 'draft'], modeLabels = { public: 'Công khai', private: 'Riêng tư', draft: 'Bản nháp' };
-    const uploadModes = ['assisted', 'auto'], uploadModeLabels = { assisted: 'Bán tự động', auto: 'Tự động hoàn toàn' };
+    const modes = ['public', 'private', 'draft'], modeLabels = { public: t('uploader.cong_khai'), private: t('uploader.rieng_tu'), draft: t('uploader.ban_nhap') };
+    const uploadModes = ['assisted', 'auto'], uploadModeLabels = { assisted: t('uploader.ban_tu_dong'), auto: t('uploader.tu_dong_hoan_toan') };
     const stepLabels = Object.freeze({
-        open_studio: '1/7 Mở trang đăng',
-        check_session: '2/7 Kiểm tra phiên',
-        upload_file: '3/7 Tải tệp video',
-        fill_metadata: '4/7 Điền tiêu đề & mô tả',
-        set_visibility: '5/7 Chọn chế độ hiển thị',
-        submit: '6/7 Chờ / Gửi đăng',
-        confirm: '7/7 Xác nhận hoàn tất',
+        open_studio: t('uploader.1_7_mo_trang_dang'),
+        check_session: t('uploader.2_7_kiem_tra_phien'),
+        upload_file: t('uploader.3_7_tai_tep_video'),
+        fill_metadata: t('uploader.4_7_dien_tieu_de'),
+        set_visibility: t('uploader.5_7_chon_che_do'),
+        submit: t('uploader.6_7_cho_gui_dang'),
+        confirm: t('uploader.7_7_xac_nhan_hoan'),
     });
     const statuses = {
-        queued: 'Đang chờ',
-        scheduled: 'Đã xếp lịch cục bộ',
-        running: 'Đang đăng',
-        awaiting_user_submit: 'Chờ bạn bấm Đăng trong trình duyệt',
-        success: 'Thành công',
-        error: 'Lỗi',
-        needs_verification: 'Cần xác minh thủ công',
-        cancelled: 'Đã huỷ',
-        uncertain: 'Chưa rõ kết quả · nguy cơ đăng trùng',
+        queued: t('uploader.dang_cho'),
+        scheduled: t('uploader.da_xep_lich_cuc_bo'),
+        running: t('uploader.dang_dang'),
+        awaiting_user_submit: t('uploader.cho_ban_bam_dang_trong'),
+        success: t('uploader.thanh_cong'),
+        error: t('uploader.loi'),
+        needs_verification: t('uploader.can_xac_minh_thu_cong'),
+        cancelled: t('uploader.da_huy'),
+        uncertain: t('uploader.chua_ro_ket_qua_nguy'),
     };
     // Backend phase codes never reach the screen untranslated; an unknown code is simply omitted.
     const phaseLabels = Object.freeze({
-        waiting: 'Chờ tới lượt', snapshot: 'Chụp bản sao video', prepare: 'Chuẩn bị', committing: 'Đang gửi lên nền tảng',
-        confirming: 'Đang xác nhận kết quả', verify: 'Đang xác minh', awaiting_user_submit: 'Chờ bạn bấm Đăng',
-        done: 'Xong', cancelled: 'Đã huỷ', interrupted: 'Bị gián đoạn', error: 'Lỗi',
+        waiting: t('uploader.cho_toi_luot'), snapshot: t('uploader.chup_ban_sao_video'), prepare: t('uploader.chuan_bi'), committing: t('uploader.dang_gui_len_nen_tang'),
+        confirming: t('uploader.dang_xac_nhan_ket_qua'), verify: t('uploader.dang_xac_minh'), awaiting_user_submit: t('uploader.cho_ban_bam_dang'),
+        done: 'Xong', cancelled: t('uploader.da_huy'), interrupted: t('uploader.bi_gian_doan'), error: t('uploader.loi'),
     });
     const scheduleFormat = new Intl.DateTimeFormat('vi-VN', {timeZone: 'Asia/Saigon', hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit', year: 'numeric'});
     // scheduled_at is epoch seconds from the queue; an ISO string is accepted for older payloads.
@@ -38,10 +40,10 @@
         return date && !Number.isNaN(date.getTime()) ? scheduleFormat.format(date) : '';
     }
     async function copyTaskCode(code) {
-        try { await window.navigator.clipboard.writeText(code); notify('Đã sao chép mã tác vụ.'); }
-        catch (_) { notify('Không sao chép được mã tác vụ.', 'error'); }
+        try { await window.navigator.clipboard.writeText(code); notify(t('uploader.da_sao_chep_ma_tac')); }
+        catch (_) { notify(t('uploader.khong_sao_chep_duoc_ma'), 'error'); }
     }
-    const sessionLabels = { unknown: 'Chưa kiểm tra', ready: 'Sẵn sàng', alive: 'Sẵn sàng', expired: 'Hết phiên', needs_verification: 'Cần xác minh', error: 'Lỗi kiểm tra' };
+    const sessionLabels = { unknown: t('uploader.chua_kiem_tra'), ready: t('uploader.san_sang'), alive: t('uploader.san_sang'), expired: t('uploader.het_phien'), needs_verification: t('uploader.can_xac_minh'), error: t('uploader.loi_kiem_tra') };
     const activeQueue = new Set(['queued', 'scheduled', 'running', 'awaiting_user_submit']);
     const activeSessions = new Set(['queued', 'running', 'needs_verification']);
     const sessionStatuses = new Set(['queued', 'running', 'needs_verification', 'success', 'error', 'cancelled']);
@@ -64,28 +66,28 @@
     function validateMetadata(value) {
         const errors = {}, raw = object(value) ? value : {};
         for (const [key, max] of [['title', 120], ['description', 5000], ['hashtags', 5000]]) {
-            if (typeof raw[key] !== 'string' || raw[key].length > max || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(raw[key]) || (key === 'title' && /[\r\n]/.test(raw[key]))) errors[key] = `${key}: văn bản không hợp lệ hoặc quá ${max} ký tự.`;
+            if (typeof raw[key] !== 'string' || raw[key].length > max || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(raw[key]) || (key === 'title' && /[\r\n]/.test(raw[key]))) errors[key] = t('uploader.key_van_ban_khong_hop', {key, max});
         }
         const hashtags = typeof raw.hashtags === 'string' ? raw.hashtags.split(/[\s,]+/u).filter(Boolean).map(tag => tag.startsWith('#') ? tag : '#' + tag) : [];
-        if (typeof raw.title === 'string' && !raw.title.trim()) errors.title = 'Cần tiêu đề video trước khi xếp hàng đăng.';
-        if (hashtags.length > 30 || hashtags.some(tag => tag.length > 81 || !/^#[\p{L}\p{M}\p{N}_]+$/u.test(tag))) errors.hashtags = 'Tối đa 30 hashtag; chỉ dùng chữ, số và gạch dưới, mỗi hashtag tối đa 80 ký tự sau #.';
+        if (typeof raw.title === 'string' && !raw.title.trim()) errors.title = t('uploader.can_tieu_de_video_truoc');
+        if (hashtags.length > 30 || hashtags.some(tag => tag.length > 81 || !/^#[\p{L}\p{M}\p{N}_]+$/u.test(tag))) errors.hashtags = t('uploader.toi_da_30_hashtag_chi');
         return { errors, metadata: { title: typeof raw.title === 'string' ? raw.title.trim() : '', description: typeof raw.description === 'string' ? raw.description.trim() : '', hashtags: [...new Set(hashtags)] } };
     }
     function parseYoutubeClientSecretJson(raw) {
-        if (typeof raw !== 'string' || !raw.trim()) return { error: 'Dán nội dung client_secret.json (loại Desktop app) trước khi nạp.' };
-        if (byteLength(raw) > 65536) return { error: 'Tệp client_secret.json vượt quá giới hạn 64 KiB.' };
+        if (typeof raw !== 'string' || !raw.trim()) return { error: t('uploader.dan_noi_dung_client_secret') };
+        if (byteLength(raw) > 65536) return { error: t('uploader.tep_client_secret_json_vuot') };
         let parsed;
-        try { parsed = JSON.parse(raw); } catch (_) { return { error: 'Nội dung không phải JSON hợp lệ.' }; }
-        if (!object(parsed)) return { error: 'Cấu trúc client_secret.json không hợp lệ.' };
-        if (object(parsed.web) && !object(parsed.installed)) return { error: 'JSON này là loại Web application; hãy tạo OAuth Client loại Desktop app trên Google Cloud.' };
+        try { parsed = JSON.parse(raw); } catch (_) { return { error: t('uploader.noi_dung_khong_phai_json') }; }
+        if (!object(parsed)) return { error: t('uploader.cau_truc_client_secret_json') };
+        if (object(parsed.web) && !object(parsed.installed)) return { error: t('uploader.json_nay_la_loai_web') };
         const block = object(parsed.installed) ? parsed.installed : parsed;
         const client_id = typeof block.client_id === 'string' ? block.client_id.trim() : '';
         const client_secret = typeof block.client_secret === 'string' ? block.client_secret.trim() : '';
         if (!client_id || !client_id.endsWith('.apps.googleusercontent.com') || /[\s\u0000-\u001f\u007f]/.test(client_id)) {
-            return { error: 'client_id trong JSON không hợp lệ (cần dạng *.apps.googleusercontent.com).' };
+            return { error: t('uploader.client_id_trong_json_khong') };
         }
         if (!client_secret || client_secret.length < 6 || client_secret.length > 256 || /[\s\u0000-\u001f\u007f]/.test(client_secret)) {
-            return { error: 'client_secret trong JSON không hợp lệ.' };
+            return { error: t('uploader.client_secret_trong_json_khong') };
         }
         return { client_id, client_secret, error: '' };
     }
@@ -112,11 +114,11 @@
     function safeTraceUrl(value, id) { return validId(id) ? scopedUrl(value, `/api/uploader/queue/${encodeURIComponent(id)}/trace`, ['signature'], ['signature']) : ''; }
     function scheduleValue(mode, raw, now = Date.now()) {
         if (mode === 'now') return { scheduled_at: null, error: '' };
-        if (mode !== 'local' || typeof raw !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(raw)) return { error: 'Chọn ngày giờ hợp lệ theo Asia/Saigon.' };
+        if (mode !== 'local' || typeof raw !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(raw)) return { error: t('uploader.chon_ngay_gio_hop_le') };
         const iso = raw + ':00+07:00', parsed = Date.parse(iso);
-        if (!Number.isFinite(parsed) || new Date(parsed + 7 * 3600000).toISOString().slice(0, 16) !== raw) return { error: 'Ngày giờ không tồn tại.' };
-        if (parsed <= now + 1000) return { error: 'Giờ đăng phải ở tương lai (Asia/Saigon, UTC+07:00).' };
-        if (parsed > now + 366 * 86400000) return { error: 'Lịch đăng chỉ hỗ trợ trong vòng 366 ngày.' };
+        if (!Number.isFinite(parsed) || new Date(parsed + 7 * 3600000).toISOString().slice(0, 16) !== raw) return { error: t('uploader.ngay_gio_khong_ton_tai') };
+        if (parsed <= now + 1000) return { error: t('uploader.gio_dang_phai_o_tuong') };
+        if (parsed > now + 366 * 86400000) return { error: t('uploader.lich_dang_chi_ho_tro') };
         return { scheduled_at: iso, error: '' };
     }
     function validSnapshot(value) { return object(value) && validId(value.job_id) && object(value.manifest) && (!value.workspace || value.workspace === 'uploader'); }
@@ -204,12 +206,12 @@
         const controller = new AbortController(), timer = setTimeout(() => controller.abort(), timeoutMs);
         try {
             const response = await fetch(url, { ...rest, method, headers, credentials: 'same-origin', signal: controller.signal });
-            let data; try { data = await response.json(); } catch (_) { throw new Error('Publish Hub nhận phản hồi không phải JSON.'); }
+            let data; try { data = await response.json(); } catch (_) { throw new Error(t('uploader.publish_hub_nhan_phan_hoi')); }
             if (!response.ok) { const error = new Error(typeof data?.error === 'string' ? data.error : `Publish Hub: HTTP ${response.status}`); error.status = response.status; throw error; }
-            if (!object(data)) throw new Error('Publish Hub nhận dữ liệu không hợp lệ.');
+            if (!object(data)) throw new Error(t('uploader.publish_hub_nhan_du_lieu'));
             return data;
         } catch (error) {
-            const failure = error.name === 'AbortError' ? new Error('App không phản hồi đúng hạn; kiểm tra lại trước khi gửi thêm tác vụ.') : error instanceof TypeError ? new Error('Không kết nối được Publish Hub trên máy này.') : error;
+            const failure = error.name === 'AbortError' ? new Error(t('uploader.app_khong_phan_hoi_dung')) : error instanceof TypeError ? new Error(t('uploader.khong_ket_noi_duoc_publish')) : error;
             if (method !== 'GET' && (!failure.status || failure.status >= 500)) failure.uncertainMutation = true;
             throw failure;
         } finally { clearTimeout(timer); }
@@ -226,27 +228,27 @@
     function platform(key) { return capabilities?.platforms.find(item => item.key === key); }
     function validation(record, confirmation = true) {
         const issues = [], checked = validateMetadata(record?.metadata);
-        if (!record || !currentReady()) issues.push('Chọn video khả dụng và kiểm tra lại project nếu có lỗi.');
+        if (!record || !currentReady()) issues.push(t('uploader.chon_video_kha_dung_va'));
         const selectedProfiles = record ? [...record.selected].map(id => profiles.find(item => item.id === id)) : [];
         const allSelectedYoutubeApi = selectedProfiles.length > 0 && selectedProfiles.every(p => isYoutubeApiProfile(p) && p?.youtube_api?.connected === true);
         if (!capabilities?.browser_available && !allSelectedYoutubeApi) {
-            issues.push('Trình duyệt tự động hoá chưa khả dụng.');
+            issues.push(t('uploader.trinh_duyet_tu_dong_hoa'));
         }
-        if (profilesError) issues.push('Đọc lại danh sách tài khoản trước khi đăng.');
+        if (profilesError) issues.push(t('uploader.doc_lai_danh_sach_tai'));
         if (Object.keys(checked.errors).length) issues.push(...Object.values(checked.errors));
         if (record) {
-            if (record.aiTask && ['queued', 'running'].includes(record.aiTask.status)) issues.push('Chờ metadata AI hoàn tất trước khi duyệt và xếp hàng đăng.');
-            if (record.selected.size > 30) issues.push('Mỗi yêu cầu chỉ hỗ trợ tối đa 30 tài khoản.');
-            if (!record.selected.size) issues.push('Chọn ít nhất một tài khoản.');
+            if (record.aiTask && ['queued', 'running'].includes(record.aiTask.status)) issues.push(t('uploader.cho_metadata_ai_hoan_tat'));
+            if (record.selected.size > 30) issues.push(t('uploader.moi_yeu_cau_chi_ho'));
+            if (!record.selected.size) issues.push(t('uploader.chon_it_nhat_mot_tai'));
             for (const id of record.selected) {
                 const profile = profiles.find(item => item.id === id);
-                if (!profile || profile.session_status !== 'ready' || profileLocked(id)) issues.push(`Tài khoản ${profile?.name || id} chưa sẵn sàng hoặc đang bận.`);
-                if (profile && isYoutubeApiProfile(profile) && profile.youtube_api?.connected !== true) issues.push(`Tài khoản ${profile.name} chưa kết nối YouTube Data API v3 (OAuth2).`);
-                if (profile && !platform(profile.platform)?.modes.includes(record.visibility)) issues.push(`${platformLabels[profile.platform]} không hỗ trợ ${modeLabels[record.visibility]}. Chọn chế độ chung hoặc bỏ tài khoản đó.`);
+                if (!profile || profile.session_status !== 'ready' || profileLocked(id)) issues.push(t('uploader.tai_khoan_value_chua_san', {value: profile?.name || id}));
+                if (profile && isYoutubeApiProfile(profile) && profile.youtube_api?.connected !== true) issues.push(t('uploader.tai_khoan_name_chua_ket', {name: profile.name}));
+                if (profile && !platform(profile.platform)?.modes.includes(record.visibility)) issues.push(t('uploader.value_khong_ho_tro_value2', {value: platformLabels[profile.platform], value2: modeLabels[record.visibility]}));
             }
-            if (record.kind === 'project' && record.asset === 'source' && !record.sourceConfirmed) issues.push('Xác nhận chủ động dùng video nguồn chưa Auto Edit.');
+            if (record.kind === 'project' && record.asset === 'source' && !record.sourceConfirmed) issues.push(t('uploader.xac_nhan_chu_dong_dung'));
             const schedule = scheduleValue(record.scheduleMode, record.scheduledLocal); if (schedule.error) issues.push(schedule.error);
-            if (confirmation && record.visibility === 'public' && !$('uploader-confirm-public').checked) issues.push('Cần xác nhận rõ trước khi đăng công khai.');
+            if (confirmation && record.visibility === 'public' && !$('uploader-confirm-public').checked) issues.push(t('uploader.can_xac_nhan_ro_truoc'));
         }
         return { issues, metadata: checked.metadata, scheduled_at: record ? scheduleValue(record.scheduleMode, record.scheduledLocal).scheduled_at : null };
     }
@@ -254,7 +256,7 @@
         if (!current) return;
         for (const key of ['title', 'description', 'hashtags']) {
             $(`uploader-${key}-input`).value = current.metadata[key];
-            $(`uploader-${key}`).textContent = current.metadata[key] || 'Chưa có';
+            $(`uploader-${key}`).textContent = current.metadata[key] || t('uploader.chua_co');
         }
         $('uploader-visibility').value = current.visibility; $('uploader-schedule-mode').value = current.scheduleMode;
         $('uploader-upload-mode').value = current.uploadMode || 'assisted';
@@ -267,7 +269,7 @@
         $('uploader-content-fields').disabled = !ready || busy || pending;
         $('uploader-save-metadata').disabled = !ready || busy || pending || current?.kind !== 'project';
         $('uploader-generate-metadata').disabled = !ready || busy || pending || current?.kind !== 'project' || current?.snapshot?.availability?.translated_srt !== true || Boolean(current?.aiTask && ['queued', 'running'].includes(current.aiTask.status));
-        $('uploader-generate-metadata').title = current?.kind === 'media' ? 'MP4 riêng không có SRT; nhập metadata thủ công.' : 'Dùng provider dịch đã cấu hình để tạo metadata từ SRT; chỉ chạy khi bấm.';
+        $('uploader-generate-metadata').title = current?.kind === 'media' ? t('uploader.mp4_rieng_khong_co_srt') : t('uploader.dung_provider_dich_da_cau');
         $('uploader-scheduled-at').disabled = !ready || busy || pending || current?.scheduleMode !== 'local';
         $('uploader-public-confirm-row').hidden = current?.visibility !== 'public';
         $('uploader-source-ack-row').hidden = current?.kind !== 'project' || current?.asset !== 'source';
@@ -284,15 +286,15 @@
         if (clearBtn) {
             const clearable = jobs.some(task => ['success', 'error', 'cancelled'].includes(task.status));
             clearBtn.disabled = queueLoading || clearFinishedBusy || !clearable;
-            clearBtn.textContent = clearFinishedBusy ? 'Đang dọn…' : 'Dọn đã xong';
+            clearBtn.textContent = clearFinishedBusy ? t('uploader.dang_don') : t('uploader.don_da_xong');
         }
         $('uploader-queue-submit').disabled = !ready || busy || (!pending && validation(current).issues.length > 0);
-        $('uploader-queue-submit').textContent = pending ? 'Kiểm tra / gửi lại đúng request đã mất phản hồi' : current?.busy === 'queue' ? 'Đang gửi hàng đợi…' : 'Thêm vào hàng đợi đăng →';
+        $('uploader-queue-submit').textContent = pending ? t('uploader.kiem_tra_gui_lai_dung') : current?.busy === 'queue' ? t('uploader.dang_gui_hang_doi') : t('uploader.them_vao_hang_doi_dang');
         const blockers = current && !pending ? validation(current, false).issues : [];
-        const modeSummary = uploadModeLabels[current?.uploadMode || 'assisted'] || 'Bán tự động';
+        const modeSummary = uploadModeLabels[current?.uploadMode || 'assisted'] || t('uploader.ban_tu_dong');
         const debugSummary = current?.debugMode ? ' · Debug Trace' : '';
-        $('uploader-submit-summary').textContent = current ? `${current.selected.size} tài khoản · ${modeLabels[current.visibility]} · ${modeSummary}${debugSummary} · ${current.scheduleMode === 'local' ? 'Hẹn giờ cục bộ Asia/Saigon' : 'Ngay khi tới lượt'}. ${blockers.length ? blockers.join(' ') : 'Sẵn sàng duyệt và chủ động xếp hàng đăng.'}` : 'Chưa chọn tài khoản. Không có thao tác đăng tự động.';
-        $('uploader-draft-status').textContent = current ? current.dirty ? current.persisted ? 'Đã giữ nháp cục bộ' : 'Nháp chưa lưu được · đừng đóng app' : 'Nội dung đang duyệt' : 'Bản nháp';
+        $('uploader-submit-summary').textContent = current ? t('uploader.count_tai_khoan_value_modesummary', {count: current.selected.size, value: modeLabels[current.visibility], modeSummary, debugSummary, value2: current.scheduleMode === 'local' ? t('uploader.hen_gio_cuc_bo_asia') : t('uploader.ngay_khi_toi_luot'), value3: blockers.length ? blockers.join(' ') : t('uploader.san_sang_duyet_va_chu')}) : t('uploader.chua_chon_tai_khoan_khong');
+        $('uploader-draft-status').textContent = current ? current.dirty ? current.persisted ? t('uploader.da_giu_nhap_cuc_bo') : t('uploader.nhap_chua_luu_duoc_dung') : t('uploader.noi_dung_dang_duyet') : t('uploader.ban_nhap');
         if (current) {
             const error = validateMetadata(current.metadata).errors;
             $('uploader-metadata-error').textContent = Object.values(error).join(' ');
@@ -308,13 +310,13 @@
         if (player.dataset.projectUrl !== url) { player.pause(); player.dataset.projectUrl = url; if (url) player.src = url; else player.removeAttribute('src'); player.load(); }
         player.hidden = !url; $('uploader-video-placeholder').hidden = Boolean(url);
         $('uploader-empty').hidden = Boolean(record); $('uploader-project').hidden = !record;
-        $('uploader-asset-badge').textContent = !record ? 'Chưa chọn' : record.kind === 'media' ? 'MP4 riêng' : record.asset === 'edited' ? 'Video đã Auto Edit' : 'Video nguồn';
-        $('uploader-video-status').textContent = !url ? 'Không có URL video an toàn của đúng project/file. Không dùng đường dẫn manifest để phát.' : record.kind === 'media' ? 'MP4 đã tải vào app cục bộ; chưa đăng. Metadata AI không khả dụng vì không có SRT.' : record.asset === 'edited' ? 'Đang dùng video Auto Edit đã kế thừa; chưa đăng lên nền tảng.' : 'Đang xem video nguồn. Cần xác nhận chủ động dùng nguồn trước khi xếp hàng đăng.';
+        $('uploader-asset-badge').textContent = !record ? t('uploader.chua_chon') : record.kind === 'media' ? t('uploader.mp4_rieng') : record.asset === 'edited' ? t('uploader.video_da_auto_edit') : t('uploader.video_nguon');
+        $('uploader-video-status').textContent = !url ? t('uploader.khong_co_url_video_an') : record.kind === 'media' ? t('uploader.mp4_da_tai_vao_app') : record.asset === 'edited' ? t('uploader.dang_dung_video_auto_edit') : t('uploader.dang_xem_video_nguon_can');
     }
     function paintCurrent() {
         showVideo(current); paintMetadata(); refreshControls(); paintProfiles();
         if (current?.aiTask) $('uploader-ai-status').textContent = `Metadata AI: ${statuses[current.aiTask.status] || current.aiTask.status}${current.aiTask.error ? ' · ' + current.aiTask.error : ''}`;
-        else $('uploader-ai-status').textContent = current?.kind === 'media' ? 'MP4 riêng không có SRT. Nhập nội dung thủ công.' : '';
+        else $('uploader-ai-status').textContent = current?.kind === 'media' ? t('uploader.mp4_rieng_khong_co_srt_2') : '';
     }
     async function loadCapabilities() {
         const sequence = ++capabilitySequence;
@@ -322,19 +324,19 @@
             const data = await request('/api/uploader/capabilities');
             if (sequence !== capabilitySequence) return;
             if (typeof data.browser_available !== 'boolean' || !Array.isArray(data.platforms) || data.timezone !== 'Asia/Saigon' || data.scheduling !== 'local' ||
-                data.platforms.length !== 6 || new Set(data.platforms.map(item => item.key)).size !== 6 || data.platforms.some(item => !Object.hasOwn(platformLabels, item.key) || !Array.isArray(item.modes) || item.modes.some(mode => !modes.includes(mode)))) throw new Error('Ma trận khả năng Publish Hub không hợp lệ.');
+                data.platforms.length !== 6 || new Set(data.platforms.map(item => item.key)).size !== 6 || data.platforms.some(item => !Object.hasOwn(platformLabels, item.key) || !Array.isArray(item.modes) || item.modes.some(mode => !modes.includes(mode)))) throw new Error(t('uploader.ma_tran_kha_nang_publish'));
             capabilities = data;
             let runtimeNote = data.browser_available
-                ? 'Trình duyệt cục bộ khả dụng · 6 nền tảng · profile tách biệt. Chưa mở đăng nhập hoặc gửi video lên nền tảng.'
-                : 'Chưa có trình duyệt tự động hoá. Có thể soạn nội dung hoặc dùng YouTube Data API v3; đăng nhập trình duyệt bị khoá. Kiểm tra cấu hình trình duyệt trong Thiết lập.';
-            if (data.selector_override?.override_active) runtimeNote += ' Đang áp dụng selectors.override.json cục bộ.';
+                ? t('uploader.trinh_duyet_cuc_bo_kha')
+                : t('uploader.chua_co_trinh_duyet_tu');
+            if (data.selector_override?.override_active) runtimeNote += t('uploader.dang_ap_dung_selectors_override');
             else if (typeof data.selector_override?.warning === 'string' && data.selector_override.warning) runtimeNote += ' ' + data.selector_override.warning;
             $('uploader-runtime-status').textContent = runtimeNote;
             $('uploader-runtime-status').dataset.state = data.browser_available ? '' : 'warn';
             const rows = [];
             for (const [key, label] of Object.entries(platformLabels)) {
                 const row = node('tr'); row.appendChild(node('th', label));
-                for (const mode of modes) row.appendChild(node('td', platform(key)?.modes.includes(mode) ? 'Có' : 'Không'));
+                for (const mode of modes) row.appendChild(node('td', platform(key)?.modes.includes(mode) ? t('uploader.co') : t('uploader.khong')));
                 rows.push(row);
             }
             $('uploader-capability-matrix').replaceChildren(...rows);
@@ -346,7 +348,7 @@
         const sequence = ++profileSequence; profilesLoading = true; refreshControls();
         try {
             const data = await request('/api/uploader/profiles'); if (sequence !== profileSequence) return;
-            if (!Array.isArray(data.profiles) || !data.profiles.every(validProfile) || new Set(data.profiles.map(item => item.id)).size !== data.profiles.length) throw new Error('Danh sách tài khoản không hợp lệ.');
+            if (!Array.isArray(data.profiles) || !data.profiles.every(validProfile) || new Set(data.profiles.map(item => item.id)).size !== data.profiles.length) throw new Error(t('uploader.danh_sach_tai_khoan_khong'));
             profiles = data.profiles.map(item => ({ ...item, session_status: item.session_status === 'alive' ? 'ready' : item.session_status }));
             profilesLoaded = true;
             profilesError = '';
@@ -360,7 +362,7 @@
                     persist(record);
                 }
             }
-            $('uploader-profiles-status').textContent = `${profiles.length} profile cục bộ. Chỉ profile sẵn sàng mới được xếp hàng đăng.`;
+            $('uploader-profiles-status').textContent = t('uploader.count_profile_cuc_bo_chi', {count: profiles.length});
         } catch (error) { if (sequence === profileSequence) { profilesError = error.message; $('uploader-profiles-status').textContent = error.message; } }
         finally { if (sequence === profileSequence) { profilesLoading = false; paintProfiles(); refreshControls(); } }
     }
@@ -374,7 +376,7 @@
         profileBusy.add(profile.id); paintProfiles(); refreshControls();
         try {
             const updated = await request(`/api/uploader/profiles/${encodeURIComponent(profile.id)}/config`, { method: 'POST', body: JSON.stringify({ upload_method: uploadMethod }) });
-            if (!validProfile(updated)) throw new Error('App chưa xác nhận cấu hình phương thức đăng.');
+            if (!validProfile(updated)) throw new Error(t('uploader.app_chua_xac_nhan_cau'));
             if (uploadMethod === 'youtube_api') {
                 const draft = getYtDraft(profile.id);
                 draft.open = true;
@@ -382,8 +384,8 @@
             }
             await loadProfiles();
             notify(uploadMethod === 'youtube_api'
-                ? 'Đã chuyển tài khoản YouTube sang YouTube Data API v3 (OAuth2). Hãy lưu Client ID/Secret và kết nối OAuth2.'
-                : 'Đã chuyển tài khoản YouTube về phương thức Trình duyệt (Playwright).');
+                ? t('uploader.da_chuyen_tai_khoan_youtube')
+                : t('uploader.da_chuyen_tai_khoan_youtube_2'));
         } catch (error) { notify(error.message, 'error'); }
         finally { profileBusy.delete(profile.id); paintProfiles(); refreshControls(); }
     }
@@ -398,7 +400,7 @@
         } else {
             payload = { client_id: draft.client_id.trim(), client_secret: draft.client_secret.trim() };
             if (!payload.client_id || !payload.client_secret) {
-                draft.message = 'Nhập Client ID và Client Secret, hoặc dán client_secret.json (Desktop app) rồi bấm Nạp từ JSON.';
+                draft.message = t('uploader.nhap_client_id_va_client');
                 draft.version = (draft.version || 0) + 1;
                 paintProfiles();
                 return;
@@ -407,11 +409,11 @@
         profileBusy.add(profile.id); paintProfiles(); refreshControls();
         try {
             const updated = await request(`/api/uploader/profiles/${encodeURIComponent(profile.id)}/youtube-oauth/config`, { method: 'POST', body: JSON.stringify(payload) });
-            if (!validProfile(updated)) throw new Error('App chưa xác nhận cấu hình YouTube OAuth2.');
-            draft.client_id = ''; draft.client_secret = ''; draft.raw_json = ''; draft.message = 'Đã mã hoá và lưu OAuth Client cục bộ (DPAPI). Bấm “Kết nối Google OAuth2” để cấp quyền.';
+            if (!validProfile(updated)) throw new Error(t('uploader.app_chua_xac_nhan_cau_2'));
+            draft.client_id = ''; draft.client_secret = ''; draft.raw_json = ''; draft.message = t('uploader.da_ma_hoa_va_luu');
             draft.open = true; draft.version = (draft.version || 0) + 1;
             await loadProfiles();
-            notify('Đã lưu OAuth Client YouTube (mã hoá DPAPI). Chưa đăng video.');
+            notify(t('uploader.da_luu_oauth_client_youtube'));
         } catch (error) { draft.message = error.message; draft.version = (draft.version || 0) + 1; notify(error.message, 'error'); }
         finally { profileBusy.delete(profile.id); paintProfiles(); refreshControls(); }
     }
@@ -421,24 +423,24 @@
         try {
             const data = await request(`/api/uploader/profiles/${encodeURIComponent(profile.id)}/youtube-oauth/start`, { method: 'POST', body: '{}' });
             const task = data.task || data;
-            if (!validSession(task, profile.id)) throw new Error('Phiên kết nối YouTube OAuth2 không hợp lệ.');
+            if (!validSession(task, profile.id)) throw new Error(t('uploader.phien_ket_noi_youtube_oauth2'));
             sessions.forEach((old, id) => { if (old.profile_id === profile.id) sessions.delete(id); });
             sessions.set(task.id, task);
-            notify('Đang mở trình duyệt để bạn cấp quyền YouTube Data API v3 (OAuth2 loopback cục bộ, tối đa 5 phút).');
+            notify(t('uploader.dang_mo_trinh_duyet_de'));
             schedulePoll();
         } catch (error) { notify(error.message, 'error'); }
         finally { profileBusy.delete(profile.id); paintProfiles(); refreshControls(); }
     }
     async function disconnectYoutubeOAuth(profile) {
         if (profileLocked(profile.id)) return;
-        if (!window.confirm(`Ngắt kết nối YouTube Data API v3 của “${profile.name}” và xoá token OAuth2 cục bộ?`)) return;
+        if (!window.confirm(t('uploader.ngat_ket_noi_youtube_data', {name: profile.name}))) return;
         profileBusy.add(profile.id); paintProfiles(); refreshControls();
         try {
             const updated = await request(`/api/uploader/profiles/${encodeURIComponent(profile.id)}/youtube-oauth/disconnect`, { method: 'POST', body: JSON.stringify({ keep_client: false }) });
-            if (!validProfile(updated)) throw new Error('App chưa xác nhận ngắt kết nối OAuth2.');
+            if (!validProfile(updated)) throw new Error(t('uploader.app_chua_xac_nhan_ngat'));
             if (current?.selected.delete(profile.id)) touched(current);
             await loadProfiles();
-            notify('Đã ngắt kết nối và xoá token YouTube OAuth2 cục bộ.');
+            notify(t('uploader.da_ngat_ket_noi_va'));
         } catch (error) { notify(error.message, 'error'); }
         finally { profileBusy.delete(profile.id); paintProfiles(); refreshControls(); }
     }
@@ -448,15 +450,15 @@
         const details = node('details', '', 'uploader-yt-api-panel');
         details.open = draft.open === null ? isYoutubeApiProfile(profile) : Boolean(draft.open);
         details.addEventListener('toggle', () => { draft.open = details.open; });
-        details.appendChild(node('summary', 'YouTube Data API v3 (tùy chọn · ổn định hơn trình duyệt)'));
+        details.appendChild(node('summary', t('uploader.youtube_data_api_v3_tuy')));
 
         const methodRow = node('div', '', 'uploader-yt-method-row');
-        methodRow.appendChild(node('span', 'Phương thức đăng:', 'field-label'));
+        methodRow.appendChild(node('span', t('uploader.phuong_thuc_dang'), 'field-label'));
         const select = node('select', '', 'select-input');
         select.disabled = locked;
         select.dataset.uploaderFocus = `yt-method-${profile.id}`;
-        select.setAttribute('aria-label', `Phương thức đăng cho ${profile.name}`);
-        for (const [val, label] of [['browser', 'Trình duyệt (Playwright)'], ['youtube_api', 'YouTube Data API v3 (OAuth2)']]) {
+        select.setAttribute('aria-label', t('uploader.phuong_thuc_dang_cho_name', {name: profile.name}));
+        for (const [val, label] of [['browser', t('uploader.trinh_duyet_playwright')], ['youtube_api', 'YouTube Data API v3 (OAuth2)']]) {
             const opt = node('option', label); opt.value = val; opt.selected = (profile.upload_method || 'browser') === val; select.appendChild(opt);
         }
         select.value = profile.upload_method || 'browser';
@@ -465,18 +467,18 @@
         details.appendChild(methodRow);
 
         const statusText = yt.connected
-            ? `OAuth2: Đã kết nối${yt.channel_title ? ` · Kênh “${yt.channel_title}”` : ''}.`
-            : yt.configured ? 'OAuth2: Đã lưu Client ID (DPAPI) · Chưa cấp quyền Google.' : 'OAuth2: Chưa cấu hình Client ID / Secret.';
+            ? t('uploader.oauth2_da_ket_noi_value', {value: yt.channel_title ? t('uploader.kenh_channel_title', {channel_title: yt.channel_title}) : ''})
+            : yt.configured ? t('uploader.oauth2_da_luu_client_id') : t('uploader.oauth2_chua_cau_hinh_client');
         details.appendChild(node('p', statusText, 'uploader-yt-status'));
-        details.appendChild(node('p', 'Dùng OAuth Client (Desktop app) cá nhân trên Google Cloud. Hạn mức mặc định ~10.000 units/ngày (≈ 6 video/ngày). App chưa xác minh (Unverified) sẽ bị Google tự đặt video ở chế độ Riêng tư.', 'field-help'));
+        details.appendChild(node('p', t('uploader.dung_oauth_client_desktop_app'), 'field-help'));
 
         const jsonInput = node('textarea', '', 'uploader-yt-json-input');
         jsonInput.rows = 2;
-        jsonInput.placeholder = 'Dán nhanh nội dung client_secret.json (loại Desktop app / installed)…';
+        jsonInput.placeholder = t('uploader.dan_nhanh_noi_dung_client');
         jsonInput.value = draft.raw_json;
         jsonInput.disabled = locked;
         jsonInput.dataset.uploaderFocus = `yt-json-${profile.id}`;
-        jsonInput.setAttribute('aria-label', `Nội dung client_secret.json cho ${profile.name}`);
+        jsonInput.setAttribute('aria-label', t('uploader.noi_dung_client_secret_json', {name: profile.name}));
         jsonInput.addEventListener('input', () => { draft.raw_json = jsonInput.value; });
         details.appendChild(jsonInput);
 
@@ -489,7 +491,7 @@
         details.appendChild(idInput);
 
         const secretInput = node('input', '', 'text-input');
-        secretInput.type = 'password'; secretInput.autocomplete = 'off'; secretInput.placeholder = 'Client Secret (lưu mã hoá DPAPI)';
+        secretInput.type = 'password'; secretInput.autocomplete = 'off'; secretInput.placeholder = t('uploader.client_secret_luu_ma_hoa');
         secretInput.value = draft.client_secret; secretInput.disabled = locked;
         secretInput.dataset.uploaderFocus = `yt-csec-${profile.id}`;
         secretInput.setAttribute('aria-label', `YouTube OAuth Client Secret cho ${profile.name}`);
@@ -499,26 +501,26 @@
         if (draft.message) details.appendChild(node('p', draft.message, 'field-help'));
 
         const bar = node('div', '', 'uploader-profile-actions');
-        const loadJsonBtn = button('Nạp từ JSON', () => {
+        const loadJsonBtn = button(t('uploader.nap_tu_json'), () => {
             const parsed = parseYoutubeClientSecretJson(draft.raw_json);
             if (parsed.error) { draft.message = parsed.error; draft.version = (draft.version || 0) + 1; paintProfiles(); return; }
             draft.client_id = parsed.client_id; draft.client_secret = parsed.client_secret;
-            draft.message = 'Đã trích xuất Client ID & Client Secret từ JSON. Bấm “Lưu OAuth Client” để lưu mã hoá DPAPI.';
+            draft.message = t('uploader.da_trich_xuat_client_id');
             draft.open = true; draft.version = (draft.version || 0) + 1; paintProfiles();
         }, locked, 'btn-ghost');
         loadJsonBtn.dataset.uploaderFocus = `yt-parse-${profile.id}`;
         bar.appendChild(loadJsonBtn);
 
-        const saveBtn = button('Lưu OAuth Client', () => saveYoutubeOAuthConfig(profile), locked, 'btn-secondary');
+        const saveBtn = button(t('uploader.luu_oauth_client'), () => saveYoutubeOAuthConfig(profile), locked, 'btn-secondary');
         saveBtn.dataset.uploaderFocus = `yt-save-${profile.id}`;
         bar.appendChild(saveBtn);
 
-        const connectBtn = button('Kết nối Google OAuth2', () => startYoutubeOAuth(profile), locked || !yt.configured, 'btn-secondary');
+        const connectBtn = button(t('uploader.ket_noi_google_oauth2'), () => startYoutubeOAuth(profile), locked || !yt.configured, 'btn-secondary');
         connectBtn.dataset.uploaderFocus = `yt-connect-${profile.id}`;
         bar.appendChild(connectBtn);
 
         if (yt.configured || yt.connected) {
-            const disconnectBtn = button('Ngắt OAuth2', () => disconnectYoutubeOAuth(profile), locked, 'btn-danger');
+            const disconnectBtn = button(t('uploader.ngat_oauth2'), () => disconnectYoutubeOAuth(profile), locked, 'btn-danger');
             disconnectBtn.dataset.uploaderFocus = `yt-disconnect-${profile.id}`;
             bar.appendChild(disconnectBtn);
         }
@@ -557,7 +559,7 @@
         label.appendChild(input); label.appendChild(description); row.appendChild(label);
         if (typeof profile.detail === 'string' && profile.detail) row.appendChild(node('p', profile.detail, 'uploader-profile-detail'));
         const actions = node('div', '', 'uploader-profile-actions'), locked = profileLocked(profile.id);
-        for (const [action, text] of [['login', 'Đăng nhập thủ công'], ['check', 'Kiểm tra phiên'], ['delete', 'Xoá profile']]) {
+        for (const [action, text] of [['login', t('uploader.dang_nhap_thu_cong')], ['check', t('uploader.kiem_tra_phien')], ['delete', t('uploader.xoa_profile')]]) {
             const disabled = locked || (action === 'login' && !capabilities?.browser_available) || (action === 'check' && !ytApi && !capabilities?.browser_available);
             const el = button(text, () => profileAction(profile, action), disabled, action === 'delete' ? 'btn-danger' : 'btn-ghost');
             el.dataset.uploaderFocus = `${action}-${profile.id}`; actions.appendChild(el);
@@ -570,16 +572,16 @@
         if (task) {
             const panel = node('div', '', 'uploader-session');
             const heading = task.action === 'youtube_oauth'
-                ? 'Kết nối Google OAuth2 (loopback cục bộ)'
+                ? t('uploader.ket_noi_google_oauth2_loopback')
                 : task.action === 'login'
-                    ? 'Đăng nhập thủ công trong cửa sổ riêng của app'
-                    : 'Kiểm tra phiên cục bộ';
+                    ? t('uploader.dang_nhap_thu_cong_trong')
+                    : t('uploader.kiem_tra_phien_cuc_bo');
             panel.appendChild(node('strong', heading));
-            panel.appendChild(node('p', `${statuses[task.status] || 'Không rõ trạng thái'}${task.error ? ' · ' + task.error : ''}`, 'uploader-session-detail'));
+            panel.appendChild(node('p', `${statuses[task.status] || t('uploader.khong_ro_trang_thai')}${task.error ? ' · ' + task.error : ''}`, 'uploader-session-detail'));
             if (activeSessions.has(task.status)) {
                 const bar = node('div', '', 'uploader-profile-actions');
-                if (task.action === 'login') bar.appendChild(button('Tôi đã đăng nhập xong', () => sessionAction(task, 'finish'), profileBusy.has(profile.id), 'btn-secondary'));
-                bar.appendChild(button('Huỷ phiên thao tác', () => sessionAction(task, 'cancel'), profileBusy.has(profile.id), 'btn-danger')); panel.appendChild(bar);
+                if (task.action === 'login') bar.appendChild(button(t('uploader.toi_da_dang_nhap_xong'), () => sessionAction(task, 'finish'), profileBusy.has(profile.id), 'btn-secondary'));
+                bar.appendChild(button(t('uploader.huy_phien_thao_tac'), () => sessionAction(task, 'cancel'), profileBusy.has(profile.id), 'btn-danger')); panel.appendChild(bar);
             }
             row.appendChild(panel);
         }
@@ -593,7 +595,7 @@
             if (paintedProfilesEmpty === emptySig && list.children.length === 1) return;
             profileCardCache.clear();
             paintedProfilesEmpty = emptySig;
-            list.replaceChildren(node('p', profilesLoading ? 'Đang đọc profile…' : 'Chưa có profile. Chọn nền tảng và đặt tên để tạo; app không tự mở đăng nhập.', 'field-help'));
+            list.replaceChildren(node('p', profilesLoading ? t('uploader.dang_doc_profile') : t('uploader.chua_co_profile_chon_nen'), 'field-help'));
             return;
         }
         paintedProfilesEmpty = null;
@@ -666,33 +668,33 @@
     async function createProfile(event) {
         event?.preventDefault(); if (createBusy || !capabilities) return;
         const key = $('uploader-profile-platform').value, name = $('uploader-profile-name').value.trim();
-        if (!platform(key) || !name || name.length > 80 || /[\u0000-\u001f\u007f]/.test(name)) { $('uploader-profiles-status').textContent = 'Chọn nền tảng và tên từ 1–80 ký tự, không có ký tự điều khiển.'; return; }
+        if (!platform(key) || !name || name.length > 80 || /[\u0000-\u001f\u007f]/.test(name)) { $('uploader-profiles-status').textContent = t('uploader.chon_nen_tang_va_ten'); return; }
         createBusy = true; refreshControls();
         try {
             const data = await request('/api/uploader/profiles', { method: 'POST', body: JSON.stringify({ platform: key, name }) }), profile = data.profile || data;
-            if (!validProfile(profile)) throw new Error('App chưa xác nhận profile hợp lệ; đọc lại danh sách trước khi thử thêm.');
-            $('uploader-profile-name').value = ''; await loadProfiles(); notify('Đã tạo record profile cục bộ. Chưa đăng nhập hoặc đăng video.');
-        } catch (error) { notify(error.message + (error.uncertainMutation ? ' Đọc lại danh sách trước khi tạo thêm để tránh trùng profile.' : ''), 'error'); }
+            if (!validProfile(profile)) throw new Error(t('uploader.app_chua_xac_nhan_profile'));
+            $('uploader-profile-name').value = ''; await loadProfiles(); notify(t('uploader.da_tao_record_profile_cuc'));
+        } catch (error) { notify(error.message + (error.uncertainMutation ? t('uploader.doc_lai_danh_sach_truoc') : ''), 'error'); }
         finally { createBusy = false; refreshControls(); }
     }
     async function profileAction(profile, action) {
         const ytApi = isYoutubeApiProfile(profile);
         if (profileLocked(profile.id) || (action === 'login' && !capabilities?.browser_available) || (action === 'check' && !ytApi && !capabilities?.browser_available)) return;
-        if (action === 'delete' && !window.confirm(`Xoá record profile “${profile.name}”? Chỉ xoá record cục bộ, không xoá tài khoản hoặc bài đăng trên nền tảng.`)) return;
+        if (action === 'delete' && !window.confirm(t('uploader.xoa_record_profile_name_chi', {name: profile.name}))) return;
         profileBusy.add(profile.id); paintProfiles(); refreshControls();
         try {
             const data = await request(`/api/uploader/profiles/${encodeURIComponent(profile.id)}${action === 'delete' ? '' : '/' + action}`, { method: action === 'delete' ? 'DELETE' : 'POST', ...(action === 'delete' ? {} : { body: '{}' }) });
             if (action === 'delete') {
-                if (data.ok !== true) throw new Error('App chưa xác nhận xoá record; đọc lại danh sách trước khi thử tiếp.');
+                if (data.ok !== true) throw new Error(t('uploader.app_chua_xac_nhan_xoa'));
                 profiles = profiles.filter(item => item.id !== profile.id); ytDrafts.delete(profile.id);
                 sessions.forEach((task, id) => { if (task.profile_id === profile.id) sessions.delete(id); });
-                if (current?.selected.delete(profile.id)) touched(current); await loadProfiles(); notify('Đã xoá record profile theo phản hồi app.');
+                if (current?.selected.delete(profile.id)) touched(current); await loadProfiles(); notify(t('uploader.da_xoa_record_profile_theo'));
             } else {
                 const task = data.task || data;
-                if (!validSession(task, profile.id)) throw new Error('Phiên thao tác không hợp lệ; đọc lại trạng thái trước khi thao tác tiếp.');
+                if (!validSession(task, profile.id)) throw new Error(t('uploader.phien_thao_tac_khong_hop'));
                 // A profile has only one active session. A new explicit action replaces its old terminal task.
                 sessions.forEach((old, id) => { if (old.profile_id === profile.id) sessions.delete(id); }); sessions.set(task.id, task);
-                notify(action === 'login' ? 'Đăng nhập trong cửa sổ trình duyệt riêng. Khi xong, bấm “Tôi đã đăng nhập xong”; không tự giải CAPTCHA.' : 'Đã gửi yêu cầu kiểm tra phiên. Chưa đăng video.'); schedulePoll();
+                notify(action === 'login' ? t('uploader.dang_nhap_trong_cua_so') : t('uploader.da_gui_yeu_cau_kiem')); schedulePoll();
             }
         } catch (error) { notify(error.message, 'error'); }
         finally { profileBusy.delete(profile.id); paintProfiles(); refreshControls(); }
@@ -702,30 +704,30 @@
         profileBusy.add(task.profile_id); paintProfiles();
         try {
             const data = await request(`/api/uploader/sessions/${encodeURIComponent(task.id)}/${action}`, { method: 'POST', body: '{}' }), next = data.task || data;
-            if (!validSession(next, task.profile_id) || next.id !== task.id) throw new Error('Trạng thái phiên không khớp yêu cầu.');
-            sessions.set(next.id, next); await loadProfiles(); schedulePoll(); notify(action === 'finish' ? 'Đã yêu cầu kiểm tra đăng nhập; chỉ dùng tài khoản khi app báo sẵn sàng.' : 'Đã gửi yêu cầu huỷ phiên thao tác.');
+            if (!validSession(next, task.profile_id) || next.id !== task.id) throw new Error(t('uploader.trang_thai_phien_khong_khop'));
+            sessions.set(next.id, next); await loadProfiles(); schedulePoll(); notify(action === 'finish' ? t('uploader.da_yeu_cau_kiem_tra') : t('uploader.da_gui_yeu_cau_huy'));
         } catch (error) { notify(error.message, 'error'); }
         finally { profileBusy.delete(task.profile_id); paintProfiles(); refreshControls(); }
     }
     async function loadProject(record) {
         const sequence = ++record.loadSequence, revision = record.revision; record.loading = true;
-        if (current === record) { refreshControls(); notify('Đang đọc video và metadata Publish Hub của đúng project…'); }
+        if (current === record) { refreshControls(); notify(t('uploader.dang_doc_video_va_metadata')); }
         try {
             const data = await request(`/api/uploader/projects/${encodeURIComponent(record.id)}`);
             if (sequence !== record.loadSequence) return;
-            if (!validSnapshot(data.snapshot) || data.snapshot.job_id !== record.id || !['edited', 'source'].includes(data.asset) || !object(data.metadata)) throw new Error('Publish Hub trả sai project hoặc thiếu thông tin video.');
+            if (!validSnapshot(data.snapshot) || data.snapshot.job_id !== record.id || !['edited', 'source'].includes(data.asset) || !object(data.metadata)) throw new Error(t('uploader.publish_hub_tra_sai_project'));
             const url = data.snapshot.availability?.video === true ? safeProjectUrl(data.video_url, record.id) : '';
-            if (!url) throw new Error('Video không khả dụng hoặc URL không thuộc đúng job / API được phép.');
+            if (!url) throw new Error(t('uploader.video_khong_kha_dung_hoac'));
             const signedAsset = new URL(url, window.location.href).searchParams.get('asset');
-            if (signedAsset && signedAsset !== data.asset) throw new Error('Asset video không khớp URL đã ký.');
+            if (signedAsset && signedAsset !== data.asset) throw new Error(t('uploader.asset_video_khong_khop_url'));
             if (record.asset === 'edited' && data.asset === 'source') record.sourceConfirmed = false;
             record.snapshot = data.snapshot; record.videoUrl = url; record.asset = data.asset; record.loaded = true; record.loadFailed = false;
             if (record.revision === revision && !record.dirty && !record.restored) record.metadata = normalizeMetadata(data.metadata);
-            if (current === record) { showVideo(record); paintMetadata(); notify(record.dirty ? 'Đã đọc lại file. Các trường bạn đã chỉnh vẫn được giữ.' : 'Đã đọc project Publish Hub. Chưa gửi yêu cầu đăng.'); }
+            if (current === record) { showVideo(record); paintMetadata(); notify(record.dirty ? t('uploader.da_doc_lai_file_cac') : t('uploader.da_doc_project_publish_hub')); }
         } catch (error) {
             if (sequence !== record.loadSequence) return;
             record.loadFailed = true;
-            if (current === record) { showVideo(record); notify(error.message + ' Bản nháp nội dung vẫn được giữ; dùng Kiểm tra lại file.', 'error'); }
+            if (current === record) { showVideo(record); notify(error.message + t('uploader.ban_nhap_noi_dung_van'), 'error'); }
         } finally { if (sequence === record.loadSequence) { record.loading = false; if (current === record) refreshControls(); } }
     }
     function projectReceived(snapshot) {
@@ -747,55 +749,55 @@
         record.busy = 'save'; const revision = record.revision; refreshControls();
         try {
             const data = await request(`/api/uploader/projects/${encodeURIComponent(record.id)}`, { method: 'POST', body: JSON.stringify({ metadata: checked.metadata }) });
-            if (!validSnapshot(data.snapshot) || data.snapshot.job_id !== record.id || !object(data.metadata)) throw new Error('App chưa xác nhận metadata của đúng project.');
+            if (!validSnapshot(data.snapshot) || data.snapshot.job_id !== record.id || !object(data.metadata)) throw new Error(t('uploader.app_chua_xac_nhan_metadata'));
             if (record.revision === revision) { record.dirty = false; record.restored = false; persist(record); }
-            if (current === record) { refreshControls(); notify('App đã lưu metadata project. Chưa đăng video.'); }
-        } catch (error) { if (current === record) notify(error.message + ' Nội dung chỉnh sửa vẫn được giữ.', 'error'); }
+            if (current === record) { refreshControls(); notify(t('uploader.app_da_luu_metadata_project')); }
+        } catch (error) { if (current === record) notify(error.message + t('uploader.noi_dung_chinh_sua_van'), 'error'); }
         finally { record.busy = ''; if (current === record) refreshControls(); }
     }
     function validMetadataTask(task) { return object(task) && validId(task.id) && ['queued', 'running', 'success', 'error', 'cancelled'].includes(task.status); }
     async function generateMetadata() {
         const record = current;
         if (!record || $('uploader-generate-metadata').disabled || record.kind !== 'project' || record.uncertain) return;
-        if ((record.metadata.title || record.metadata.description || record.metadata.hashtags) && !window.confirm('Tạo metadata AI từ SRT của project? Kết quả chỉ thay nội dung khi bạn chưa chỉnh thêm trong lúc chờ. Không đăng video.')) return;
+        if ((record.metadata.title || record.metadata.description || record.metadata.hashtags) && !window.confirm(t('uploader.tao_metadata_ai_tu_srt'))) return;
         record.busy = 'metadata'; record.aiRevision = record.revision; refreshControls();
         try {
             const data = await request(`/api/uploader/projects/${encodeURIComponent(record.id)}/metadata`, { method: 'POST', body: '{}' }), task = data.task || data;
-            if (!validMetadataTask(task)) throw new Error('App chưa xác nhận tác vụ metadata hợp lệ.');
+            if (!validMetadataTask(task)) throw new Error(t('uploader.app_chua_xac_nhan_tac'));
             record.aiTask = task;
-            if (current === record) { $('uploader-ai-status').textContent = `Metadata AI: ${statuses[task.status] || task.status}`; notify('Đã gửi tác vụ tạo metadata từ SRT; chưa đăng video.'); }
+            if (current === record) { $('uploader-ai-status').textContent = `Metadata AI: ${statuses[task.status] || task.status}`; notify(t('uploader.da_gui_tac_vu_tao')); }
             if (task.status === 'success') applyGenerated(record, task);
             schedulePoll();
-        } catch (error) { if (current === record) notify(error.message + (error.uncertainMutation ? ' Kiểm tra app trước khi tạo lại để tránh chạy AI hai lần.' : ''), 'error'); }
+        } catch (error) { if (current === record) notify(error.message + (error.uncertainMutation ? t('uploader.kiem_tra_app_truoc_khi') : ''), 'error'); }
         finally { record.busy = ''; if (current === record) refreshControls(); }
     }
     function applyGenerated(record, task) {
-        if (!object(task.metadata)) throw new Error('Tác vụ AI hoàn tất nhưng không có metadata hợp lệ.');
+        if (!object(task.metadata)) throw new Error(t('uploader.tac_vu_ai_hoan_tat'));
         const metadata = normalizeMetadata(task.metadata), checked = validateMetadata(metadata);
-        if (Object.keys(checked.errors).length) throw new Error('Metadata AI vượt giới hạn; nội dung cũ vẫn được giữ.');
+        if (Object.keys(checked.errors).length) throw new Error(t('uploader.metadata_ai_vuot_gioi_han'));
         if (record.revision !== record.aiRevision) {
-            if (current === record) notify('AI đã hoàn tất nhưng bạn đã chỉnh nội dung sau khi gửi. Giữ nguyên bản chỉnh sửa, không tự ghi đè.');
+            if (current === record) notify(t('uploader.ai_da_hoan_tat_nhung'));
             return;
         }
         record.metadata = metadata; record.dirty = true; record.revision++; record.pending = null; persist(record);
-        if (current === record) { $('uploader-confirm-public').checked = false; paintMetadata(); refreshControls(); notify('Đã nhận metadata AI. Hãy duyệt và lưu / xếp hàng chủ động; chưa đăng video.'); }
+        if (current === record) { $('uploader-confirm-public').checked = false; paintMetadata(); refreshControls(); notify(t('uploader.da_nhan_metadata_ai_hay')); }
     }
     async function uploadMedia(event) {
         event?.preventDefault(); const input = $('uploader-media-file'), file = input.files?.[0];
         if (!file || mediaBusy) return;
-        if (!/\.mp4$/i.test(file.name) || (file.type && file.type !== 'video/mp4') || !Number.isFinite(file.size) || file.size <= 0) { $('uploader-media-status').textContent = 'Chọn một file MP4 không rỗng.'; return; }
-        const sequence = ++mediaSequence, revision = navigation; mediaBusy = true; refreshControls(); $('uploader-media-status').textContent = 'Đang tải MP4 vào app cục bộ; chưa gửi lên nền tảng…';
+        if (!/\.mp4$/i.test(file.name) || (file.type && file.type !== 'video/mp4') || !Number.isFinite(file.size) || file.size <= 0) { $('uploader-media-status').textContent = t('uploader.chon_mot_file_mp4_khong'); return; }
+        const sequence = ++mediaSequence, revision = navigation; mediaBusy = true; refreshControls(); $('uploader-media-status').textContent = t('uploader.dang_tai_mp4_vao_app');
         try {
             const body = new FormData(); body.append('video', file);
             const data = await request('/api/uploader/media', { method: 'POST', body, timeoutMs: 120000 });
             if (sequence !== mediaSequence) return;
-            if (!validId(data.id) || typeof data.name !== 'string' || !Number.isFinite(data.size_bytes) || data.size_bytes <= 0 || !object(data.metadata) || !safeMediaUrl(data.video_url, data.id)) throw new Error('App chưa trả MP4 / URL đã ký hợp lệ.');
+            if (!validId(data.id) || typeof data.name !== 'string' || !Number.isFinite(data.size_bytes) || data.size_bytes <= 0 || !object(data.metadata) || !safeMediaUrl(data.video_url, data.id)) throw new Error(t('uploader.app_chua_tra_mp4_url'));
             const record = newRecord('media', data.id, data.metadata); record.videoUrl = safeMediaUrl(data.video_url, data.id); record.loaded = true; record.asset = 'media'; record.name = data.name;
             records.set('media:' + data.id, record);
-            if (navigation !== revision) { $('uploader-media-status').textContent = 'MP4 đã vào app, nhưng project đã đổi trong lúc tải. Không tự thay project đang làm.'; return; }
+            if (navigation !== revision) { $('uploader-media-status').textContent = t('uploader.mp4_da_vao_app_nhung'); return; }
             current = record; navigation++; $('uploader-confirm-public').checked = false;
-            for (const [field, value] of Object.entries({ 'project-name': data.name, 'project-id': data.id, source: 'MP4 tải vào app cục bộ', 'video-path': data.name, srt: 'MP4 riêng không có SRT', crop: 'Không áp dụng', resolution: 'Xem video preview', manifest: 'Media cục bộ riêng, không có manifest project', stages: 'Chưa đăng' })) $(`uploader-${field}`).textContent = value;
-            paintCurrent(); $('uploader-media-status').textContent = `Đã nhận ${data.name}. Chưa đăng lên nền tảng.`; notify('Đã nhận MP4 cục bộ. Nhập nội dung và chọn tài khoản để tiếp tục.');
+            for (const [field, value] of Object.entries({ 'project-name': data.name, 'project-id': data.id, source: t('uploader.mp4_tai_vao_app_cuc'), 'video-path': data.name, srt: t('uploader.mp4_rieng_khong_co_srt_3'), crop: t('uploader.khong_ap_dung'), resolution: 'Xem video preview', manifest: t('uploader.media_cuc_bo_rieng_khong'), stages: t('uploader.chua_dang') })) $(`uploader-${field}`).textContent = value;
+            paintCurrent(); $('uploader-media-status').textContent = t('uploader.da_nhan_name_chua_dang', {name: data.name}); notify(t('uploader.da_nhan_mp4_cuc_bo'));
         } catch (error) { if (sequence === mediaSequence) $('uploader-media-status').textContent = error.message; }
         finally { if (sequence === mediaSequence) { mediaBusy = false; input.value = ''; refreshControls(); } }
     }
@@ -804,11 +806,11 @@
         const sequence = ++queueSequence, mutation = queueMutation; queueLoading = true; refreshControls();
         try {
             const data = await request('/api/uploader/queue'); if (sequence !== queueSequence || mutation !== queueMutation || [...records.values()].some(record => record.busy === 'queue') || queueBusy.size) return;
-            if (!Array.isArray(data.jobs) || !data.jobs.every(validQueueTask) || new Set(data.jobs.map(task => task.id)).size !== data.jobs.length) throw new Error('App trả hàng đợi đăng không hợp lệ.');
+            if (!Array.isArray(data.jobs) || !data.jobs.every(validQueueTask) || new Set(data.jobs.map(task => task.id)).size !== data.jobs.length) throw new Error(t('uploader.app_tra_hang_doi_dang'));
             const completed = data.jobs.filter(task => task.status === 'success' && jobs.some(old => old.id === task.id && activeQueue.has(old.status)));
-            jobs = data.jobs; queueError = ''; $('uploader-queue-status').textContent = 'Đã đọc trạng thái từ app cục bộ. Không tự thử lại / tạo tác vụ mới.'; paintQueue();
+            jobs = data.jobs; queueError = ''; $('uploader-queue-status').textContent = t('uploader.da_doc_trang_thai_tu'); paintQueue();
             for (const task of completed) window.VietSubVFX?.complete?.({ kind: 'upload', id: task.id, status: 'success', target: $('uploader-publish-jobs') });
-        } catch (error) { if (sequence === queueSequence) { queueError = error.message; $('uploader-queue-status').textContent = error.message + ' Giữ trạng thái cuối; bấm Đọc lại tiến độ để kết nối lại.'; } }
+        } catch (error) { if (sequence === queueSequence) { queueError = error.message; $('uploader-queue-status').textContent = error.message + t('uploader.giu_trang_thai_cuoi_bam'); } }
         finally { if (sequence === queueSequence) { queueLoading = false; paintProfiles(); refreshControls(); } }
     }
     let paintedQueueSignature = '';
@@ -825,7 +827,7 @@
             head.appendChild(node('span', statuses[task.status]));
             row.appendChild(head);
             const progress = node('div', '', 'uploader-job-progress'), fill = node('i');
-            progress.setAttribute('role', 'progressbar'); progress.setAttribute('aria-label', `Tiến độ ${platformLabels[task.platform]} ${task.id}`);
+            progress.setAttribute('role', 'progressbar'); progress.setAttribute('aria-label', t('uploader.tien_do_value_id', {value: platformLabels[task.platform], id: task.id}));
             progress.setAttribute('aria-valuemin', '0'); progress.setAttribute('aria-valuemax', '100'); progress.setAttribute('aria-valuenow', String(task.percent));
             fill.style.width = `${task.percent}%`; progress.appendChild(fill); row.appendChild(progress);
             const stepText = typeof task.step === 'string' && Object.hasOwn(stepLabels, task.step) ? ` · ${stepLabels[task.step]}` : '';
@@ -833,46 +835,46 @@
             const debugTag = task.debug_mode ? ' · Debug Trace' : '';
             const phaseText = typeof task.phase === 'string' && Object.hasOwn(phaseLabels, task.phase) ? phaseLabels[task.phase] : '';
             const progressText = [phaseText, stepText.replace(/^ · /, '')].filter(Boolean).join(' · ');
-            row.appendChild(node('p', [progressText, `${task.percent}%`, `${modeLabels[task.visibility] || 'Chế độ từ app'}${modeTag}${debugTag}`].filter(Boolean).join(' · ')));
+            row.appendChild(node('p', [progressText, `${task.percent}%`, `${modeLabels[task.visibility] || t('uploader.che_do_tu_app')}${modeTag}${debugTag}`].filter(Boolean).join(' · ')));
             if (typeof task.failed_step === 'string' && Object.hasOwn(stepLabels, task.failed_step) && ['error', 'needs_verification', 'uncertain'].includes(task.status)) {
-                row.appendChild(node('p', `Dừng tại bước: ${stepLabels[task.failed_step]}`, 'uploader-job-step-failed'));
+                row.appendChild(node('p', t('uploader.dung_tai_buoc_value', {value: stepLabels[task.failed_step]}), 'uploader-job-step-failed'));
             }
             if (task.status === 'awaiting_user_submit') {
                 const remainMin = typeof task.awaiting_deadline === 'number' && Number.isFinite(task.awaiting_deadline)
                     ? Math.max(1, Math.ceil((task.awaiting_deadline - Date.now() / 1000) / 60))
                     : 10;
-                row.appendChild(node('p', `Trình duyệt đã mở và điền sẵn nội dung. Hãy xử lý CAPTCHA (nếu có) rồi bấm nút Đăng trên trình duyệt, hoặc bấm “Xác nhận đã đăng” sau khi hoàn tất (tối đa còn ~${remainMin} phút).`, 'uploader-job-assisted'));
+                row.appendChild(node('p', t('uploader.trinh_duyet_da_mo_va', {remainMin}), 'uploader-job-assisted'));
             }
             const scheduleText = formatSchedule(task.scheduled_at);
-            if (scheduleText) row.appendChild(node('p', `Hẹn đăng lúc ${scheduleText} (giờ Việt Nam). App và máy tính phải đang chạy.`));
+            if (scheduleText) row.appendChild(node('p', t('uploader.hen_dang_luc_scheduletext_gio', {scheduleText})));
             if (typeof task.error === 'string' && task.error) row.appendChild(node('p', task.error, 'uploader-job-error'));
-            if (['uncertain', 'needs_verification'].includes(task.status)) row.appendChild(node('p', 'Kiểm tra trực tiếp tài khoản trước khi thử lại. Video có thể đã được đăng; thử lại có nguy cơ đăng trùng.', 'uploader-job-error'));
+            if (['uncertain', 'needs_verification'].includes(task.status)) row.appendChild(node('p', t('uploader.kiem_tra_truc_tiep_tai'), 'uploader-job-error'));
             const screenshot = safeScreenshotUrl(task.screenshot_url, task.id);
-            if (screenshot) { const link = node('a', 'Mở ảnh chụp kiểm tra cục bộ'); link.href = screenshot; link.target = '_blank'; link.rel = 'noopener noreferrer'; row.appendChild(link); }
+            if (screenshot) { const link = node('a', t('uploader.mo_anh_chup_kiem_tra')); link.href = screenshot; link.target = '_blank'; link.rel = 'noopener noreferrer'; row.appendChild(link); }
             const trace = safeTraceUrl(task.trace_url, task.id);
             if (trace) {
                 const traceWrap = node('div', '', 'uploader-trace-box');
-                const traceLink = node('a', 'Tải Playwright Trace (.zip)');
+                const traceLink = node('a', t('uploader.tai_playwright_trace_zip'));
                 traceLink.href = trace; traceLink.download = `vietsub-trace-${task.id.slice(0, 12)}.zip`; traceLink.rel = 'noopener noreferrer';
                 traceWrap.appendChild(traceLink);
-                traceWrap.appendChild(node('p', 'Lưu ý bảo mật: Tệp Trace có thể chứa ảnh chụp và dữ liệu phiên trình duyệt — không chia sẻ công khai tệp này.', 'uploader-trace-warning'));
+                traceWrap.appendChild(node('p', t('uploader.luu_y_bao_mat_tep'), 'uploader-trace-warning'));
                 row.appendChild(traceWrap);
             }
             // result_url may point off-machine; it is never turned into a request or unchecked link.
             const actions = node('div', '', 'uploader-job-actions');
             if (task.status === 'awaiting_user_submit') {
-                const confirmBtn = button('Xác nhận đã đăng', () => queueAction(task, 'confirm-submitted'), queueBusy.has(task.id), 'btn-secondary');
+                const confirmBtn = button(t('uploader.xac_nhan_da_dang'), () => queueAction(task, 'confirm-submitted'), queueBusy.has(task.id), 'btn-secondary');
                 confirmBtn.dataset.uploaderFocus = `confirm-${task.id}`;
                 actions.appendChild(confirmBtn);
             }
-            if (activeQueue.has(task.status) || task.status === 'needs_verification') { const el = button('Huỷ tác vụ đăng', () => queueAction(task, 'cancel'), queueBusy.has(task.id), 'btn-danger'); el.dataset.uploaderFocus = `cancel-${task.id}`; actions.appendChild(el); }
-            if (['error', 'cancelled', 'uncertain', 'needs_verification'].includes(task.status)) { const el = button('Thử lại…', () => queueAction(task, 'retry'), queueBusy.has(task.id), 'btn-secondary'); el.dataset.uploaderFocus = `retry-${task.id}`; actions.appendChild(el); }
-            const copyBtn = button('Sao chép mã', () => copyTaskCode(task.id), false, 'btn-ghost');
-            copyBtn.title = 'Sao chép mã tác vụ để gửi kèm khi báo lỗi'; copyBtn.dataset.uploaderFocus = `copy-${task.id}`;
+            if (activeQueue.has(task.status) || task.status === 'needs_verification') { const el = button(t('uploader.huy_tac_vu_dang'), () => queueAction(task, 'cancel'), queueBusy.has(task.id), 'btn-danger'); el.dataset.uploaderFocus = `cancel-${task.id}`; actions.appendChild(el); }
+            if (['error', 'cancelled', 'uncertain', 'needs_verification'].includes(task.status)) { const el = button(t('uploader.thu_lai'), () => queueAction(task, 'retry'), queueBusy.has(task.id), 'btn-secondary'); el.dataset.uploaderFocus = `retry-${task.id}`; actions.appendChild(el); }
+            const copyBtn = button(t('uploader.sao_chep_ma'), () => copyTaskCode(task.id), false, 'btn-ghost');
+            copyBtn.title = t('uploader.sao_chep_ma_tac_vu'); copyBtn.dataset.uploaderFocus = `copy-${task.id}`;
             actions.appendChild(copyBtn);
             row.appendChild(actions); rows.push(row);
         }
-        if (!rows.length) rows.push(node('p', 'Chưa có tác vụ đăng. Chọn video, tài khoản và chủ động thêm vào hàng đợi.', 'field-help'));
+        if (!rows.length) rows.push(node('p', t('uploader.chua_co_tac_vu_dang'), 'field-help'));
         const list = $('uploader-publish-jobs'); list.replaceChildren(...rows);
         if (focused) list.querySelectorAll('button').forEach(el => { if (el.dataset.uploaderFocus === focused && !el.disabled) el.focus({ preventScroll: true }); });
     }
@@ -882,7 +884,7 @@
         if (!record.uncertain) {
             const checked = validation(record);
             if (checked.issues.length) { $('uploader-submit-error').textContent = checked.issues.join(' '); return; }
-            let requestId; try { requestId = crypto.randomUUID(); } catch (_) { notify('Trình duyệt không tạo được UUID an toàn; không gửi yêu cầu đăng.', 'error'); return; }
+            let requestId; try { requestId = crypto.randomUUID(); } catch (_) { notify(t('uploader.trinh_duyet_khong_tao_duoc'), 'error'); return; }
             const body = {
                 ...(record.kind === 'project' ? { job_id: record.id } : { media_id: record.id }), profile_ids: [...record.selected], metadata: checked.metadata,
                 visibility: record.visibility, scheduled_at: checked.scheduled_at, request_id: requestId, confirm_public: record.visibility === 'public' && $('uploader-confirm-public').checked,
@@ -896,46 +898,46 @@
             const data = await request('/api/uploader/queue', { method: 'POST', body: JSON.stringify(pending.body) });
             if (!Array.isArray(data.jobs) || !data.jobs.length || !data.jobs.every(validQueueTask) || data.jobs.length !== pending.body.profile_ids.length ||
                 new Set(data.jobs.map(task => task.profile_id)).size !== pending.body.profile_ids.length || data.jobs.some(task => !pending.body.profile_ids.includes(task.profile_id))) {
-                const error = new Error('Phản hồi xếp hàng không khớp tài khoản đã chọn. Kiểm tra tiến độ trước khi gửi lại.'); error.uncertainMutation = true; throw error;
+                const error = new Error(t('uploader.phan_hoi_xep_hang_khong')); error.uncertainMutation = true; throw error;
             }
             for (const task of data.jobs) { const index = jobs.findIndex(item => item.id === task.id); if (index < 0) jobs.push(task); else jobs[index] = task; }
             record.pending = null; record.uncertain = false; record.revision++;
-            if (current === record) { $('uploader-confirm-public').checked = false; notify(`App đã nhận ${data.jobs.length} tác vụ. Đây là trạng thái hàng đợi, không phải xác nhận đăng thành công.`); }
+            if (current === record) { $('uploader-confirm-public').checked = false; notify(t('uploader.app_da_nhan_count_tac', {count: data.jobs.length})); }
             paintQueue(); paintProfiles(); schedulePoll();
         } catch (error) {
             record.uncertain = Boolean(error.uncertainMutation);
             if (!record.uncertain) record.pending = null;
-            if (current === record) { $('uploader-submit-error').textContent = error.message + (record.uncertain ? ' Có thể app đã nhận: chỉ dùng nút gửi lại cùng request ID, không tạo yêu cầu mới. Các trường tạm khoá để giữ payload.' : ''); notify($('uploader-submit-error').textContent, 'error'); }
+            if (current === record) { $('uploader-submit-error').textContent = error.message + (record.uncertain ? t('uploader.co_the_app_da_nhan') : ''); notify($('uploader-submit-error').textContent, 'error'); }
         } finally { record.busy = ''; persist(record); if (current === record) { refreshControls(); paintProfiles(); } }
     }
     async function queueAction(task, action) {
         if (queueBusy.has(task.id)) return;
         const uncertain = ['uncertain', 'needs_verification'].includes(task.status);
         const warning = action === 'retry'
-            ? `Thử lại tác vụ ${platformLabels[task.platform]}? NGUY CƠ ĐĂNG TRÙNG: tác vụ trước có thể đã đăng dù app báo lỗi / chưa rõ kết quả. Hãy kiểm tra tài khoản trước. Tiếp tục?`
+            ? t('uploader.thu_lai_tac_vu_value', {value: platformLabels[task.platform]})
             : action === 'confirm-submitted'
-                ? `Xác nhận bạn đã bấm Đăng / Lưu bản nháp xong trong cửa sổ trình duyệt cho ${platformLabels[task.platform]}?`
-                : 'Huỷ tác vụ đăng? Nếu nền tảng đã nhận video, huỷ trong app không xoá được bài đăng. Kiểm tra tài khoản để biết kết quả thực tế.';
+                ? t('uploader.xac_nhan_ban_da_bam', {value: platformLabels[task.platform]})
+                : t('uploader.huy_tac_vu_dang_neu');
         if (!window.confirm(warning)) return;
         queueBusy.add(task.id); queueMutation++; paintQueue(); refreshControls();
         try {
             const data = await request(`/api/uploader/queue/${encodeURIComponent(task.id)}/${action}`, { method: 'POST', body: JSON.stringify(action === 'retry' ? { confirm_uncertain: uncertain } : {}) }), next = data.job || data.task || data;
-            if (!validQueueTask(next) || next.profile_id !== task.profile_id || (action === 'cancel' && next.id !== task.id)) throw new Error('Phản hồi tác vụ không khớp; đọc lại tiến độ trước khi thao tác tiếp.');
+            if (!validQueueTask(next) || next.profile_id !== task.profile_id || (action === 'cancel' && next.id !== task.id)) throw new Error(t('uploader.phan_hoi_tac_vu_khong'));
             const index = jobs.findIndex(value => value.id === next.id); if (index >= 0) jobs[index] = next; else jobs.push(next);
             notify(action === 'cancel'
-                ? 'App đã nhận yêu cầu huỷ. Trạng thái thực tế hiển thị theo phản hồi app.'
+                ? t('uploader.app_da_nhan_yeu_cau')
                 : action === 'confirm-submitted'
-                    ? 'Đã gửi xác nhận đã đăng thủ công; đang hoàn tất phiên trình duyệt.'
-                    : 'App đã nhận yêu cầu thử lại có cảnh báo nguy cơ trùng. Chưa xác nhận thành công.');
+                    ? t('uploader.da_gui_xac_nhan_da')
+                    : t('uploader.app_da_nhan_yeu_cau_2'));
             schedulePoll();
-        } catch (error) { notify(error.message + ' Đọc lại tiến độ trước khi thử lại lần nữa.', 'error'); }
+        } catch (error) { notify(error.message + t('uploader.doc_lai_tien_do_truoc'), 'error'); }
         finally { queueBusy.delete(task.id); paintQueue(); paintProfiles(); refreshControls(); }
     }
     async function clearFinishedQueue() {
         if (clearFinishedBusy || queueLoading) return;
         const clearableCount = jobs.filter(task => ['success', 'error', 'cancelled'].includes(task.status)).length;
         if (!clearableCount) return;
-        if (!window.confirm(`Xoá ${clearableCount} tác vụ đăng đã kết thúc (thành công, lỗi, đã huỷ) khỏi danh sách? Tác vụ đang chạy hoặc chưa rõ kết quả sẽ được giữ nguyên.`)) return;
+        if (!window.confirm(t('uploader.xoa_clearablecount_tac_vu_dang', {clearableCount}))) return;
         clearFinishedBusy = true; queueMutation++; refreshControls();
         try {
             const before = jobs.length;
@@ -949,8 +951,8 @@
             paintedQueueSignature = '';
             paintQueue();
             $('uploader-queue-status').textContent = removed > 0
-                ? `Đã dọn ${removed} tác vụ đã kết thúc khỏi hàng đợi đăng.`
-                : 'Không có tác vụ nào cần dọn (tác vụ đang chạy / chưa rõ kết quả được giữ lại).';
+                ? t('uploader.da_don_removed_tac_vu', {removed})
+                : t('uploader.khong_co_tac_vu_nao');
             notify($('uploader-queue-status').textContent);
         } catch (error) {
             notify(error.message, 'error');
@@ -967,34 +969,34 @@
                 if (!activeSessions.has(task.status) || profileBusy.has(task.profile_id)) continue;
                 try {
                     const data = await request(`/api/uploader/sessions/${encodeURIComponent(task.id)}`), next = data.task || data;
-                    if (!validSession(next, task.profile_id) || next.id !== task.id) throw new Error('Phiên thao tác trả sai ID hoặc trạng thái.');
+                    if (!validSession(next, task.profile_id) || next.id !== task.id) throw new Error(t('uploader.phien_thao_tac_tra_sai'));
                     if (sessions.get(task.id) !== task) continue;
                     sessions.set(task.id, next);
                     if (!activeSessions.has(next.status)) await loadProfiles();
-                } catch (error) { failed = true; $('uploader-profiles-status').textContent = error.message + ' Chưa biết kết quả đăng nhập; không tự đăng lại.'; }
+                } catch (error) { failed = true; $('uploader-profiles-status').textContent = error.message + t('uploader.chua_biet_ket_qua_dang'); }
             }
             for (const record of records.values()) {
                 const task = record.aiTask;
                 if (!task || !['queued', 'running'].includes(task.status)) continue;
                 try {
                     const data = await request(`/api/uploader/metadata/${encodeURIComponent(task.id)}`), next = data.task || data;
-                    if (!validMetadataTask(next) || next.id !== task.id) throw new Error('Tác vụ metadata trả sai ID.');
+                    if (!validMetadataTask(next) || next.id !== task.id) throw new Error(t('uploader.tac_vu_metadata_tra_sai'));
                     if (record.aiTask !== task) continue;
                     record.aiTask = next;
                     if (current === record) $('uploader-ai-status').textContent = `Metadata AI: ${statuses[next.status] || next.status}${next.error ? ' · ' + next.error : ''}`;
                     if (next.status === 'success') applyGenerated(record, next);
-                } catch (error) { failed = true; if (current === record) notify(error.message + ' Nội dung đang soạn vẫn được giữ.', 'error'); }
+                } catch (error) { failed = true; if (current === record) notify(error.message + t('uploader.noi_dung_dang_soan_van'), 'error'); }
             }
             if (jobs.some(task => activeQueue.has(task.status)) && !queueLoading) { await loadQueue(); if (queueError) failed = true; }
         } finally {
             pollFailures = failed ? pollFailures + 1 : 0;
-            if (pollFailures >= 3) notify('Đã dừng tự đọc sau 3 lỗi liên tiếp. Dùng Kiểm tra danh sách / Đọc lại tiến độ để kết nối lại; không tự thử đăng lại.', 'error');
+            if (pollFailures >= 3) notify(t('uploader.da_dung_tu_doc_sau'), 'error');
             paintProfiles(); refreshControls(); schedulePoll();
         }
     }
     function metadataInput() {
         if (!current || $('uploader-content-fields').disabled) return;
-        for (const key of ['title', 'description', 'hashtags']) { current.metadata[key] = $(`uploader-${key}-input`).value; $(`uploader-${key}`).textContent = current.metadata[key] || 'Chưa có'; }
+        for (const key of ['title', 'description', 'hashtags']) { current.metadata[key] = $(`uploader-${key}-input`).value; $(`uploader-${key}`).textContent = current.metadata[key] || t('uploader.chua_co'); }
         touched(current, true);
     }
     function beforeUnload(event) {
@@ -1050,10 +1052,10 @@
             paintProfiles();
             paintMetadata();
             refreshControls();
-            notify(`Đã đồng bộ tài khoản và chế độ đăng từ hồ sơ "${detail.preset_name || ''}"${current.visibility === 'public' ? ' (vẫn cần xác nhận công khai thủ công trước khi đăng).' : '.'}`);
+            notify(t('uploader.da_dong_bo_tai_khoan', {value: detail.preset_name || '', value2: current.visibility === 'public' ? t('uploader.van_can_xac_nhan_cong') : '.'}));
         });
         // app.js already owns this click -> Workbench refresh -> projectReceived. No second refresh listener here.
-        $('uploader-video').addEventListener('error', () => { $('uploader-video-status').textContent = 'Trình duyệt không phát được video. Bản nháp vẫn giữ; kiểm tra lại file trước khi đăng.'; });
+        $('uploader-video').addEventListener('error', () => { $('uploader-video-status').textContent = t('uploader.trinh_duyet_khong_phat_duoc'); });
         window.addEventListener('beforeunload', beforeUnload);
         refreshControls(); paintProfiles(); paintQueue();
         loadCapabilities(); loadProfiles(); loadQueue().then(schedulePoll);

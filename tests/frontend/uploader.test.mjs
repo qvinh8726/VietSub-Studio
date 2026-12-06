@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
 import vm from 'node:vm';
+import {loadStrings} from './i18n-loader.mjs';
 
 const source = readFileSync(new URL('../../static/uploader.js', import.meta.url), 'utf8');
 const workbench = readFileSync(new URL('../../static/workbench.js', import.meta.url), 'utf8');
@@ -82,6 +83,7 @@ function harness({handler, caps = capabilities(), initialProfiles = [profile()],
             if (data?.response) return data.response;
             return {ok: true, status: 200, json: async () => data ?? {}};
         }});
+    loadStrings(context);
     if (withWorkbench) vm.runInContext(workbench, context, {filename: 'static/workbench.js'});
     vm.runInContext(source, context, {filename: 'static/uploader.js'});
     const uploader = window.VietSubUploader;

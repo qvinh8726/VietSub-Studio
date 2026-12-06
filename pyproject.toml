@@ -42,6 +42,7 @@ include = [
     "vietsub/core/queue_filter.py",
     "vietsub/core/resources.py",
     "vietsub/core/subtitle_ops.py",
+    "vietsub/core/ui_language.py",
     "vietsub/desktop/platform_win.py",
     "vietsub/desktop/secrets.py",
     "vietsub/services/diagnostics.py",

@@ -1,6 +1,8 @@
 /* Auto Edit owns only its workspace. No VietSub queue, crop or upload handlers are replaced. */
 (() => {
     'use strict';
+    // Interface strings come from static/locales (see static/i18n.js).
+    const t = (key, params) => window.VietSubI18n?.t(key, params) ?? key;
     const $ = id => document.getElementById(id);
     const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
     const finite = value => typeof value === 'number' && Number.isFinite(value);
@@ -30,19 +32,19 @@
     const booleans = ['subtitle_enabled', 'watermark_enabled', 'tts_enabled', 'tts_fallback', 'change_audio_pitch', 'ducking_enabled'];
     const colors = ['solid_color', 'text_color', 'back_color', 'subtitle_highlight_color'];
     const cropFields = ['x', 'y', 'width', 'height'];
-    const cropDraftError = 'X + rộng và Y + cao không được vượt 100%; rộng / cao phải lớn hơn 0.';
+    const cropDraftError = t('editor.x_rong_va_y_cao');
     const draftStorageKey = 'vietsub.editor.drafts.v1', maxStoredDrafts = 10, maxDraftStorageLength = 262144;
     const numericKeys = new Set([...Object.keys(ranges), 'output_height']);
     const storedDrafts = new Map();
     const activeStatuses = new Set(['queued', 'running']);
-    const statuses = {queued: 'Đang chờ', running: 'Đang xử lý', success: 'Hoàn tất', error: 'Lỗi', cancelled: 'Đã huỷ'};
-    const edgeVoices = [{id: 'vi-VN-HoaiMyNeural', name: 'Hoài My · nữ', language: 'vi-VN', provider: 'edge_tts'},
+    const statuses = {queued: t('editor.dang_cho'), running: t('editor.dang_xu_ly'), success: t('editor.hoan_tat'), error: t('editor.loi'), cancelled: t('editor.da_huy')};
+    const edgeVoices = [{id: 'vi-VN-HoaiMyNeural', name: t('editor.hoai_my_nu'), language: 'vi-VN', provider: 'edge_tts'},
         {id: 'vi-VN-NamMinhNeural', name: 'Nam Minh · nam', language: 'vi-VN', provider: 'edge_tts'}];
     const records = new Map(), voiceCache = {edge_tts: edgeVoices, capcut_internal: []};
     let initialized = false, pendingSnapshot = null, current = null, capabilities = null;
     let optionControls = [], controlByKey = {}, capabilitySequence = 0, voiceSequence = 0;
     let pollTimer = 0, pollGeneration = 0, drag = null, observer = null, renderedOutputKey = '';
-    let editorGlossaries = [{id: 'default', name: 'Mặc định'}], editorActiveGlossaryId = 'default', editorGlossariesLoaded = false;
+    let editorGlossaries = [{id: 'default', name: t('editor.mac_dinh')}], editorActiveGlossaryId = 'default', editorGlossariesLoaded = false;
     let hookSequence = 0, applyPresetSequence = 0;
 
     function validCrop(box) {
@@ -51,37 +53,37 @@
     }
     function validateOptions(value) {
         const options = {...defaults}, errors = {};
-        if (!value || typeof value !== 'object' || Array.isArray(value)) return {options, errors: {_form: 'Cấu hình phải là một đối tượng.'}};
+        if (!value || typeof value !== 'object' || Array.isArray(value)) return {options, errors: {_form: t('editor.cau_hinh_phai_la_mot')}};
         for (const key of Object.keys(defaults)) if (Object.hasOwn(value, key)) options[key] = value[key];
         // Optional alias negotiates TTS-only pitch while old API responses remain readable.
         if (Object.hasOwn(value, 'tts_change_pitch')) {
             options.tts_change_pitch = value.tts_change_pitch;
-            if (typeof value.tts_change_pitch !== 'boolean') errors.tts_change_pitch = 'Giá trị bật / tắt không hợp lệ.';
+            if (typeof value.tts_change_pitch !== 'boolean') errors.tts_change_pitch = t('editor.gia_tri_bat_tat_khong');
             else if (Object.hasOwn(value, 'change_audio_pitch') && value.change_audio_pitch !== value.tts_change_pitch) {
-                errors.tts_change_pitch = 'Hai giá trị cao độ giọng đọc không khớp nhau.';
+                errors.tts_change_pitch = t('editor.hai_gia_tri_cao_do');
             } else options.change_audio_pitch = value.tts_change_pitch;
         } else if (Object.hasOwn(value, 'change_audio_pitch')) {
             delete options.tts_change_pitch;
         }
-        for (const [key, values] of Object.entries(choices)) if (!values.includes(options[key])) errors[key] = 'Lựa chọn không hợp lệ.';
+        for (const [key, values] of Object.entries(choices)) if (!values.includes(options[key])) errors[key] = t('editor.lua_chon_khong_hop_le');
         for (const [key, [min, max]] of Object.entries(ranges)) {
-            if (!finite(options[key]) || options[key] < min || options[key] > max) errors[key] = `Nhập số từ ${min} đến ${max}.`;
+            if (!finite(options[key]) || options[key] < min || options[key] > max) errors[key] = t('editor.nhap_so_tu_min_den', {min, max});
         }
         if (!errors.subtitle_max_words_per_chunk && !Number.isInteger(options.subtitle_max_words_per_chunk)) {
-            errors.subtitle_max_words_per_chunk = 'Nhập số nguyên từ 2 đến 8.';
+            errors.subtitle_max_words_per_chunk = t('editor.nhap_so_nguyen_tu_2');
         }
-        for (const key of booleans) if (typeof options[key] !== 'boolean') errors[key] = 'Giá trị bật / tắt không hợp lệ.';
+        for (const key of booleans) if (typeof options[key] !== 'boolean') errors[key] = t('editor.gia_tri_bat_tat_khong');
         for (const key of colors) {
-            if (typeof options[key] !== 'string' || !/^#[0-9a-f]{6}$/i.test(options[key])) errors[key] = 'Màu phải có dạng #RRGGBB.';
+            if (typeof options[key] !== 'string' || !/^#[0-9a-f]{6}$/i.test(options[key])) errors[key] = t('editor.mau_phai_co_dang_rrggbb');
             else options[key] = options[key].toLowerCase();
         }
-        if (options.crop_box !== null && !validCrop(options.crop_box)) errors.crop_box = 'Vùng che phải nằm trong nguồn (0–1), rộng và cao lớn hơn 0.';
+        if (options.crop_box !== null && !validCrop(options.crop_box)) errors.crop_box = t('editor.vung_che_phai_nam_trong');
         if (validCrop(options.crop_box)) options.crop_box = Object.fromEntries(cropFields.map(key => [key, options.crop_box[key]]));
         for (const [key, max] of [['banner_text', 200], ['watermark_path', 2048], ['tts_voice', 200]]) {
-            if (typeof options[key] !== 'string' || options[key].length > max || /[\u0000\r\n]/.test(options[key])) errors[key] = `Văn bản tối đa ${max} ký tự, không có ký tự điều khiển.`;
+            if (typeof options[key] !== 'string' || options[key].length > max || /[\u0000\r\n]/.test(options[key])) errors[key] = t('editor.van_ban_toi_da_max', {max});
         }
-        if (options.watermark_enabled && !options.watermark_path) errors.watermark_path = 'Chọn logo PNG của project trước khi bật logo.';
-        if (options.tts_enabled && (typeof options.tts_voice !== 'string' || !options.tts_voice.trim())) errors.tts_voice = 'Chọn giọng đọc trước khi bật TTS.';
+        if (options.watermark_enabled && !options.watermark_path) errors.watermark_path = t('editor.chon_logo_png_cua_project');
+        if (options.tts_enabled && (typeof options.tts_voice !== 'string' || !options.tts_voice.trim())) errors.tts_voice = t('editor.chon_giong_doc_truoc_khi');
         return {options, errors};
     }
     // Only local form data is persisted: never source/transcript payloads, task payloads, URLs or preview text.
@@ -265,17 +267,17 @@
         try {
             const response = await fetch(url, {...rest, method, headers, credentials: 'same-origin', signal: controller.signal});
             let data;
-            try { data = await response.json(); } catch (_) { throw new Error('Auto Edit nhận phản hồi không phải JSON.'); }
+            try { data = await response.json(); } catch (_) { throw new Error(t('editor.auto_edit_nhan_phan_hoi')); }
             if (!response.ok) {
                 const error = new Error(typeof data?.error === 'string' ? data.error : `Auto Edit: HTTP ${response.status}`);
                 error.status = response.status; throw error;
             }
-            if (!data || typeof data !== 'object') throw new Error('Auto Edit nhận dữ liệu không hợp lệ.');
+            if (!data || typeof data !== 'object') throw new Error(t('editor.auto_edit_nhan_du_lieu'));
             return data;
         } catch (error) {
             let failure = error;
-            if (error.name === 'AbortError') failure = new Error(`Auto Edit không phản hồi sau ${Math.round(timeoutMs / 1000)} giây; kiểm tra lại trước khi gửi thêm tác vụ.`);
-            else if (error instanceof TypeError) failure = new Error('Không kết nối được Auto Edit trên máy này. Hãy kiểm tra lại máy chủ.');
+            if (error.name === 'AbortError') failure = new Error(t('editor.auto_edit_khong_phan_hoi', {timeoutMs: Math.round(timeoutMs / 1000)}));
+            else if (error instanceof TypeError) failure = new Error(t('editor.khong_ket_noi_duoc_auto'));
             if (method !== 'GET' && (!failure.status || failure.status >= 500)) failure.uncertainMutation = true;
             throw failure;
         } finally { clearTimeout(timer); }
@@ -316,7 +318,7 @@
             const help = (control.getAttribute('aria-describedby') || '').split(/\s+/).filter(id => id && id !== 'editor-form-error');
             control.setAttribute('aria-describedby', [...help, 'editor-form-error'].join(' '));
         }
-        const cropError = errors.crop_box || (current?.options.crop_box === null && current.options.mask_mode !== 'none' ? 'Bật vùng che hoặc chọn “Không che” trước khi lưu.' : '');
+        const cropError = errors.crop_box || (current?.options.crop_box === null && current.options.mask_mode !== 'none' ? t('editor.bat_vung_che_hoac_chon') : '');
         if (cropError) errors.crop_box = cropError;
         $('editor-crop-error').textContent = cropError;
         for (const field of cropFields) $(`editor-crop-${field}`).setAttribute('aria-invalid', String(Boolean(cropError)));
@@ -341,28 +343,28 @@
         $('editor-load-voices-btn').disabled = !editable || busy || Boolean(current?.voicesLoading);
         $('editor-watermark-file').disabled = !editable || busy || active || Boolean(current?.recoveryRequired);
         $('editor-cancel-btn').disabled = !active || busy;
-        $('editor-cancel-btn').textContent = current?.busy === 'cancel' ? 'Đang huỷ…' : 'Huỷ tác vụ';
+        $('editor-cancel-btn').textContent = current?.busy === 'cancel' ? t('editor.dang_huy') : t('editor.huy_tac_vu');
         $('editor-send-publish-btn').disabled = !current?.videoOutput || busy || active;
         $('editor-crop-enabled').disabled = !editable;
         for (const field of cropFields) $(`editor-crop-${field}`).disabled = !editable || !current?.options.crop_box;
         for (const id of ['editor-crop-reset', 'editor-crop-lower']) $(id).disabled = !editable;
         $('editor-crop-box').setAttribute('aria-disabled', String(!editable));
         $('editor-crop-box').tabIndex = editable && current?.options.crop_box ? 0 : -1;
-        $('editor-dirty').textContent = !current ? 'Chưa có project' : current.loading ? 'Đang nạp cấu hình…' : current.loadFailed ? 'Chưa xác nhận cấu hình máy chủ' : current.dirty ?
-            `Có thay đổi chưa lưu${current.draftPersisted ? '' : ' · không lưu được bản nháp cục bộ'}` : 'Đã đồng bộ cấu hình';
+        $('editor-dirty').textContent = !current ? t('editor.chua_co_project') : current.loading ? t('editor.dang_nap_cau_hinh') : current.loadFailed ? t('editor.chua_xac_nhan_cau_hinh') : current.dirty ?
+            t('editor.co_thay_doi_chua_luu', {value: current.draftPersisted ? '' : t('editor.khong_luu_duoc_ban_nhap')}) : t('editor.da_dong_bo_cau_hinh');
         $('editor-dirty').dataset.dirty = String(Boolean(current?.dirty));
-        const reason = !current ? 'Nhận project VietSub để bật các thao tác.' : !editable ? 'Video nguồn không còn khả dụng; khôi phục file và kiểm tra lại.' :
-            current.recoveryRequired ? 'Chưa xác nhận phản hồi máy chủ. Bấm “Kiểm tra lại file” để khôi phục tác vụ cũ; không gửi lại tác vụ.' :
-            active ? 'Tác vụ đang dùng cấu hình đã gửi. Bạn có thể chỉnh bản nháp; lưu và logo chờ tác vụ kết thúc.' :
-            invalid ? 'Sửa các trường được đánh dấu để lưu hoặc xử lý.' : !coreReady() ? 'Kiểm tra FFmpeg / FFprobe trong Runtime. Lưu cấu hình vẫn khả dụng.' :
-            !encoderReady ? 'Encoder đã chọn không khả dụng; chọn Tự động hoặc CPU.' : needsSeparator() ? 'Render giữ nhạc cần runtime tách giọng; trích audio gốc vẫn khả dụng. Đổi chế độ âm thanh hoặc kiểm tra Runtime.' :
-            current.options.tts_enabled && !ttsReady() ? 'Provider TTS đã chọn chưa khả dụng; bật CapCut compatibility hoặc Edge fallback phù hợp, tắt TTS hoặc kiểm tra Runtime.' : '';
+        const reason = !current ? t('editor.nhan_project_vietsub_de_bat') : !editable ? t('editor.video_nguon_khong_con_kha') :
+            current.recoveryRequired ? t('editor.chua_xac_nhan_phan_hoi') :
+            active ? t('editor.tac_vu_dang_dung_cau') :
+            invalid ? t('editor.sua_cac_truong_duoc_danh') : !coreReady() ? t('editor.kiem_tra_ffmpeg_ffprobe_trong') :
+            !encoderReady ? t('editor.encoder_da_chon_khong_kha') : needsSeparator() ? t('editor.render_giu_nhac_can_runtime') :
+            current.options.tts_enabled && !ttsReady() ? t('editor.provider_tts_da_chon_chua') : '';
         $('editor-action-help').textContent = reason;
-        $('editor-render-btn').title = reason || 'Render video bằng cấu hình hiện tại';
+        $('editor-render-btn').title = reason || t('editor.render_video_bang_cau_hinh');
         $('editor-options-form').setAttribute('aria-busy', String(current?.busy === 'save' || current?.loading === true));
         if ($('editor-suggest-hooks-btn')) {
             $('editor-suggest-hooks-btn').disabled = !editable || busy || Boolean(current?.hooksBusy) || current?.snapshot?.availability?.translated_srt !== true;
-            $('editor-suggest-hooks-btn').textContent = current?.hooksBusy ? 'Đang gợi ý Hook…' : 'AI gợi ý Hook';
+            $('editor-suggest-hooks-btn').textContent = current?.hooksBusy ? t('editor.dang_goi_y_hook') : t('editor.ai_goi_y_hook');
         }
         paintSrtStaleAlert();
         refreshSrtControls();
@@ -376,13 +378,13 @@
         alertBox.hidden = !(videoStale || ttsStale);
         if (alertBox.hidden) return;
         const title = document.createElement('strong');
-        title.textContent = 'SRT vừa được chỉnh sửa';
+        title.textContent = t('editor.srt_vua_duoc_chinh_sua');
         const copy = document.createElement('span');
         copy.textContent = videoStale && ttsStale
-            ? 'Video đã render và giọng đọc TTS cũ hơn bản SRT hiện tại — hãy Tạo TTS và Render lại trước khi đăng.'
+            ? t('editor.video_da_render_va_giong')
             : videoStale
-                ? 'Video đã render cũ hơn bản SRT hiện tại — hãy Render lại trước khi đăng.'
-                : 'Giọng đọc TTS cũ hơn bản SRT hiện tại — hãy Tạo TTS lại trước khi render.';
+                ? t('editor.video_da_render_cu_hon')
+                : t('editor.giong_doc_tts_cu_hon');
         alertBox.replaceChildren(title, copy);
     }
     function writeForm() {
@@ -406,7 +408,7 @@
             if (input && finite(options[key])) input.value = String(options[key]);
         }
         const output = $('editor-speed-duration');
-        if (output) output.textContent = `Thời lượng dự kiến: ${estimatedDuration(video.duration || current?.snapshot.manifest?.source_duration, options.speed)}`;
+        if (output) output.textContent = t('editor.thoi_luong_du_kien_estimatedduration', {estimatedDuration: estimatedDuration(video.duration || current?.snapshot.manifest?.source_duration, options.speed)});
         if ($('editor-isolate-vocals')) $('editor-isolate-vocals').checked = options.audio_mode === 'instrumental';
         for (const chip of $('editor-options-form').querySelectorAll('[data-editor-preset]')) if (chip.dataset.editorPreset) chip.setAttribute('aria-pressed', String(options[chip.dataset.editorPreset] === chip.dataset.presetValue));
         const chips = $('editor-options-form').querySelectorAll('[data-pitch-preset]');
@@ -417,8 +419,8 @@
         if (finite(options.speed) && options.speed >= .5 && options.speed <= 2) video.playbackRate = options.speed;
         video.preservesPitch = scoped || !options.change_audio_pitch;
         const help = $('editor-pitch-help');
-        if (help) help.textContent = (scoped ? '' : 'Cấu hình cũ: video nguồn đang xem dùng liên kết cao độ cũ. Lần lưu hoặc xử lý tiếp theo chuyển sang cao độ riêng TTS. ') +
-            'Cao độ và các chip chỉ áp dụng giọng đọc phụ đề (TTS). Bật công tắc để cao độ TTS đổi theo tốc độ video; tắt để giữ tông. Nhạc nền luôn giữ tông khi đổi tốc độ. Nghe thử 3 giây để kiểm tra bản phối; khi tắt TTS, mẫu chỉ có âm thanh gốc.';
+        if (help) help.textContent = (scoped ? '' : t('editor.cau_hinh_cu_video_nguon')) +
+            t('editor.cao_do_va_cac_chip');
     }
     function setAudioOption(key, value) {
         const control = controlByKey[key];
@@ -433,7 +435,7 @@
     }
     function updateCropSummary() {
         const box = current?.options.crop_box;
-        if (current) $('editor-crop').textContent = validCrop(box) ? `x ${box.x.toFixed(4)} · y ${box.y.toFixed(4)} · rộng ${box.width.toFixed(4)} · cao ${box.height.toFixed(4)}` : 'Không dùng vùng che';
+        if (current) $('editor-crop').textContent = validCrop(box) ? t('editor.x_fixed_y_fixed2_rong', {fixed: box.x.toFixed(4), fixed2: box.y.toFixed(4), fixed3: box.width.toFixed(4), fixed4: box.height.toFixed(4)}) : t('editor.khong_dung_vung_che');
     }
     function setCrop(box, writeInputs = true) {
         if (!canEdit() || (box !== null && !validCrop(box))) return;
@@ -466,7 +468,7 @@
         if (!layer.hidden) {
             for (const [key, value] of Object.entries({left: content.left, top: content.top, width: content.width, height: content.height})) layer.style[key] = `${value}px`;
             for (const [key, value] of Object.entries({left: box.x, top: box.y, width: box.width, height: box.height})) rect.style[key] = `${value * 100}%`;
-            rect.setAttribute('aria-label', `Vùng che: X ${(box.x * 100).toFixed(1)}%, Y ${(box.y * 100).toFixed(1)}%, rộng ${(box.width * 100).toFixed(1)}%, cao ${(box.height * 100).toFixed(1)}%`);
+            rect.setAttribute('aria-label', t('editor.vung_che_x_value_y', {value: (box.x * 100).toFixed(1), value2: (box.y * 100).toFixed(1), value3: (box.width * 100).toFixed(1), value4: (box.height * 100).toFixed(1)}));
             rect.dataset.maskMode = current.options.mask_mode;
         }
         renderLiveSubtitle(content);
@@ -512,7 +514,7 @@
             chip.className = 'hook-chip';
             chip.textContent = text;
             chip.dataset.hookText = text;
-            chip.title = 'Bấm để điền vào Top Banner';
+            chip.title = t('editor.bam_de_dien_vao_top');
             return chip;
         });
         list.replaceChildren(...nodes);
@@ -525,7 +527,7 @@
         record.hooksBusy = true;
         refreshControls();
         if ($('editor-hooks-status')) {
-            $('editor-hooks-status').textContent = 'Đang tạo 3–5 câu Hook từ phụ đề SRT…';
+            $('editor-hooks-status').textContent = t('editor.dang_tao_3_5_cau');
             $('editor-hooks-status').dataset.state = '';
         }
         try {
@@ -533,11 +535,11 @@
                 method: 'POST', body: '{}', timeoutMs: 65000,
             });
             if (sequence !== hookSequence || current !== record) return;
-            if (!Array.isArray(data.hooks) || !data.hooks.length) throw new Error('AI chưa trả về danh sách câu Hook hợp lệ.');
+            if (!Array.isArray(data.hooks) || !data.hooks.length) throw new Error(t('editor.ai_chua_tra_ve_danh'));
             record.hooks = data.hooks.filter(item => typeof item === 'string' && item.trim()).slice(0, 5);
             renderHooksList(record);
             if ($('editor-hooks-status')) {
-                $('editor-hooks-status').textContent = `Đã gợi ý ${record.hooks.length} câu Hook (${data.provider || 'AI'}). Bấm để điền vào Top Banner.`;
+                $('editor-hooks-status').textContent = t('editor.da_goi_y_count_cau', {count: record.hooks.length, value: data.provider || 'AI'});
             }
         } catch (error) {
             if (sequence !== hookSequence || current !== record) return;
@@ -558,7 +560,7 @@
         }
         const targetJobId = typeof detail.target_job_id === 'string' ? detail.target_job_id : null;
         if (targetJobId && targetJobId !== current.jobId) {
-            notify('Hồ sơ kênh vừa áp dụng cho dự án trước đó; bấm Áp dụng lại nếu muốn áp dụng cho dự án này.');
+            notify(t('editor.ho_so_kenh_vua_ap'));
             return;
         }
         const merged = {...detail.editor_options};
@@ -575,7 +577,7 @@
         }
         const validation = validateOptions(merged);
         if (Object.keys(validation.errors).length) {
-            notify('Một số tuỳ chọn trong hồ sơ kênh chưa tương thích với dự án hiện tại.', 'error');
+            notify(t('editor.mot_so_tuy_chon_trong'), 'error');
             return;
         }
         current.options = validation.options;
@@ -585,7 +587,7 @@
         if (current.options.crop_box) current.lastCrop = {...current.options.crop_box};
         edited(current);
         writeForm();
-        notify(`Đã áp dụng cấu hình Auto Edit từ hồ sơ "${detail.preset_name || ''}". Bấm Lưu cấu hình hoặc Render.`);
+        notify(t('editor.da_ap_dung_cau_hinh', {value: detail.preset_name || ''}));
     }
     function renderLiveSubtitle(cachedContent = null) {
         if (!initialized) return;
@@ -702,11 +704,11 @@
         card.hidden = !record || (!hasCues && !record.srtLoading && !record.srtLoadFailed);
         const locked = Boolean(record?.srtLocked || running(record) || record?.srtSaving || record?.busy || record?.recoveryRequired);
         const editable = Boolean(record && hasCues && !locked);
-        if ($('editor-srt-count')) $('editor-srt-count').textContent = `${record?.srtCues?.length || 0} câu`;
+        if ($('editor-srt-count')) $('editor-srt-count').textContent = t('editor.value_cau', {value: record?.srtCues?.length || 0});
         const dirtyEl = $('editor-srt-dirty');
         if (dirtyEl) {
-            dirtyEl.textContent = !record ? 'Chưa có SRT' : record.srtLoading ? 'Đang nạp SRT…' :
-                record.srtSaving ? 'Đang lưu SRT…' : record.srtDirty ? 'SRT chưa lưu' : 'Đã đồng bộ SRT';
+            dirtyEl.textContent = !record ? t('editor.chua_co_srt') : record.srtLoading ? t('editor.dang_nap_srt') :
+                record.srtSaving ? t('editor.dang_luu_srt') : record.srtDirty ? t('editor.srt_chua_luu') : t('editor.da_dong_bo_srt');
             dirtyEl.dataset.dirty = String(Boolean(record?.srtDirty));
         }
         paintSrtStaleAlert(record);
@@ -818,7 +820,7 @@
         head.className = 'editor-srt-row-head';
         const seek = document.createElement('button');
         seek.type = 'button'; seek.className = 'btn-ghost editor-srt-seek';
-        seek.textContent = `#${i + 1}`; seek.title = 'Tua video tới câu này';
+        seek.textContent = `#${i + 1}`; seek.title = t('editor.tua_video_toi_cau_nay');
         seek.dataset.srtAction = 'seek'; seek.dataset.cueIndex = String(i);
         head.appendChild(seek);
         for (const field of ['start', 'end']) {
@@ -828,12 +830,12 @@
             if (Object.hasOwn(draft, field)) input.setAttribute('aria-invalid', 'true');
             input.disabled = locked;
             input.dataset.srtField = field; input.dataset.cueIndex = String(i);
-            input.setAttribute('aria-label', field === 'start' ? `Mốc bắt đầu câu ${i + 1}` : `Mốc kết thúc câu ${i + 1}`);
+            input.setAttribute('aria-label', field === 'start' ? t('editor.moc_bat_dau_cau_value', {value: i + 1}) : t('editor.moc_ket_thuc_cau_value', {value: i + 1}));
             head.appendChild(input);
         }
         const del = document.createElement('button');
         del.type = 'button'; del.className = 'btn-ghost editor-srt-delete';
-        del.textContent = 'Xoá'; del.title = onlyOne ? 'Cần giữ ít nhất 1 câu phụ đề' : 'Xoá dòng phụ đề này';
+        del.textContent = t('editor.xoa'); del.title = onlyOne ? t('editor.can_giu_it_nhat_1') : t('editor.xoa_dong_phu_de_nay');
         del.disabled = locked || onlyOne;
         del.dataset.srtAction = 'delete'; del.dataset.cueIndex = String(i);
         head.appendChild(del);
@@ -851,7 +853,7 @@
         textarea.value = cue.text;
         textarea.disabled = locked;
         textarea.dataset.srtField = 'text'; textarea.dataset.cueIndex = String(i);
-        textarea.setAttribute('aria-label', `Nội dung câu ${i + 1}`);
+        textarea.setAttribute('aria-label', t('editor.noi_dung_cau_value', {value: i + 1}));
         row.appendChild(textarea);
         return row;
     }
@@ -1036,7 +1038,7 @@
             }
             record.activeCueIndex = -1;
             record.lastLiveSubtitleKey = '';
-            setSrtStatus(record.srtLocked ? record.srtLockReason : `Đã nạp ${record.srtCues.length} câu phụ đề.`, '', record);
+            setSrtStatus(record.srtLocked ? record.srtLockReason : t('editor.da_nap_count_cau_phu', {count: record.srtCues.length}), '', record);
             if (current === record) {
                 renderSrtList();
                 syncVideoCueTime(false);
@@ -1080,15 +1082,15 @@
             end_ms = Math.min(86400000, start_ms + 2000);
         }
         const insertAt = afterIdx + 1;
-        cues.splice(insertAt, 0, {index: insertAt + 1, start_ms, end_ms, text: 'Phụ đề mới', raw_text: ''});
+        cues.splice(insertAt, 0, {index: insertAt + 1, start_ms, end_ms, text: t('editor.phu_de_moi'), raw_text: ''});
         cues.forEach((cue, i) => { cue.index = i + 1; });
         record.srtDirty = true;
         record.srtRevision = (record.srtRevision || 0) + 1;
         record.selectedCueIndex = insertAt;
         record.lastLiveSubtitleKey = '';
         setSrtStatus(hadFilter
-            ? `Đã xoá bộ lọc tìm kiếm và thêm dòng #${insertAt + 1}. Bấm “Lưu SRT” để ghi xuống đĩa.`
-            : `Đã thêm dòng #${insertAt + 1}. Bấm “Lưu SRT” để ghi xuống đĩa.`);
+            ? t('editor.da_xoa_bo_loc_tim', {value: insertAt + 1})
+            : t('editor.da_them_dong_value_bam', {value: insertAt + 1}));
         renderSrtList();
         const newRow = scrollSrtCueIntoView(insertAt);
         const textarea = newRow?.querySelector?.('[data-srt-field="text"]')
@@ -1100,7 +1102,7 @@
         const record = current;
         if (!record || !record.srtCues?.length || record.srtLocked || running(record)) return;
         if (record.srtCues.length <= 1) {
-            setSrtStatus('Không thể xoá dòng phụ đề cuối cùng (cần ít nhất 1 câu).', 'error');
+            setSrtStatus(t('editor.khong_the_xoa_dong_phu'), 'error');
             return;
         }
         if (index < 0 || index >= record.srtCues.length) return;
@@ -1111,7 +1113,7 @@
         record.activeCueIndex = -1;
         record.selectedCueIndex = Math.min(index, record.srtCues.length - 1);
         record.lastLiveSubtitleKey = '';
-        setSrtStatus(`Đã xoá dòng #${index + 1}. Bấm “Lưu SRT” để ghi xuống đĩa.`);
+        setSrtStatus(t('editor.da_xoa_dong_value_bam', {value: index + 1}));
         renderSrtList();
         syncVideoCueTime(false);
     }
@@ -1134,21 +1136,21 @@
             record.lastLiveSubtitleKey = '';
             renderSrtList();
             renderLiveSubtitle();
-            setSrtStatus(`Đã thay ${hits} vị trí ở ${changedCues} câu. Bấm “Lưu SRT” để áp dụng.`);
+            setSrtStatus(t('editor.da_thay_hits_vi_tri', {hits, changedCues}));
         } else {
-            setSrtStatus('Không tìm thấy chuỗi khớp trong phụ đề.');
+            setSrtStatus(t('editor.khong_tim_thay_chuoi_khop'));
         }
     }
     function validateLocalSrt(cues) {
-        if (!Array.isArray(cues) || !cues.length) return 'Danh sách phụ đề phải có ít nhất 1 câu.';
+        if (!Array.isArray(cues) || !cues.length) return t('editor.danh_sach_phu_de_phai');
         let prevStart = -1;
         for (let i = 0; i < cues.length; i++) {
             const cue = cues[i];
             if (!Number.isInteger(cue.start_ms) || !Number.isInteger(cue.end_ms) || cue.start_ms < 0 || cue.end_ms <= cue.start_ms) {
-                return `Câu #${i + 1}: mốc thời gian không hợp lệ.`;
+                return t('editor.cau_value_moc_thoi_gian', {value: i + 1});
             }
-            if (cue.start_ms < prevStart) return `Câu #${i + 1}: mốc bắt đầu phải không nhỏ hơn câu trước.`;
-            if (!String(cue.text || '').trim()) return `Câu #${i + 1}: nội dung không được để trống.`;
+            if (cue.start_ms < prevStart) return t('editor.cau_value_moc_bat_dau', {value: i + 1});
+            if (!String(cue.text || '').trim()) return t('editor.cau_value_noi_dung_khong', {value: i + 1});
             prevStart = cue.start_ms;
         }
         return '';
@@ -1156,8 +1158,8 @@
     async function saveSrt(record = current, {targetJobId} = {}) {
         if (!record || !record.srtCues?.length || record.srtSaving || record.srtLocked || running(record)) return false;
         if (record.srtInvalidCount > 0) {
-            setSrtStatus('Có mốc thời gian SRT không hợp lệ. Hãy sửa các ô báo đỏ trước khi lưu.', 'error', record);
-            if (current === record) notify('Phụ đề SRT có mốc thời gian không hợp lệ; hãy sửa trước khi lưu.', 'error');
+            setSrtStatus(t('editor.co_moc_thoi_gian_srt'), 'error', record);
+            if (current === record) notify(t('editor.phu_de_srt_co_moc'), 'error');
             return false;
         }
         const localError = validateLocalSrt(record.srtCues);
@@ -1178,7 +1180,7 @@
                 record.srtStaleAssets = {edited_video: Boolean(data.srt_stale_assets.edited_video), tts_audio: Boolean(data.srt_stale_assets.tts_audio)};
             }
             if ((record.srtRevision || 0) !== revision) {
-                setSrtStatus('Đã lưu bản SRT trước đó; các chỉnh sửa mới hơn vẫn chưa lưu.', '', record);
+                setSrtStatus(t('editor.da_luu_ban_srt_truoc'), '', record);
                 return false;
             }
             if (Array.isArray(data.cues)) {
@@ -1190,11 +1192,11 @@
             record.srtDirty = false;
             record.srtInvalidCount = 0;
             record.lastLiveSubtitleKey = '';
-            setSrtStatus(`Đã lưu ${record.srtCues.length} câu phụ đề (đã sao lưu .bak).`, '', record);
+            setSrtStatus(t('editor.da_luu_count_cau_phu', {count: record.srtCues.length}), '', record);
             if (current === record) {
                 renderSrtList();
                 renderLiveSubtitle();
-                notify('Đã lưu phụ đề SRT. Các thao tác Render / TTS tiếp theo sẽ dùng bản SRT mới.');
+                notify(t('editor.da_luu_phu_de_srt'));
             }
             return true;
         } catch (error) {
@@ -1210,7 +1212,7 @@
         const record = current;
         if (!record || !record.srtCues?.length || record.srtSaving || record.srtLocked || running(record)) return;
         if (record.srtInvalidCount > 0) {
-            setSrtStatus('Có mốc thời gian SRT không hợp lệ. Hãy sửa trước khi áp dụng từ điển.', 'error', record);
+            setSrtStatus(t('editor.co_moc_thoi_gian_srt_2'), 'error', record);
             return;
         }
         const localError = validateLocalSrt(record.srtCues);
@@ -1243,8 +1245,8 @@
             }
             record.lastLiveSubtitleKey = '';
             setSrtStatus(changed > 0
-                ? `Đã áp dụng "${data.glossary_name || glossaryId}": sửa ${reps} thuật ngữ ở ${changed} câu. Bấm “Lưu SRT” để ghi xuống đĩa.`
-                : `Bộ từ điển "${data.glossary_name || glossaryId}" không có thuật ngữ nào cần thay đổi.`, '', record);
+                ? t('editor.da_ap_dung_value_sua', {value: data.glossary_name || glossaryId, reps, changed})
+                : t('editor.bo_tu_dien_value_khong', {value: data.glossary_name || glossaryId}), '', record);
             if (current === record) {
                 renderSrtList();
                 renderLiveSubtitle();
@@ -1258,15 +1260,15 @@
     }
     // -- SRT tools: readability check, timing operations, export -------------------
     const SRT_ISSUE_LABELS = {
-        cps: 'đọc quá nhanh', line_length: 'dòng quá dài', line_count: 'quá nhiều dòng',
-        too_short: 'hiện quá ngắn', too_long: 'hiện quá lâu', overlap: 'đè lên câu sau',
+        cps: t('editor.doc_qua_nhanh'), line_length: t('editor.dong_qua_dai'), line_count: t('editor.qua_nhieu_dong'),
+        too_short: t('editor.hien_qua_ngan'), too_long: t('editor.hien_qua_lau'), overlap: t('editor.de_len_cau_sau'),
     };
     function srtToolPayload(record) {
         return record.srtCues.map((cue, idx) => ({index: idx + 1, start_ms: cue.start_ms, end_ms: cue.end_ms, text: cue.text}));
     }
     function srtToolReady(record) {
         if (!record || !record.srtCues?.length || record.srtSaving || record.srtLocked || running(record)) return false;
-        const localError = record.srtInvalidCount > 0 ? 'Có mốc thời gian SRT không hợp lệ. Hãy sửa trước.' : validateLocalSrt(record.srtCues);
+        const localError = record.srtInvalidCount > 0 ? t('editor.co_moc_thoi_gian_srt_3') : validateLocalSrt(record.srtCues);
         if (localError) { setSrtStatus(localError, 'error', record); return false; }
         return true;
     }
@@ -1278,11 +1280,11 @@
                 method: 'POST', body: JSON.stringify({cues: srtToolPayload(record)}),
             });
             const issues = Array.isArray(data.issues) ? data.issues : [];
-            if (!issues.length) { setSrtStatus(`Cả ${data.cues} câu đều dễ đọc.`, '', record); return; }
+            if (!issues.length) { setSrtStatus(t('editor.ca_cues_cau_deu_de', {cues: data.cues}), '', record); return; }
             const shown = issues.slice(0, 5).map(item =>
-                `câu ${item.position + 1} (${item.issues.map(code => SRT_ISSUE_LABELS[code] || code).join(', ')}; ${item.cps} ký tự/giây)`);
-            const rest = issues.length > shown.length ? ` và ${issues.length - shown.length} câu khác` : '';
-            setSrtStatus(`${issues.length}/${data.cues} câu khó đọc: ${shown.join('; ')}${rest}.`, 'error', record);
+                t('editor.cau_value_map_cps_ky', {value: item.position + 1, map: item.issues.map(code => SRT_ISSUE_LABELS[code] || code).join(', '), cps: item.cps}));
+            const rest = issues.length > shown.length ? t('editor.va_count_cau_khac', {count: issues.length - shown.length}) : '';
+            setSrtStatus(t('editor.count_cues_cau_kho_doc', {count: issues.length, cues: data.cues, join: shown.join('; '), rest}), 'error', record);
         } catch (error) {
             setSrtStatus(error.message, 'error', record);
         }
@@ -1324,27 +1326,27 @@
     }
     function extendFastSrtCues() {
         return transformSrt('extend', {}, changed => changed
-            ? `Đã kéo dài ${changed} câu đọc quá nhanh vào khoảng lặng phía sau. Bấm “Lưu SRT” để ghi xuống đĩa.`
-            : 'Không có câu nào cần kéo dài, hoặc không còn khoảng lặng để kéo.');
+            ? t('editor.da_keo_dai_changed_cau', {changed})
+            : t('editor.khong_co_cau_nao_can'));
     }
     function shiftAllSrtCues() {
         const offset = Number($('editor-srt-shift-ms')?.value);
         if (!Number.isInteger(offset) || offset === 0) {
-            setSrtStatus('Nhập số mili-giây khác 0 để dời (số âm là dời sớm hơn).', 'error', current);
+            setSrtStatus(t('editor.nhap_so_mili_giay_khac'), 'error', current);
             return undefined;
         }
         return transformSrt('shift', {offset_ms: offset}, changed =>
-            `Đã dời ${changed} câu ${offset > 0 ? 'trễ' : 'sớm'} ${Math.abs(offset)} ms. Bấm “Lưu SRT” để ghi xuống đĩa.`);
+            t('editor.da_doi_changed_cau_value', {changed, value: offset > 0 ? t('editor.tre') : t('editor.som'), offset: Math.abs(offset)}));
     }
     async function exportSrt(format) {
         const record = current;
         if (!record || !record.srtCues?.length || record.srtSaving) return;
-        if (record.srtDirty) { setSrtStatus('Hãy bấm “Lưu SRT” trước khi xuất, vì bản xuất lấy từ file đã lưu.', 'error', record); return; }
+        if (record.srtDirty) { setSrtStatus(t('editor.hay_bam_luu_srt_truoc'), 'error', record); return; }
         try {
             const data = await request(`/api/editor/projects/${encodeURIComponent(record.jobId)}/srt/export`, {
                 method: 'POST', body: JSON.stringify({format}),
             });
-            setSrtStatus(`Đã xuất ${data.cues} câu: ${data.path}`, '', record);
+            setSrtStatus(t('editor.da_xuat_cues_cau_path', {cues: data.cues, path: data.path}), '', record);
         } catch (error) {
             setSrtStatus(error.message, 'error', record);
         }
@@ -1352,7 +1354,7 @@
     async function restoreSrtBackup() {
         const record = current;
         if (!record || !record.srtHasBackup || record.srtSaving || record.srtLocked || running(record)) return;
-        if (typeof window.confirm === 'function' && !window.confirm('Hoàn tác phụ đề SRT về bản sao lưu (.bak) trước lần lưu gần nhất?')) return;
+        if (typeof window.confirm === 'function' && !window.confirm(t('editor.hoan_tac_phu_de_srt'))) return;
         const revision = record.srtRevision || 0;
         record.srtSaving = true;
         refreshSrtControls();
@@ -1375,11 +1377,11 @@
             }
             record.activeCueIndex = -1;
             record.lastLiveSubtitleKey = '';
-            setSrtStatus('Đã khôi phục phụ đề SRT từ bản sao lưu .bak.', '', record);
+            setSrtStatus(t('editor.da_khoi_phuc_phu_de'), '', record);
             if (current === record) {
                 renderSrtList();
                 syncVideoCueTime(false);
-                notify('Đã hoàn tác phụ đề SRT từ bản sao lưu .bak.');
+                notify(t('editor.da_hoan_tac_phu_de'));
             }
         } catch (error) {
             setSrtStatus(error.message, 'error', record);
@@ -1391,17 +1393,17 @@
     async function ensureSrtSaved(record) {
         if (!record) return false;
         if (record.srtInvalidCount > 0) {
-            setSrtStatus('Có mốc thời gian SRT không hợp lệ. Hãy sửa các ô báo đỏ trước khi tiếp tục.', 'error', record);
-            if (current === record) notify('Phụ đề SRT có mốc thời gian không hợp lệ; đã tạm dừng thao tác.', 'error');
+            setSrtStatus(t('editor.co_moc_thoi_gian_srt_4'), 'error', record);
+            if (current === record) notify(t('editor.phu_de_srt_co_moc_2'), 'error');
             return false;
         }
         if (!record.srtDirty) return true;
         const ok = typeof window.confirm === 'function'
-            ? window.confirm('Phụ đề SRT đang có thay đổi chưa lưu. Bấm OK để lưu SRT rồi chạy tiếp, hoặc Cancel để quay lại kiểm tra.')
+            ? window.confirm(t('editor.phu_de_srt_dang_co'))
             : false;
         if (!ok) {
-            setSrtStatus('Hãy bấm “Lưu SRT” trước khi tạo TTS, Render video hoặc xuất CapCut Draft.', 'error', record);
-            if (current === record) notify('Phụ đề SRT chưa được lưu; đã tạm dừng thao tác để tránh dùng bản phụ đề cũ.', 'error');
+            setSrtStatus(t('editor.hay_bam_luu_srt_truoc_2'), 'error', record);
+            if (current === record) notify(t('editor.phu_de_srt_chua_duoc'), 'error');
             return false;
         }
         return await saveSrt(record, {targetJobId: record.jobId});
@@ -1450,7 +1452,7 @@
         voiceSequence++; current.voicesLoading = false;
         if (clearVoice) current.options.tts_voice = '';
         renderVoices();
-        $('editor-voices-status').textContent = current.options.tts_provider === 'edge_tts' ? 'Hai giọng Việt có sẵn; bấm nạp để kiểm tra danh sách mới.' : 'CapCut chỉ nạp giọng khi bạn chủ động bấm nút.';
+        $('editor-voices-status').textContent = current.options.tts_provider === 'edge_tts' ? t('editor.hai_giong_viet_co_san') : t('editor.capcut_chi_nap_giong_khi');
     }
     function optionChanged(event) {
         if (!readOption(event.target)) return;
@@ -1472,9 +1474,9 @@
         const select = $('editor-tts-voice'), provider = current?.options.tts_provider || defaults.tts_provider, chosen = current?.options.tts_voice || '';
         const rows = voiceCache[provider] || [], nodes = [];
         const add = (value, label) => { const node = document.createElement('option'); node.value = value; node.textContent = label; nodes.push(node); };
-        add('', rows.length ? 'Chọn giọng đọc' : 'Bấm nạp danh sách giọng');
+        add('', rows.length ? t('editor.chon_giong_doc') : t('editor.bam_nap_danh_sach_giong'));
         for (const row of rows) add(row.id, row.name || row.id);
-        if (chosen && !rows.some(row => row.id === chosen)) add(chosen, `${chosen} · đã lưu`);
+        if (chosen && !rows.some(row => row.id === chosen)) add(chosen, t('editor.chosen_da_luu', {chosen}));
         select.replaceChildren(...nodes); select.value = chosen;
     }
     async function loadVoices() {
@@ -1482,16 +1484,16 @@
         const provider = record.options.tts_provider, sequence = ++voiceSequence;
         const language = $('editor-tts-language')?.value || 'vi';
         record.voicesLoading = true; record.voiceRequest = sequence;
-        refreshControls(); $('editor-voices-status').textContent = 'Đang nạp danh sách giọng theo yêu cầu…';
+        refreshControls(); $('editor-voices-status').textContent = t('editor.dang_nap_danh_sach_giong');
         try {
             const data = await request(`/api/editor/voices?provider=${encodeURIComponent(provider)}&language=${encodeURIComponent(language)}`, {timeoutMs: 30000});
             if (current !== record || sequence !== voiceSequence || record.options.tts_provider !== provider) return;
-            if (!Array.isArray(data.voices)) throw new Error('Danh sách giọng không hợp lệ.');
+            if (!Array.isArray(data.voices)) throw new Error(t('editor.danh_sach_giong_khong_hop'));
             const seen = new Set();
             voiceCache[provider] = data.voices.filter(row => row && typeof row.id === 'string' && row.id && !seen.has(row.id) &&
                 typeof row.name === 'string' && (!row.provider || row.provider === provider) && (seen.add(row.id), true)).slice(0, 1000);
             renderVoices();
-            $('editor-voices-status').textContent = [`Đã nạp ${voiceCache[provider].length} giọng.`, ...(data.warnings || []).filter(value => typeof value === 'string')].join(' ');
+            $('editor-voices-status').textContent = [t('editor.da_nap_count_giong', {count: voiceCache[provider].length}), ...(data.warnings || []).filter(value => typeof value === 'string')].join(' ');
         } catch (error) {
             if (current === record && sequence === voiceSequence) { $('editor-voices-status').textContent = error.message; notify(error.message, 'error'); }
         } finally {
@@ -1504,26 +1506,26 @@
         try {
             const data = await request('/api/editor/capabilities');
             if (sequence !== capabilitySequence) return;
-            if (typeof data.ffmpeg !== 'boolean' || typeof data.ffprobe !== 'boolean' || !data.encoders || !data.optional) throw new Error('Khả năng runtime Auto Edit không hợp lệ.');
+            if (typeof data.ffmpeg !== 'boolean' || typeof data.ffprobe !== 'boolean' || !data.encoders || !data.optional) throw new Error(t('editor.kha_nang_runtime_auto_edit'));
             capabilities = data;
             if ($('editor-runtime-python')) $('editor-runtime-python').value = data.runtime_python || '';
             if ($('editor-model-dir')) $('editor-model-dir').value = data.separation_model_dir || '';
             if ($('editor-model-filename')) $('editor-model-filename').value = data.separation_model || 'UVR-MDX-NET-Inst_HQ_3.onnx';
             if ($('editor-capcut-compat')) $('editor-capcut-compat').checked = data.capcut_compat === true;
-            if ($('editor-capcut-detail') && data.capcut?.detail) $('editor-capcut-detail').textContent = `${data.capcut.detail} Không tự lấy cookie hoặc bỏ qua xác minh; chỉ gửi text khi bạn yêu cầu tạo giọng.`;
+            if ($('editor-capcut-detail') && data.capcut?.detail) $('editor-capcut-detail').textContent = t('editor.detail_khong_tu_lay_cookie', {detail: data.capcut.detail});
             const encoders = Object.entries(data.encoders).filter(([, available]) => available === true).map(([name]) => name);
-            $('editor-capabilities-summary').textContent = coreReady() ? 'FFmpeg sẵn sàng' : 'Thiếu FFmpeg / FFprobe';
-            $('editor-runtime-core').textContent = `FFmpeg: ${data.ffmpeg ? 'có' : 'thiếu'} · FFprobe: ${data.ffprobe ? 'có' : 'thiếu'} · Encoder: ${encoders.join(', ') || 'không khả dụng'}`;
+            $('editor-capabilities-summary').textContent = coreReady() ? t('editor.ffmpeg_san_sang') : t('editor.thieu_ffmpeg_ffprobe');
+            $('editor-runtime-core').textContent = `FFmpeg: ${data.ffmpeg ? t('editor.co') : t('editor.thieu')} · FFprobe: ${data.ffprobe ? t('editor.co') : t('editor.thieu')} · Encoder: ${encoders.join(', ') || t('editor.khong_kha_dung')}`;
             for (const [key, prefix] of [['edge_tts', 'edge'], ['audio_separator', 'separator']]) {
                 const runtime = data.optional[key] || {}, command = typeof runtime.install_command === 'string' ? runtime.install_command : '';
-                $(`editor-runtime-${prefix}-detail`).textContent = `${runtime.available ? 'Sẵn sàng' : 'Chưa khả dụng'}${runtime.detail ? ` · ${String(runtime.detail)}` : ''}`;
+                $(`editor-runtime-${prefix}-detail`).textContent = `${runtime.available ? t('editor.san_sang') : t('editor.chua_kha_dung')}${runtime.detail ? ` · ${String(runtime.detail)}` : ''}`;
                 $(`editor-runtime-${prefix}-command`).value = command; $(`editor-runtime-${prefix}-copy`).disabled = !command;
             }
             for (const option of $('editor-encoder').options) if (['libx264', 'h264_nvenc'].includes(option.value)) option.disabled = data.encoders[option.value] !== true;
-            if (!coreReady()) notify('Thiếu FFmpeg / FFprobe. Có thể lưu cấu hình; kiểm tra runtime trước khi xử lý.', 'error');
+            if (!coreReady()) notify(t('editor.thieu_ffmpeg_ffprobe_co_the'), 'error');
         } catch (error) {
             if (sequence !== capabilitySequence) return;
-            capabilities = null; $('editor-capabilities-summary').textContent = 'Chưa kiểm tra được'; $('editor-runtime-core').textContent = error.message; notify(error.message, 'error');
+            capabilities = null; $('editor-capabilities-summary').textContent = t('editor.chua_kiem_tra_duoc'); $('editor-runtime-core').textContent = error.message; notify(error.message, 'error');
         } finally {
             if (sequence === capabilitySequence) { $('editor-runtime-refresh').disabled = false; refreshControls(); }
         }
@@ -1536,14 +1538,14 @@
                 python_path: $('editor-runtime-python').value.trim(), model_dir: $('editor-model-dir').value.trim(),
                 model_filename: $('editor-model-filename').value.trim(), capcut_compat: $('editor-capcut-compat').checked === true,
             })});
-            await loadCapabilities(); notify('Đã lưu runtime. Chưa cài package hoặc tải model; dịch vụ CapCut vẫn cần kiểm tra thực tế.');
+            await loadCapabilities(); notify(t('editor.da_luu_runtime_chua_cai'));
         } catch (error) { notify(error.message, 'error'); }
         finally { button.disabled = false; }
     }
     async function copyCommand(prefix) {
         const input = $(`editor-runtime-${prefix}-command`); if (!input.value) return;
-        try { await navigator.clipboard.writeText(input.value); notify('Đã sao chép lệnh. App không tự chạy hoặc cài đặt gói.'); }
-        catch (_) { input.focus(); input.select(); notify('Không truy cập được clipboard. Lệnh đã được chọn; nhấn Ctrl+C để sao chép.', 'error'); }
+        try { await navigator.clipboard.writeText(input.value); notify(t('editor.da_sao_chep_lenh_app')); }
+        catch (_) { input.focus(); input.select(); notify(t('editor.khong_truy_cap_duoc_clipboard'), 'error'); }
     }
     function projectReceived(snapshot, {refresh = false} = {}) {
         if (!snapshot?.manifest || typeof snapshot.job_id !== 'string' || !snapshot.job_id) return;
@@ -1583,7 +1585,7 @@
             if (record.task && running(record)) startPolling(record);
         } else { updateCropSummary(); refreshControls(); syncOverlay(); }
         $('editor-empty').hidden = true; $('editor-project').hidden = false;
-        $('editor-project-status').textContent = snapshot.ready ? 'Project sẵn sàng cho Auto Edit.' : 'Project thiếu video hoặc phụ đề Việt.';
+        $('editor-project-status').textContent = snapshot.ready ? t('editor.project_san_sang_cho_auto') : t('editor.project_thieu_video_hoac_phu');
         if (refresh || (!record.loaded && !record.loading)) {
             const promise = loadProject(record);
             if (refresh && !record.srtDirty && record.snapshot?.availability?.translated_srt === true) {
@@ -1595,7 +1597,7 @@
             if (record.srtLoadFailed && !record.srtLoading && record.snapshot?.availability?.translated_srt === true) {
                 loadSrt(record);
             }
-            notify(record.dirty ? 'Đã khôi phục bản chỉnh sửa chưa lưu của project.' : 'Đã nhận cấu hình Auto Edit của project.');
+            notify(record.dirty ? t('editor.da_khoi_phuc_ban_chinh') : t('editor.da_nhan_cau_hinh_auto'));
         }
     }
     async function loadProject(record) {
@@ -1605,12 +1607,12 @@
         try {
             const data = await request(`/api/editor/projects/${encodeURIComponent(record.jobId)}`);
             if (record.loadSequence !== sequence) return;
-            if (data.snapshot?.job_id !== record.jobId || !data.snapshot.manifest) throw new Error('Cấu hình Auto Edit trả về không đúng project.');
+            if (data.snapshot?.job_id !== record.jobId || !data.snapshot.manifest) throw new Error(t('editor.cau_hinh_auto_edit_tra'));
             const validation = validateOptions(data.options), task = data.active_task ?? null, lastRender = data.last_render ?? null;
-            if (Object.keys(validation.errors).length) throw new Error('Cấu hình Auto Edit đã lưu không hợp lệ. Hãy kiểm tra lại project.');
-            if (task && !validTask(task, record.jobId)) throw new Error('Tác vụ đang chạy không đúng project.');
+            if (Object.keys(validation.errors).length) throw new Error(t('editor.cau_hinh_auto_edit_da'));
+            if (task && !validTask(task, record.jobId)) throw new Error(t('editor.tac_vu_dang_chay_khong'));
             if (lastRender && (!validTask(lastRender, record.jobId) || lastRender.action !== 'render' ||
-                lastRender.status !== 'success' || lastRender.output_kind !== 'video')) throw new Error('Video đã render không đúng project.');
+                lastRender.status !== 'success' || lastRender.output_kind !== 'video')) throw new Error(t('editor.video_da_render_khong_dung'));
             record.snapshot = data.snapshot;
             if (data.snapshot.srt_stale_assets && typeof data.snapshot.srt_stale_assets === 'object') {
                 record.srtStaleAssets = {edited_video: Boolean(data.snapshot.srt_stale_assets.edited_video), tts_audio: Boolean(data.snapshot.srt_stale_assets.tts_audio)};
@@ -1629,8 +1631,8 @@
                 if (record.revision === revision && !record.dirty) writeForm();
                 paintTask(); paintOutput();
                 if (running(record)) startPolling(record); else stopPolling();
-                notify(record.dirty ? 'Đã kiểm tra máy chủ và khôi phục tác vụ; bản chỉnh sửa chưa lưu vẫn được giữ.' :
-                    'Đã nạp cấu hình. Render dùng các tuỳ chọn hiện tại; video nguồn không bị thay thế.');
+                notify(record.dirty ? t('editor.da_kiem_tra_may_chu') :
+                    t('editor.da_nap_cau_hinh_render'));
             }
             if (record.snapshot.availability?.translated_srt === true && !record.srtLoaded) {
                 loadSrt(record);
@@ -1640,7 +1642,7 @@
             if (record.loadSequence !== sequence) return;
             // A network failure must not destroy a draft. Local defaults remain editable.
             record.loaded = true; record.loadFailed = true;
-            if (current === record) notify(`${error.message} Bản chỉnh sửa hiện tại được giữ; bấm “Kiểm tra lại file” để thử lại.`, 'error');
+            if (current === record) notify(t('editor.message_ban_chinh_sua_hien', {message: error.message}), 'error');
         } finally {
             if (record.loadSequence === sequence) { record.loading = false; if (current === record) refreshControls(); }
         }
@@ -1653,14 +1655,14 @@
             if (error.uncertainMutation) {
                 record.loadFailed = true; record.recoveryRequired = true; persistDraft(record);
             }
-            if (current === record) notify(`${error.message}${error.uncertainMutation ? ' Phản hồi có thể đã mất sau khi máy chủ nhận; bấm “Kiểm tra lại file” để khôi phục tác vụ, không gửi lại.' : ''}`, 'error');
+            if (current === record) notify(`${error.message}${error.uncertainMutation ? t('editor.phan_hoi_co_the_da') : ''}`, 'error');
         }
         finally { record.busy = ''; if (current === record) refreshControls(); }
     }
     function checkedOptions() {
         syncFormOptions();
         const validation = checkForm();
-        if (Object.keys(validation.errors).length) throw new Error('Kiểm tra các trường được đánh dấu trước khi tiếp tục.');
+        if (Object.keys(validation.errors).length) throw new Error(t('editor.kiem_tra_cac_truong_duoc'));
         // Every new UI request opts into voice-only pitch. Keep legacy DOM/data
         // keys for integrations and write the explicit alias alongside them.
         return {...validation.options, tts_change_pitch: validation.options.change_audio_pitch};
@@ -1671,13 +1673,13 @@
             const options = checkedOptions(), revision = record.revision;
             const data = await request(`/api/editor/projects/${encodeURIComponent(record.jobId)}`, {method: 'POST', body: JSON.stringify({options})});
             const validation = validateOptions(data.options);
-            if (Object.keys(validation.errors).length) throw new Error('Máy chủ trả về cấu hình đã lưu không hợp lệ.');
+            if (Object.keys(validation.errors).length) throw new Error(t('editor.may_chu_tra_ve_cau'));
             if (record.revision === revision) {
                 record.options = validation.options; record.dirty = false; record.cropError = ''; record.cropDraft = null; record.numericDraft = {};
                 if (current === record) writeForm();
             }
             record.loadFailed = false; record.recoveryRequired = false; persistDraft(record);
-            if (current === record) notify(record.dirty ? 'Đã lưu cấu hình trước đó; các thay đổi mới hơn vẫn chưa lưu.' : 'Đã lưu cấu hình Auto Edit.');
+            if (current === record) notify(record.dirty ? t('editor.da_luu_cau_hinh_truoc') : t('editor.da_luu_cau_hinh_auto'));
         });
     }
     async function launch(action) {
@@ -1691,13 +1693,13 @@
             if ((action === 'render' || action === 'tts') && !(await ensureSrtSaved(record))) return;
             const data = await request('/api/editor/jobs', {method: 'POST', body: JSON.stringify({job_id: targetJobId, action, options}), timeoutMs: 30000});
             const task = data.task || data;
-            if (!validTask(task, targetJobId) || task.action !== action) throw new Error('Máy chủ trả về tác vụ Auto Edit không hợp lệ.');
+            if (!validTask(task, targetJobId) || task.action !== action) throw new Error(t('editor.may_chu_tra_ve_tac'));
             record.task = task; record.pollFailures = 0; record.previewTask = false; acceptOutput(record, task);
-            if (current === record) { paintTask(); paintOutput(); startPolling(record); notify('Đã gửi tác vụ. Bạn có thể tiếp tục chỉnh bản nháp mà không ảnh hưởng tác vụ đang chạy.'); }
+            if (current === record) { paintTask(); paintOutput(); startPolling(record); notify(t('editor.da_gui_tac_vu_ban')); }
         });
     }
     function requireVoice(options) {
-        if (typeof options.tts_voice !== 'string' || !options.tts_voice.trim()) { $('editor-tts-voice').focus(); throw new Error('Chọn giọng đọc. Với CapCut, bấm “Nạp danh sách giọng” trước.'); }
+        if (typeof options.tts_voice !== 'string' || !options.tts_voice.trim()) { $('editor-tts-voice').focus(); throw new Error(t('editor.chon_giong_doc_voi_capcut')); }
     }
     async function previewTts() {
         syncFormOptions();
@@ -1705,13 +1707,13 @@
         return withAction('preview', async record => {
             const options = checkedOptions(); requireVoice(options);
             const text = $('editor-tts-preview-text').value.trim();
-            if (!text || text.length > 250) throw new Error('Nội dung nghe thử cần từ 1 đến 250 ký tự.');
+            if (!text || text.length > 250) throw new Error(t('editor.noi_dung_nghe_thu_can'));
             const data = await request('/api/editor/tts/preview', {method: 'POST', timeoutMs: 30000, body: JSON.stringify({text,
                 voice: options.tts_voice, provider: options.tts_provider, speed: options.tts_speed, pitch: options.tts_pitch, allow_fallback: options.tts_fallback})});
             const task = data.task || data;
-            if (!validTask(task, record.jobId, true)) throw new Error('Tác vụ nghe thử không hợp lệ.');
+            if (!validTask(task, record.jobId, true)) throw new Error(t('editor.tac_vu_nghe_thu_khong'));
             record.task = task; record.previewTask = true; record.pollFailures = 0; acceptOutput(record, task);
-            if (current === record) { paintTask(); paintOutput(); startPolling(record); notify('Đang tạo mẫu giọng; audio không tự phát.'); }
+            if (current === record) { paintTask(); paintOutput(); startPolling(record); notify(t('editor.dang_tao_mau_giong_audio')); }
         });
     }
     async function previewAudio() {
@@ -1724,9 +1726,9 @@
             const data = await request(`/api/editor/projects/${encodeURIComponent(targetJobId)}/audio-preview`, {
                 method: 'POST', timeoutMs: 30000, body: JSON.stringify({options})});
             const task = data.task || data;
-            if (!validTask(task, targetJobId) || task.action !== 'audio_preview') throw new Error('Mẫu nghe thử không đúng project.');
+            if (!validTask(task, targetJobId) || task.action !== 'audio_preview') throw new Error(t('editor.mau_nghe_thu_khong_dung'));
             record.task = task; record.previewTask = true; record.pollFailures = 0;
-            if (current === record) { paintTask(); startPolling(record); notify(options.tts_enabled ? 'Đang tạo mẫu TTS 3 giây với cao độ và tốc độ hiện tại…' : 'Đang tạo mẫu âm thanh gốc 3 giây, giữ tông khi đổi tốc độ…'); }
+            if (current === record) { paintTask(); startPolling(record); notify(options.tts_enabled ? t('editor.dang_tao_mau_tts_3') : t('editor.dang_tao_mau_am_thanh')); }
         });
     }
     async function exportDraft() {
@@ -1739,9 +1741,9 @@
             const data = await request(`/api/editor/projects/${encodeURIComponent(targetJobId)}/capcut-draft`, {
                 method: 'POST', timeoutMs: 30000, body: JSON.stringify({options})});
             const task = data.task || data;
-            if (!validTask(task, targetJobId) || task.action !== 'capcut_draft') throw new Error('Tác vụ Draft không hợp lệ.');
+            if (!validTask(task, targetJobId) || task.action !== 'capcut_draft') throw new Error(t('editor.tac_vu_draft_khong_hop'));
             record.task = task; record.previewTask = false; record.pollFailures = 0;
-            if (current === record) { paintTask(); startPolling(record); notify('Đang chuẩn bị CapCut Draft với cấu hình đã chọn…'); }
+            if (current === record) { paintTask(); startPolling(record); notify(t('editor.dang_chuan_bi_capcut_draft')); }
         });
     }
     function stopPolling() { clearTimeout(pollTimer); pollTimer = 0; pollGeneration++; }
@@ -1757,32 +1759,32 @@
         try {
             const data = await request(`/api/editor/jobs/${encodeURIComponent(id)}`), task = data.task || data;
             if (current !== record || generation !== pollGeneration || record.task?.id !== id) return;
-            if (!validTask(task, record.jobId, record.previewTask) || task.id !== id) throw new Error('Tiến độ tác vụ không đúng project hoặc ID.');
+            if (!validTask(task, record.jobId, record.previewTask) || task.id !== id) throw new Error(t('editor.tien_do_tac_vu_khong'));
             record.task = task; record.pollFailures = 0;
             if (!running(record) && record.srtLocked) {
                 record.srtLocked = false; record.srtLockReason = ''; renderSrtList();
             }
             paintTask(); acceptOutput(record, task); paintOutput(); refreshControls();
-            if (task.status === 'error') notify(task.error || 'Tác vụ Auto Edit thất bại.', 'error');
-            else if (task.status === 'cancelled') notify('Đã huỷ tác vụ. Bản chỉnh sửa vẫn được giữ.');
+            if (task.status === 'error') notify(task.error || t('editor.tac_vu_auto_edit_that'), 'error');
+            else if (task.status === 'cancelled') notify(t('editor.da_huy_tac_vu_ban'));
             else if (task.status === 'success') {
                 if (record.srtStaleAssets) {
                     if (task.action === 'render') record.srtStaleAssets.edited_video = false;
                     if (task.action === 'tts') record.srtStaleAssets.tts_audio = false;
                 }
                 paintSrtStaleAlert(record);
-                notify('Tác vụ Auto Edit hoàn tất. Kết quả nằm riêng, không thay video nguồn.');
+                notify(t('editor.tac_vu_auto_edit_hoan'));
                 window.VietSubVFX?.complete?.({kind: task.action === 'render' || task.action === 'capcut_draft' ? 'render' : 'audio',
                     id: task.id, status: 'success', target: $('editor-output')});
                 if (task.action === 'audio_preview') {
                     const playback = $('editor-output-audio').play?.();
-                    playback?.catch?.(() => notify('Mẫu 3 giây đã sẵn sàng. Bấm Phát ở kết quả để nghe thử.'));
+                    playback?.catch?.(() => notify(t('editor.mau_3_giay_da_san')));
                 }
             }
         } catch (error) {
             if (current !== record || generation !== pollGeneration || record.task?.id !== id) return;
             record.pollFailures++;
-            notify(`${error.message} Không tạo lại tác vụ; ${record.pollFailures < 3 ? 'đang thử theo dõi lại.' : 'bấm “Theo dõi lại” để kiểm tra tác vụ cũ.'}`, 'error');
+            notify(t('editor.message_khong_tao_lai_tac', {message: error.message, value: record.pollFailures < 3 ? t('editor.dang_thu_theo_doi_lai') : t('editor.bam_theo_doi_lai_de')}), 'error');
             $('editor-task-retry').hidden = record.pollFailures < 3;
         }
         if (current === record && generation === pollGeneration && record.task?.id === id && running(record) && record.pollFailures < 3) {
@@ -1794,10 +1796,10 @@
     const encoderLabels = {h264_nvenc: 'GPU NVENC', libx264: 'CPU x264'};
     // Worker phase codes are translated; terminal phases repeat the status and unknown codes stay hidden.
     const phaseLabels = Object.freeze({
-        queued: '', prepare: 'Chuẩn bị', extract_audio: 'Trích âm thanh', separation: 'Tách giọng và nhạc nền',
-        tts: 'Tạo giọng đọc', tts_preview: 'Tạo bản nghe thử giọng đọc', tts_audio: 'Xử lý âm thanh giọng đọc',
-        audio_preview: 'Tạo bản nghe thử âm thanh', render: 'Render video', encode: 'Mã hoá video',
-        interrupted: 'Bị gián đoạn', done: '', cancelled: '', error: '',
+        queued: '', prepare: t('editor.chuan_bi'), extract_audio: t('editor.trich_am_thanh'), separation: t('editor.tach_giong_va_nhac_nen'),
+        tts: t('editor.tao_giong_doc'), tts_preview: t('editor.tao_ban_nghe_thu_giong'), tts_audio: t('editor.xu_ly_am_thanh_giong'),
+        audio_preview: t('editor.tao_ban_nghe_thu_am'), render: 'Render video', encode: t('editor.ma_hoa_video'),
+        interrupted: t('editor.bi_gian_doan'), done: '', cancelled: '', error: '',
     });
     function actionableWarnings(values) {
         return Array.isArray(values) ? values.filter(value => typeof value === 'string' &&
@@ -1811,13 +1813,13 @@
         // Callback messages belong to synthesis; later FFmpeg phases can retain the last message in the task snapshot.
         const phaseText = Object.hasOwn(phaseLabels, phase) ? phaseLabels[phase] : '';
         const detail = active && String(phase).startsWith('tts') && phase !== 'tts_audio' && typeof task?.message === 'string' && task.message.trim() ? task.message : phaseText;
-        $('editor-task-stage').textContent = task ? `${statuses[task.status]}${detail ? ` · ${String(detail)}` : ''}` : 'Chưa có tác vụ';
+        $('editor-task-stage').textContent = task ? `${statuses[task.status]}${detail ? ` · ${String(detail)}` : ''}` : t('editor.chua_co_tac_vu');
         $('editor-task-percent').textContent = `${Math.round(percent)}%`;
         const encoderLabel = Object.hasOwn(encoderLabels, task?.encoder) ? encoderLabels[task.encoder] : '';
         $('editor-task-fps').textContent = `${finite(task?.fps) ? `${Number(task.fps.toFixed(1))} fps` : '— fps'}${encoderLabel ? ` · ${encoderLabel}` : ''}`;
-        $('editor-task-fps').title = encoderLabel ? `Bộ mã hoá đang dùng: ${task.encoder}` : '';
+        $('editor-task-fps').title = encoderLabel ? t('editor.bo_ma_hoa_dang_dung', {encoder: task.encoder}) : '';
         $('editor-task-progress').setAttribute('aria-valuenow', String(Number(percent.toFixed(1))));
-        $('editor-task-progress').setAttribute('aria-valuetext', `${Math.round(percent)}% · ${detail || statuses[task?.status] || 'Chưa có tác vụ'}`);
+        $('editor-task-progress').setAttribute('aria-valuetext', `${Math.round(percent)}% · ${detail || statuses[task?.status] || t('editor.chua_co_tac_vu')}`);
         $('editor-task-fill').style.width = `${percent}%`; $('editor-task-panel').setAttribute('aria-busy', String(active));
         $('editor-task-retry').hidden = !active || (current?.pollFailures || 0) < 3;
         const warnings = actionableWarnings(task?.warnings);
@@ -1845,17 +1847,17 @@
             const player = output.output_kind === 'video' ? video : audio;
             player.src = output.url; player.hidden = false; player.load(); link.href = output.url;
         }
-        $('editor-output-path').textContent = `${output.output_path || 'Đã tạo kết quả.'}${output.url ? '' : ' Máy chủ không cung cấp URL xem kết quả an toàn.'}`;
+        $('editor-output-path').textContent = `${output.output_path || t('editor.da_tao_ket_qua')}${output.url ? '' : t('editor.may_chu_khong_cung_cap')}`;
     }
     async function cancelTask() {
         if ($('editor-cancel-btn').disabled) return;
         return withAction('cancel', async record => {
             const id = record.task.id;
             const data = await request(`/api/editor/jobs/${encodeURIComponent(id)}/cancel`, {method: 'POST', body: '{}'}), task = data.task || data;
-            if (!validTask(task, record.jobId, record.previewTask) || task.id !== id) throw new Error('Phản hồi huỷ tác vụ không hợp lệ.');
+            if (!validTask(task, record.jobId, record.previewTask) || task.id !== id) throw new Error(t('editor.phan_hoi_huy_tac_vu'));
             if (record.task?.id !== id) return;
             record.task = task;
-            if (current === record) { paintTask(); startPolling(record); notify(task.status === 'cancelled' ? 'Đã huỷ tác vụ.' : 'Đã yêu cầu huỷ; đang chờ tác vụ dừng.'); }
+            if (current === record) { paintTask(); startPolling(record); notify(task.status === 'cancelled' ? t('editor.da_huy_tac_vu') : t('editor.da_yeu_cau_huy_dang')); }
         });
     }
     async function uploadWatermark() {
@@ -1863,14 +1865,14 @@
         if (!file || input.disabled || !canEdit() || current.busy || running()) return;
         return withAction('watermark', async record => {
             try {
-                if (!/\.png$/i.test(file.name) || (file.type && file.type !== 'image/png')) throw new Error('Chọn ảnh PNG cho logo.');
+                if (!/\.png$/i.test(file.name) || (file.type && file.type !== 'image/png')) throw new Error(t('editor.chon_anh_png_cho_logo'));
                 const body = new FormData(); body.append('image', file);
                 const data = await request(`/api/editor/projects/${encodeURIComponent(record.jobId)}/watermark`, {method: 'POST', body, timeoutMs: 60000});
-                if (typeof data.watermark_path !== 'string' || !data.watermark_path || data.watermark_path.length > 4096) throw new Error('Máy chủ không trả về logo PNG hợp lệ.');
+                if (typeof data.watermark_path !== 'string' || !data.watermark_path || data.watermark_path.length > 4096) throw new Error(t('editor.may_chu_khong_tra_ve'));
                 record.options.watermark_path = data.watermark_path; record.options.watermark_enabled = true; edited(record);
                 if (current === record) {
                     $('editor-watermark-path').value = data.watermark_path; $('editor-watermark-enabled').checked = true;
-                    notify('Đã nhận logo PNG. Các tuỳ chọn khác và bản chỉnh sửa vẫn được giữ.');
+                    notify(t('editor.da_nhan_logo_png_cac'));
                 }
             } finally { input.value = ''; }
         });
@@ -1880,10 +1882,10 @@
         return withAction('handoff', async record => {
             const navigation = window.VietSubWorkbench?.workspaceState?.().revision;
             const snapshot = await request(`/api/projects/${encodeURIComponent(record.jobId)}/handoff`, {method: 'POST', body: JSON.stringify({workspace: 'uploader'})});
-            if (snapshot.job_id !== record.jobId || !snapshot.manifest || snapshot.workspace !== 'uploader' || snapshot.ready !== true) throw new Error('Bàn giao Publish Hub không đúng project hoặc thiếu file.');
+            if (snapshot.job_id !== record.jobId || !snapshot.manifest || snapshot.workspace !== 'uploader' || snapshot.ready !== true) throw new Error(t('editor.ban_giao_publish_hub_khong'));
             window.VietSubWorkbench?.projectReceived('uploader', snapshot);
             if (current === record && navigation === window.VietSubWorkbench?.workspaceState?.().revision && !$('workbench-shell').inert) window.VietSubWorkbench?.selectWorkspace('uploader', true);
-            if (current === record) notify('Đã bàn giao video đã render sang Publish Hub. Chưa upload lên nền tảng.');
+            if (current === record) notify(t('editor.da_ban_giao_video_da'));
         });
     }
     function init() {
@@ -1932,7 +1934,7 @@
             const input = $('editor-banner-text');
             input.value = chip.dataset.hookText;
             optionChanged({target: input});
-            if ($('editor-hooks-status')) $('editor-hooks-status').textContent = 'Đã điền câu Hook vào Top Banner và bật xem trước.';
+            if ($('editor-hooks-status')) $('editor-hooks-status').textContent = t('editor.da_dien_cau_hook_vao');
         });
         const srtList = $('editor-srt-list');
         if (srtList) {
@@ -1978,11 +1980,11 @@
                 const cue = current.srtCues[idx];
                 const prev = current.srtCues[idx - 1], next = current.srtCues[idx + 1];
                 let error = '';
-                if (parsed === null) error = `Câu #${idx + 1}: mốc thời gian phải có dạng HH:MM:SS,mmm.`;
-                else if (field === 'start' && parsed >= cue.end_ms) error = `Câu #${idx + 1}: mốc bắt đầu phải nhỏ hơn mốc kết thúc.`;
-                else if (field === 'end' && parsed <= cue.start_ms) error = `Câu #${idx + 1}: mốc kết thúc phải lớn hơn mốc bắt đầu.`;
-                else if (field === 'start' && prev && parsed < prev.start_ms) error = `Câu #${idx + 1}: mốc bắt đầu phải không nhỏ hơn câu trước.`;
-                else if (field === 'start' && next && parsed > next.start_ms) error = `Câu #${idx + 1}: mốc bắt đầu không được vượt quá câu kế tiếp.`;
+                if (parsed === null) error = t('editor.cau_value_moc_thoi_gian_2', {value: idx + 1});
+                else if (field === 'start' && parsed >= cue.end_ms) error = t('editor.cau_value_moc_bat_dau_2', {value: idx + 1});
+                else if (field === 'end' && parsed <= cue.start_ms) error = t('editor.cau_value_moc_ket_thuc', {value: idx + 1});
+                else if (field === 'start' && prev && parsed < prev.start_ms) error = t('editor.cau_value_moc_bat_dau', {value: idx + 1});
+                else if (field === 'start' && next && parsed > next.start_ms) error = t('editor.cau_value_moc_bat_dau_3', {value: idx + 1});
                 // Invalid text stays with the cue, not only in the field: its row can leave the window and come back.
                 const drafts = current.srtTimeDrafts || (current.srtTimeDrafts = new Map());
                 const draft = drafts.get(cue) || {};
@@ -2006,12 +2008,12 @@
                 current.srtDirty = true;
                 current.srtRevision = (current.srtRevision || 0) + 1;
                 current.lastLiveSubtitleKey = '';
-                setSrtStatus(`Đã cập nhật mốc thời gian câu #${idx + 1}. Bấm “Lưu SRT” để ghi xuống đĩa.`);
+                setSrtStatus(t('editor.da_cap_nhat_moc_thoi', {value: idx + 1}));
                 refreshSrtControls();
                 syncVideoCueTime(false);
             });
         }
-        for (const id of ['editor-output-video', 'editor-output-audio']) $(id).addEventListener('error', () => notify('Trình duyệt không phát được kết quả. File vẫn được giữ; dùng “Mở kết quả” để kiểm tra.', 'error'));
+        for (const id of ['editor-output-video', 'editor-output-audio']) $(id).addEventListener('error', () => notify(t('editor.trinh_duyet_khong_phat_duoc'), 'error'));
         $('editor-save-btn').addEventListener('click', save); $('editor-render-btn').addEventListener('click', () => launch('render'));
         $('editor-extract-btn').addEventListener('click', () => launch('extract_audio')); $('editor-tts-generate-btn').addEventListener('click', () => launch('tts'));
         $('editor-tts-preview-btn').addEventListener('click', previewTts); $('editor-load-voices-btn').addEventListener('click', loadVoices);

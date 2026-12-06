@@ -16,6 +16,7 @@ from vietsub import redaction
 from vietsub.api.accepts import accepts
 from vietsub.api.openapi import build_document as build_openapi_document
 from vietsub.api.schema import Body, Field
+from vietsub.core import ui_language
 from vietsub.core.context import HOST as host
 from vietsub.services import diagnostics as diagnostics_service
 from vietsub.sources import registry as source_registry
@@ -31,13 +32,16 @@ OPEN_FOLDER_BODY = Body({"path": Field("string", required=True)})
 # Web routes
 @bp.route('/')
 def index():
-    return render_template('index.html', app_version=host.APP_VERSION, api_token="" if host.desktop_bridge_token else host.API_TOKEN)
+    # ?lang= is a language switch in progress: the page renders in it, and the page itself saves the choice.
+    language = ui_language.choose(request.args.get("lang"), host.load_app_config())
+    return render_template('index.html', app_version=host.APP_VERSION, api_token="" if host.desktop_bridge_token else host.API_TOKEN,
+                           ui_language=language)
 
 
 @bp.route('/static/<path:filename>')
 def static_asset(filename):
     if filename not in {
-        "api-token.js", "app.js", "editor.js", "uploader.js", "uploader-THIRD-PARTY.txt", "editor-THIRD-PARTY.txt", "style.css", "motion.css", "sakuga-vfx.js", "workbench.js", "fonts.css", "sakuga-LICENSE.txt",
+        "api-token.js", "i18n.js", "locales/vi.js", "locales/en.js", "app.js", "editor.js", "uploader.js", "uploader-THIRD-PARTY.txt", "editor-THIRD-PARTY.txt", "style.css", "motion.css", "sakuga-vfx.js", "workbench.js", "fonts.css", "sakuga-LICENSE.txt",
         "fonts/be-vietnam-pro-regular.ttf", "fonts/be-vietnam-pro-medium.ttf",
         "fonts/be-vietnam-pro-semibold.ttf", "fonts/be-vietnam-pro-bold.ttf",
         "fonts/noto-sans-sc.ttf", "fonts/jetbrains-mono.ttf",

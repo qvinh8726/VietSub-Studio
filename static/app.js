@@ -1,14 +1,16 @@
         const byId = id => document.getElementById(id);
+        // Interface strings come from static/locales (see static/i18n.js).
+        const t = (key, params) => window.VietSubI18n?.t(key, params) ?? key;
         const apiToken = () => document.querySelector('meta[name="api-token"]').content;
         const appVersion = document.querySelector('meta[name="app-version"]').content;
         const steps = ['resolve', 'download', 'ocr', 'translate', 'done'];
-        const statusLabels = { queued: 'Đang chờ', running: 'Đang chạy', success: 'Hoàn tất', error: 'Lỗi', cancelled: 'Đã huỷ' };
+        const statusLabels = { queued: t('app.dang_cho'), running: t('app.dang_chay'), success: t('app.hoan_tat'), error: t('app.loi'), cancelled: t('app.da_huy') };
         const stepIndex = { resolve: 0, download: 1, ocr: 2, translate: 3, done: 4 };
         let currentPreview = null;
         let previewRequestId = 0;
         let autoProjectName = '';
         let healthReadiness = {local: false, douyin: false, sources: {}};
-        const sourceLabels = {douyin: 'Douyin', kuaishou: 'Kuaishou', xiaohongshu: 'Xiaohongshu', bilibili: 'Bilibili', tiktok: 'TikTok', youtube: 'YouTube', local: 'Video trên máy'};
+        const sourceLabels = {douyin: 'Douyin', kuaishou: 'Kuaishou', xiaohongshu: 'Xiaohongshu', bilibili: 'Bilibili', tiktok: 'TikTok', youtube: 'YouTube', local: t('app.video_tren_may')};
         let sourceSessionSites = [];
         let sourceCookiesSet = {};
         let downloadWatchTimer = null;
@@ -54,8 +56,8 @@
         const pendingHandoffs = new Set(), handoffStates = new Map();
         let queueHandoffViews = [];
         const workspaceProjects = {editor: '', uploader: ''}, projectReadSequence = {editor: 0, uploader: 0};
-        const workspaceLabels = {editor: 'Auto Edit', uploader: 'Đăng đa nền tảng'};
-        const handoffLabels = {editor: 'Chuyển sang Auto Edit →', uploader: 'Đẩy sang Đăng đa nền tảng →'};
+        const workspaceLabels = {editor: 'Auto Edit', uploader: t('app.dang_da_nen_tang')};
+        const handoffLabels = {editor: t('app.chuyen_sang_auto_edit'), uploader: t('app.day_sang_dang_da_nen')};
         let toastTimer = null;
         let automaticUpdateSupported = false;
         let pollFailureCount = 0;
@@ -64,7 +66,7 @@
         let lastTranslationProvider = 'notebook';
         let defaultTranslationInstructions = '';
         let translationInstructionPresets = {};
-        let glossaryStore = {active_id: 'default', profiles: [{id: 'default', name: 'Mặc định', style_note: '', entries: []}]};
+        let glossaryStore = {active_id: 'default', profiles: [{id: 'default', name: t('app.mac_dinh'), style_note: '', entries: []}]};
         let glossariesLoaded = false;
         let glossaryLoadSequence = 0;
         let channelPresetsStore = {active_id: '', presets: [], resolved_warnings: {}};
@@ -96,8 +98,8 @@
             byId('connection-banner').hidden = ok;
             if (ok) {
                 pollFailureCount = 0;
-                if (byId('process-caption').textContent.startsWith('Mất kết nối')) byId('process-caption').textContent = 'Sẵn sàng';
-                showToast('Đã kết nối lại với VietSub Studio.');
+                if (byId('process-caption').textContent === t('app.mat_ket_noi_cuc_bo')) byId('process-caption').textContent = t('app.san_sang');
+                showToast(t('app.da_ket_noi_lai_voi'));
             }
         }
 
@@ -123,8 +125,8 @@
             } catch (cause) {
                 setConnection(false);
                 const error = new Error(cause?.name === 'AbortError'
-                    ? `VietSub Studio không phản hồi sau ${Math.round(timeoutMs / 1000)} giây.`
-                    : 'Mất kết nối tới máy chủ cục bộ của VietSub Studio.');
+                    ? t('app.vietsub_studio_khong_phan_hoi', {timeoutMs: Math.round(timeoutMs / 1000)})
+                    : t('app.mat_ket_noi_toi_may'));
                 error.network = true;
                 throw error;
             } finally {
@@ -160,70 +162,70 @@
                     // Not "latest": the app does not know, so it only states its own version.
                     pill.className = 'status-pill';
                     pill.querySelector('span').textContent = `v${data.current_version}`;
-                    pill.title = data.check_disabled ? 'Đã tắt tự kiểm tra bản mới (xem Thiết lập).' : 'Chưa kiểm tra được bản mới.';
-                    if (help && force) help.textContent = 'Chưa kiểm tra được: không kết nối được GitHub. Thử lại sau.';
+                    pill.title = data.check_disabled ? t('app.da_tat_tu_kiem_tra') : t('app.chua_kiem_tra_duoc_ban');
+                    if (help && force) help.textContent = t('app.chua_kiem_tra_duoc_khong');
                 } else if (data.update_available) {
                     automaticUpdateSupported = Boolean(data.automatic_update_supported);
                     pill.className = 'status-pill update';
-                    pill.querySelector('span').textContent = `Có v${data.latest_version}`;
-                    byId('update-title').textContent = `VietSub Studio v${data.latest_version} đã sẵn sàng`;
+                    pill.querySelector('span').textContent = t('app.co_v_latest_version', {latest_version: data.latest_version});
+                    byId('update-title').textContent = t('app.vietsub_studio_v_latest_version', {latest_version: data.latest_version});
                     byId('update-copy').textContent = automaticUpdateSupported
-                        ? `Bạn đang dùng v${data.current_version}. App sẽ tự tải, kiểm tra checksum, cài và mở lại.`
-                        : `Bạn đang dùng v${data.current_version}. Bản này cần mở GitHub để tải cập nhật thủ công.`;
-                    byId('update-btn').textContent = automaticUpdateSupported ? 'Tải & cài ngay →' : 'Mở trang tải →';
+                        ? t('app.ban_dang_dung_v_current', {current_version: data.current_version})
+                        : t('app.ban_dang_dung_v_current_2', {current_version: data.current_version});
+                    byId('update-btn').textContent = automaticUpdateSupported ? t('app.tai_cai_ngay') : t('app.mo_trang_tai');
                     byId('update-banner').hidden = false;
-                    showToast(`Có bản cập nhật v${data.latest_version}.`);
-                    if (help && force) help.textContent = `Có bản mới v${data.latest_version}.`;
+                    showToast(t('app.co_ban_cap_nhat_v', {latest_version: data.latest_version}));
+                    if (help && force) help.textContent = t('app.co_ban_moi_v_latest', {latest_version: data.latest_version});
                 } else {
                     pill.className = 'status-pill ready';
-                    pill.querySelector('span').textContent = `v${data.current_version} · mới nhất`;
+                    pill.querySelector('span').textContent = t('app.v_current_version_moi_nhat', {current_version: data.current_version});
                     pill.title = '';
-                    if (help && force) help.textContent = `Bạn đang dùng bản mới nhất (v${data.current_version}).`;
+                    if (help && force) help.textContent = t('app.ban_dang_dung_ban_moi', {current_version: data.current_version});
                 }
             } catch (_) {
                 pill.querySelector('span').textContent = `v${appVersion}`;
-                if (help && force) help.textContent = 'Chưa kiểm tra được bản mới. Thử lại sau.';
+                if (help && force) help.textContent = t('app.chua_kiem_tra_duoc_ban_2');
             }
         }
 
         async function installUpdate() {
             const button = byId('update-btn');
             button.disabled = true;
-            button.textContent = automaticUpdateSupported ? 'Đang tải & kiểm tra…' : 'Đang mở trang tải…';
+            button.textContent = automaticUpdateSupported ? t('app.dang_tai_kiem_tra') : t('app.dang_mo_trang_tai');
             try {
                 if (!automaticUpdateSupported) {
                     await fetchJson('/api/update/open', {method: 'POST'});
-                    showToast('Đã mở trang GitHub Releases chính thức.');
+                    showToast(t('app.da_mo_trang_github_releases'));
                     button.disabled = false;
-                    button.textContent = 'Mở trang tải →';
+                    button.textContent = t('app.mo_trang_tai');
                     return;
                 }
                 const data = await fetchJson('/api/update/install', {method: 'POST', timeoutMs: 0});
-                button.textContent = 'Đang khởi động lại…';
-                byId('update-copy').textContent = data.message || 'Đã tải xong. App đang cài bản mới và sẽ tự mở lại.';
-                showToast(`Đang cài VietSub Studio v${data.version}.`);
+                button.textContent = t('app.dang_khoi_dong_lai');
+                byId('update-copy').textContent = data.message || t('app.da_tai_xong_app_dang');
+                showToast(t('app.dang_cai_vietsub_studio_v', {version: data.version}));
             } catch (error) {
                 if (error.status === 409) {
                     // A job or preview is still running: wait and let the user try again later.
                     showToast(error.message, 'error');
                     button.disabled = false;
-                    button.textContent = 'Tải & cài ngay →';
+                    button.textContent = t('app.tai_cai_ngay');
                     return;
                 }
                 try {
                     await fetchJson('/api/update/open', {method: 'POST'});
-                    showToast(`${error.message} Đã mở GitHub để cập nhật thủ công.`, 'error');
+                    showToast(t('app.message_da_mo_github_de', {message: error.message}), 'error');
                 } catch (_) {
                     showToast(error.message, 'error');
                 }
                 button.disabled = false;
-                button.textContent = 'Mở trang tải →';
+                button.textContent = t('app.mo_trang_tai');
                 automaticUpdateSupported = false;
             }
         }
 
         function cleanName(value) {
-            return (value || 'Tên video').replace(/[<>:"/\\|?*\x00-\x1F]/g, ' ').replace(/\s+/g, ' ').trim() || 'Tên video';
+            return (value || t('app.ten_video')).replace(/[<>:"/\\|?*\x00-\x1F]/g, ' ').replace(/\s+/g, ' ').trim() || t('app.ten_video');
         }
 
         function updateNamePreview() {
@@ -239,7 +241,7 @@
             input.setAttribute('aria-invalid', message ? 'true' : 'false');
         }
 
-        function invalidatePreview(status = 'Nguồn đã thay đổi · hãy tạo preview lại') {
+        function invalidatePreview(status = t('app.nguon_da_thay_doi_hay')) {
             previewRequestId += 1;
             currentPreview = null;
             const player = byId('preview-player');
@@ -247,7 +249,7 @@
             const stage = byId('video-stage');
             stage.style.aspectRatio = ''; stage.style.minHeight = ''; stage.style.width = ''; stage.style.height = '';
             byId('preview-placeholder').hidden = false; byId('crop-box').hidden = true; byId('crop-tools').hidden = true;
-            byId('preview-title').textContent = 'Chưa có video'; byId('crop-summary').textContent = 'Crop: —';
+            byId('preview-title').textContent = t('app.chua_co_video'); byId('crop-summary').textContent = 'Crop: —';
             byId('preview-status').value = status; byId('add-queue-btn').disabled = true;
             window.VietSubWorkbench?.previewChanged(null);
         }
@@ -262,8 +264,8 @@
             const box = byId(`${prefix}-download`);
             if (!download || !download.active) { box.hidden = true; return; }
             box.hidden = false;
-            const phases = {start: 'Đang chuẩn bị tải', capture: 'Đang đọc trang video', captcha: `Đang chờ bạn thao tác trên ${browserName}`, download: 'Đang tải'};
-            byId(`${prefix}-download-label`).textContent = `${phases[download.phase] || 'Đang tải'} · ${sourceLabels[download.source] || 'video'}`;
+            const phases = {start: t('app.dang_chuan_bi_tai'), capture: t('app.dang_doc_trang_video'), captcha: t('app.dang_cho_ban_thao_tac', {browserName}), download: t('app.dang_tai')};
+            byId(`${prefix}-download-label`).textContent = `${phases[download.phase] || t('app.dang_tai')} · ${sourceLabels[download.source] || 'video'}`;
             const parts = [];
             if (download.percent != null) parts.push(`${download.percent}%`);
             if (download.downloaded) parts.push(download.total ? `${formatMegabytes(download.downloaded)}/${formatMegabytes(download.total)} MB` : `${formatMegabytes(download.downloaded)} MB`);
@@ -324,11 +326,11 @@
         function refreshComposerControls() {
             const busy = batchImportBusy || localPreviewBusy || linkPreviewBusy;
             const parsed = parseShareLinks(byId('url-input').value);
-            byId('char-count').textContent = parsed.urls.length ? `${parsed.urls.length} link` : `${byId('url-input').value.length} ký tự`;
+            byId('char-count').textContent = parsed.urls.length ? `${parsed.urls.length} link` : t('app.count_ky_tu', {count: byId('url-input').value.length});
             byId('prepare-btn').disabled = busy || parsed.urls.length > 1;
-            byId('prepare-btn').title = parsed.urls.length > 1 ? 'Dùng Thêm nhiều link; preview chỉ dành cho một video.' : 'Tạo preview để chỉnh crop một video';
+            byId('prepare-btn').title = parsed.urls.length > 1 ? t('app.dung_them_nhieu_link_preview') : t('app.tao_preview_de_chinh_crop');
             byId('batch-queue-btn').disabled = busy || !parsed.urls.length;
-            byId('batch-queue-btn').textContent = `Thêm ${parsed.urls.length || ''} link vào hàng đợi`.replace('  ', ' ');
+            byId('batch-queue-btn').textContent = t('app.them_value_link_vao_hang', {value: parsed.urls.length || ''}).replace('  ', ' ');
             for (const id of ['local-video-btn', 'local-batch-btn', 'local-video-input', 'url-input']) byId(id).disabled = busy;
             byId('add-queue-btn').disabled = busy || !currentPreview?.video_resolution;
             byId('local-drop-zone').setAttribute('aria-disabled', String(busy));
@@ -346,7 +348,7 @@
         }
 
         function showBatchResult(result, label, note = '') {
-            byId('batch-import-status').textContent = `Đã thêm ${result.added} video${result.failures.length ? ` · ${result.failures.length} lỗi` : ''}.${note ? ` ${note}` : ''}`;
+            byId('batch-import-status').textContent = t('app.da_them_added_video_value', {added: result.added, value: result.failures.length ? t('app.count_loi', {count: result.failures.length}) : '', value2: note ? ` ${note}` : ''});
             const list = byId('batch-import-errors'); list.replaceChildren();
             for (const failure of result.failures) {
                 const item = document.createElement('li'); item.textContent = `${label(failure.item)}: ${failure.error}`; list.appendChild(item);
@@ -357,22 +359,22 @@
         async function importShareLinks() {
             if (batchImportBusy || localPreviewBusy || linkPreviewBusy) return;
             const parsed = parseShareLinks(byId('url-input').value);
-            if (!parsed.urls.length) { setUrlError('Chưa tìm thấy link từ nền tảng được hỗ trợ.'); return; }
+            if (!parsed.urls.length) { setUrlError(t('app.chua_tim_thay_link_tu')); return; }
             const lang = byId('ocr-lang').value;
             batchImportBusy = true; refreshComposerControls(); renderQueue(); setUrlError();
             byId('batch-import-errors').replaceChildren();
             try {
                 const result = await enqueueSequentially(parsed.urls, url => fetchJson('/api/queue', {
                     method: 'POST', body: JSON.stringify({url, lang}),
-                }), (index, total) => { byId('batch-import-status').textContent = `Đang thêm link ${index}/${total}…`; });
+                }), (index, total) => { byId('batch-import-status').textContent = t('app.dang_them_link_index_total', {index, total}); });
                 // Keep failed inputs for review; successful inputs cannot be re-added by accident.
                 const previousInput = byId('url-input').value;
                 const nextInput = result.failures.map(failure => failure.item).join('\n');
                 byId('url-input').value = nextInput;
                 if (nextInput !== previousInput) invalidatePreview();
                 const notes = [];
-                if (parsed.duplicates) notes.push(`Bỏ ${parsed.duplicates} link trùng.`);
-                if (parsed.unsupported.length) notes.push(`Bỏ ${parsed.unsupported.length} link ngoài nền tảng hỗ trợ.`);
+                if (parsed.duplicates) notes.push(t('app.bo_duplicates_link_trung', {duplicates: parsed.duplicates}));
+                if (parsed.unsupported.length) notes.push(t('app.bo_count_link_ngoai_nen', {count: parsed.unsupported.length}));
                 showBatchResult(result, value => value, notes.join(' '));
                 queueRevision = -1; await loadQueue();
             } finally { batchImportBusy = false; refreshComposerControls(); renderQueue(); }
@@ -385,14 +387,14 @@
             byId('batch-import-errors').replaceChildren();
             try {
                 const result = await enqueueSequentially(files, async file => {
-                    if (!/\.(mp4|mkv)$/i.test(file.name)) throw new Error('Nhập nhiều file hỗ trợ MP4 hoặc MKV.');
+                    if (!/\.(mp4|mkv)$/i.test(file.name)) throw new Error(t('app.nhap_nhieu_file_ho_tro'));
                     const form = new FormData(); form.append('video', file);
                     const preview = await fetchJson('/api/previews/local', {method: 'POST', body: form, timeoutMs: 0});
                     await fetchJson('/api/queue', {method: 'POST', body: JSON.stringify({
                         url: preview.source_url, preview_id: preview.id, lang,
                         crop_coords: preview.crop_coords, video_resolution: preview.video_resolution || null,
                     })});
-                }, (index, total) => { byId('batch-import-status').textContent = `Đang nạp file ${index}/${total}…`; });
+                }, (index, total) => { byId('batch-import-status').textContent = t('app.dang_nap_file_index_total', {index, total}); });
                 showBatchResult(result, file => file.name);
                 byId('local-video-input').value = '';
                 queueRevision = -1; await loadQueue();
@@ -407,33 +409,42 @@
             if (files.length === 1) return prepareLocalPreview(files[0]);
         }
 
+        // A busy button label: spinner and text built from nodes, so the text never goes through markup.
+        function busyLabel(text) {
+            const label = document.createElement('span'); label.className = 'btn-busy-label';
+            const spinner = document.createElement('i'); spinner.className = 'spinner';
+            const caption = document.createElement('span'); caption.textContent = text;
+            label.append(spinner, caption);
+            return label;
+        }
+
         async function preparePreview(event) {
             event.preventDefault();
             if (batchImportBusy || localPreviewBusy || linkPreviewBusy) return;
             const url = byId('url-input').value.trim();
-            if (!url) { setUrlError('Hãy dán link video hoặc đoạn chia sẻ.'); return; }
-            if (parseShareLinks(url).urls.length > 1) { setUrlError('Dùng Thêm nhiều link để đưa từng video vào hàng đợi.'); return; }
+            if (!url) { setUrlError(t('app.hay_dan_link_video_hoac')); return; }
+            if (parseShareLinks(url).urls.length > 1) { setUrlError(t('app.dung_them_nhieu_link_de')); return; }
             linkPreviewBusy = true; refreshComposerControls();
             setUrlError();
-            invalidatePreview('Đang chuẩn bị…');
+            invalidatePreview(t('app.dang_chuan_bi'));
             const requestId = previewRequestId;
             const button = byId('prepare-btn');
             button.disabled = true;
-            button.innerHTML = '<span class="btn-busy-label"><i class="spinner"></i> Đang tải preview</span>';
+            button.replaceChildren(busyLabel(t('app.dang_tai_preview')));
             startDownloadWatch();
             try {
                 const data = await fetchJson('/api/previews', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({url}), timeoutMs: 0 });
                 if (requestId !== previewRequestId) return;
                 applyPreview(data);
-                showToast('Preview đã sẵn sàng. Kéo khung vàng vào vùng phụ đề.');
+                showToast(t('app.preview_da_san_sang_keo'));
             } catch (error) {
                 if (requestId !== previewRequestId) return;
-                byId('preview-status').value = 'Chuẩn bị thất bại';
+                byId('preview-status').value = t('app.chuan_bi_that_bai');
                 showToast(error.message, 'error');
             } finally {
                 stopDownloadWatch();
                 linkPreviewBusy = false;
-                button.textContent = 'Tải preview';
+                button.textContent = t('app.tai_preview');
                 refreshComposerControls();
             }
         }
@@ -445,20 +456,20 @@
             const api = window.pywebview && window.pywebview.api;
             if (!api || typeof api.choose_local_video !== 'function') { byId('local-video-input').click(); return; }
             localPreviewBusy = true; refreshComposerControls();
-            invalidatePreview('Đang mở hộp thoại chọn video…');
+            invalidatePreview(t('app.dang_mo_hop_thoai_chon'));
             const requestId = previewRequestId;
             const button = byId('local-video-btn');
             button.disabled = true;
             try {
                 const data = await api.choose_local_video();
                 if (requestId !== previewRequestId) return;
-                if (!data) { byId('preview-status').value = 'Chưa chọn video'; return; }
-                if (data.error) { byId('preview-status').value = 'Không nạp được video'; showToast(data.error, 'error'); return; }
+                if (!data) { byId('preview-status').value = t('app.chua_chon_video'); return; }
+                if (data.error) { byId('preview-status').value = t('app.khong_nap_duoc_video'); showToast(data.error, 'error'); return; }
                 applyPreview(data);
-                showToast('Video trên máy đã sẵn sàng; app dùng file tại chỗ, không sao chép.');
+                showToast(t('app.video_tren_may_da_san'));
             } catch (error) {
                 if (requestId !== previewRequestId) return;
-                byId('preview-status').value = 'Không nạp được video';
+                byId('preview-status').value = t('app.khong_nap_duoc_video');
                 showToast(error.message || String(error), 'error');
             } finally {
                 localPreviewBusy = false; refreshComposerControls();
@@ -487,7 +498,7 @@
             byId('crop-tools').hidden = false;
             const sourceLabel = data.source_type === 'local' ? 'LOCAL · ' : '';
             byId('preview-title').textContent = `${sourceLabel}${data.video_title || data.video_id}`;
-            byId('preview-status').value = 'Đang đọc độ phân giải video…';
+            byId('preview-status').value = t('app.dang_doc_do_phan_giai');
             byId('add-queue-btn').disabled = true;
             window.VietSubWorkbench?.previewChanged(data);
         }
@@ -500,26 +511,26 @@
             const file = files[0];
             if (!file) return;
             localPreviewBusy = true; refreshComposerControls();
-            invalidatePreview('Đang tải video lên app…');
+            invalidatePreview(t('app.dang_tai_video_len_app'));
             const requestId = previewRequestId;
             const button = byId('local-video-btn');
             button.disabled = true;
-            button.innerHTML = '<span class="btn-busy-label"><i class="spinner"></i> Đang nạp video</span>';
-            byId('preview-status').value = 'Đang tải video lên app…';
+            button.replaceChildren(busyLabel(t('app.dang_nap_video')));
+            byId('preview-status').value = t('app.dang_tai_video_len_app');
             const form = new FormData(); form.append('video', file);
             try {
                 const data = await fetchJson('/api/previews/local', {method:'POST', body:form, timeoutMs: 0});
                 if (requestId !== previewRequestId) return;
                 applyPreview(data);
-                showToast('Video local đã sẵn sàng để chỉnh vùng OCR.');
+                showToast(t('app.video_local_da_san_sang'));
             } catch (error) {
                 if (requestId !== previewRequestId) return;
-                byId('preview-status').value = 'Không nạp được video';
+                byId('preview-status').value = t('app.khong_nap_duoc_video');
                 showToast(error.message, 'error');
             } finally {
                 localPreviewBusy = false;
                 input.value = '';
-                button.textContent = 'Chọn video';
+                button.textContent = t('app.chon_video');
                 refreshComposerControls();
             }
         }
@@ -540,7 +551,7 @@
                 byId('crop-x').value = (x * 100).toFixed(1); byId('crop-y').value = (y * 100).toFixed(1);
                 byId('crop-width').value = (width * 100).toFixed(1); byId('crop-height').value = (height * 100).toFixed(1);
             }
-            byId('crop-summary').textContent = `Crop: x ${Math.round(x*100)} · y ${Math.round(y*100)} · ${Math.round(width*100)}×${Math.round(height*100)}%`;
+            byId('crop-summary').textContent = t('app.crop_x_x_y_y', {x: Math.round(x*100), y: Math.round(y*100), width: Math.round(width*100), height: Math.round(height*100)});
         }
 
         function cropFromInputs() {
@@ -587,14 +598,14 @@
             try {
                 await fetchJson('/api/settings', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({crop_coords: crop}) });
                 byId('setting-crop').value = JSON.stringify(crop);
-                showToast('Đã lưu vùng OCR làm mặc định.');
+                showToast(t('app.da_luu_vung_ocr_lam'));
             } catch (error) { showToast(error.message, 'error'); }
         }
 
         async function addToQueue() {
             if (batchImportBusy || localPreviewBusy || linkPreviewBusy || !currentPreview) return;
             if (!currentPreview.video_resolution) {
-                showToast('Đang đọc độ phân giải video; hãy chờ preview sẵn sàng.', 'error');
+                showToast(t('app.dang_doc_do_phan_giai_2'), 'error');
                 return;
             }
             const button = byId('add-queue-btn');
@@ -607,18 +618,18 @@
                     method: 'POST', headers: {'Content-Type': 'application/json'},
                     body: JSON.stringify(payload)
                 });
-                showToast('Đã thêm video vào hàng đợi.');
+                showToast(t('app.da_them_video_vao_hang'));
                 clearComposer();
                 await loadQueue();
             } catch (error) { showToast(error.message, 'error'); button.disabled = false; }
         }
 
         function clearComposer() {
-            invalidatePreview('Chưa chuẩn bị');
+            invalidatePreview(t('app.chua_chuan_bi'));
             autoProjectName = '';
             byId('url-input').value = ''; byId('project-name').value = '';
             byId('local-video-input').value = '';
-            byId('char-count').textContent = '0 ký tự'; updateNamePreview(); refreshComposerControls();
+            byId('char-count').textContent = t('app.0_ky_tu'); updateNamePreview(); refreshComposerControls();
         }
 
         function sourceReady(source) {
@@ -669,7 +680,7 @@
             all.checked = Boolean(selectable.length) && count === selectable.length;
             all.indeterminate = count > 0 && count < selectable.length;
             all.disabled = bulkDeleteBusy || !selectable.length;
-            byId('queue-selection-count').textContent = `${count} đã chọn`;
+            byId('queue-selection-count').textContent = t('app.count_da_chon', {count});
             byId('bulk-delete-btn').disabled = bulkDeleteBusy || !count;
             byId('queue-clear-selection').disabled = bulkDeleteBusy || !count;
             byId('queue-select-success').disabled = bulkDeleteBusy || !queueJobs.some(job => job.status === 'success');
@@ -678,10 +689,10 @@
             byId('clear-finished-btn').disabled = byId('queue-select-finished').disabled;
             const estimate = bulkEstimate?.key === bulkEstimateKey() ? bulkEstimate : null;
             const badge = byId('queue-disk-badge');
-            badge.textContent = !count ? '0 B có thể dọn' : estimate?.data ? `${formatDiskBytes(estimate.data.reclaimable_bytes)} có thể dọn` : estimate?.error ? 'Chưa đo được' : 'Đang tính…';
+            badge.textContent = !count ? t('app.0_b_co_the_don') : estimate?.data ? t('app.diskbytes_co_the_don', {diskBytes: formatDiskBytes(estimate.data.reclaimable_bytes)}) : estimate?.error ? t('app.chua_do_duoc') : t('app.dang_tinh');
             badge.setAttribute('aria-busy', String(count > 0 && !estimate?.data && !estimate?.error));
             if (!bulkDialogOpen) return;
-            byId('bulk-delete-count').textContent = `${count} job đã chọn`;
+            byId('bulk-delete-count').textContent = t('app.count_job_da_chon', {count});
             byId('bulk-keep-srt').disabled = bulkDeleteBusy || !byId('bulk-delete-files').checked;
             for (const id of ['bulk-delete-records', 'bulk-delete-files', 'bulk-delete-cancel']) byId(id).disabled = bulkDeleteBusy;
             const failures = estimate?.data?.failures || estimate?.failures || [];
@@ -689,9 +700,9 @@
             byId('bulk-estimate-retry').disabled = bulkDeleteBusy;
             const eligible = selectedQueueJobs().filter(job => !failures.some(failure => failure.id === job.id)).length;
             byId('bulk-delete-confirm').disabled = bulkDeleteBusy || !eligible || !estimate?.data || estimate.data.selected_count === 0;
-            byId('bulk-delete-confirm').textContent = bulkDeleteBusy ? 'Đang xoá…' : byId('bulk-delete-files').checked ? 'Xoá video / file tạm' : 'Xoá bản ghi';
-            byId('bulk-delete-estimate').textContent = estimate?.error ? `Không đo được dung lượng: ${estimate.error}` : estimate?.data ?
-                `Có thể giải phóng ${formatDiskBytes(estimate.data.reclaimable_bytes)}.${byId('bulk-delete-files').checked ? ' Dung lượng thực tế được báo sau khi xoá.' : ' Toàn bộ file được giữ nguyên.'}` : 'Đang kiểm tra dung lượng và các file được phép xoá…';
+            byId('bulk-delete-confirm').textContent = bulkDeleteBusy ? t('app.dang_xoa') : byId('bulk-delete-files').checked ? t('app.xoa_video_file_tam') : t('app.xoa_ban_ghi');
+            byId('bulk-delete-estimate').textContent = estimate?.error ? t('app.khong_do_duoc_dung_luong', {error: estimate.error}) : estimate?.data ?
+                t('app.co_the_giai_phong_diskbytes', {diskBytes: formatDiskBytes(estimate.data.reclaimable_bytes), bulk: byId('bulk-delete-files').checked ? t('app.dung_luong_thuc_te_duoc') : t('app.toan_bo_file_duoc_giu')}) : t('app.dang_kiem_tra_dung_luong');
             renderBulkFailures(failures);
         }
 
@@ -715,7 +726,7 @@
             try {
                 const data = await fetchJson('/api/queue/bulk-delete', {method: 'POST', body: JSON.stringify({...payload, dry_run: true})});
                 if (sequence !== bulkEstimateSequence || key !== bulkEstimateKey()) return;
-                if (!Number.isFinite(data.reclaimable_bytes) || !Number.isInteger(data.selected_count) || !Array.isArray(data.failures)) throw new Error('Máy chủ chưa trả về ước lượng hợp lệ.');
+                if (!Number.isFinite(data.reclaimable_bytes) || !Number.isInteger(data.selected_count) || !Array.isArray(data.failures)) throw new Error(t('app.may_chu_chua_tra_ve'));
                 bulkEstimate = {key, data};
             } catch (error) {
                 if (sequence !== bulkEstimateSequence || key !== bulkEstimateKey()) return;
@@ -766,11 +777,11 @@
                 lastQueueSignature = JSON.stringify(queueJobs);
                 if (deleted.size) hideResult();
                 const failures = data.failures || [];
-                byId('queue-bulk-status').textContent = `Đã xoá ${deleted.size} bản ghi · giải phóng ${formatDiskBytes(data.freed_bytes)}${failures.length ? ` · ${failures.length} lỗi` : ''}.`;
+                byId('queue-bulk-status').textContent = t('app.da_xoa_count_ban_ghi', {count: deleted.size, diskBytes: formatDiskBytes(data.freed_bytes), value: failures.length ? t('app.count_loi', {count: failures.length}) : ''});
                 bulkDeleteBusy = false; bulkEstimate = null;
                 if (failures.length) {
                     // Leave failed jobs selected and report the server's per-job result.
-                    bulkEstimate = {key: bulkEstimateKey(), failures, error: 'Một số job chưa xoá được. Kiểm tra lại trước khi thử lại.'};
+                    bulkEstimate = {key: bulkEstimateKey(), failures, error: t('app.mot_so_job_chua_xoa')};
                     renderQueue(); renderBulkFailures(failures);
                 } else { closeBulkDelete(); renderQueue(); }
                 if (deleted.size) window.VietSubVFX?.dissolve?.(byId('queue-bulk-status'));
@@ -806,13 +817,13 @@
             for (const name of ['editor', 'uploader']) {
                 const button = view.buttons[name], pending = pendingHandoffs.has(`${view.jobId}:${name}`);
                 button.disabled = !view.jobId || view.deleted || pending || bulkDeleteBusy;
-                button.textContent = pending ? `Đang bàn giao sang ${workspaceLabels[name]}…` : handoffLabels[name];
+                button.textContent = pending ? t('app.dang_ban_giao_sang_value', {value: workspaceLabels[name]}) : handoffLabels[name];
                 button.setAttribute('aria-busy', String(pending));
                 button.dataset.handoffJob = view.jobId;
                 button.dataset.handoffWorkspace = name;
             }
-            view.status.textContent = view.deleted ? 'Đã dọn video nguồn; không thể bàn giao sang Auto Edit / Đăng đa nền tảng.' :
-                !view.jobId ? 'Chưa xác định được job của kết quả; hãy mở từ lịch sử job thành công.' : state?.message || '';
+            view.status.textContent = view.deleted ? t('app.da_don_video_nguon_khong') :
+                !view.jobId ? t('app.chua_xac_dinh_duoc_job') : state?.message || '';
             view.status.dataset.state = view.deleted || !view.jobId ? 'error' : state?.state || '';
         }
 
@@ -826,7 +837,7 @@
 
         function queueHandoffActions(job) {
             const group = document.createElement('div'); group.className = 'handoff-actions';
-            group.setAttribute('aria-label', `Bàn giao ${job.project_name || job.video_title || job.id}`);
+            group.setAttribute('aria-label', t('app.ban_giao_value', {value: job.project_name || job.video_title || job.id}));
             const view = {jobId: job.id, deleted: job.result?.source_video_deleted === true, buttons: {}};
             for (const name of ['editor', 'uploader']) {
                 const button = document.createElement('button'); button.type = 'button'; button.className = 'btn-ghost';
@@ -843,9 +854,9 @@
             if (!data || data.job_id !== jobId || (requireReady && data.workspace !== workspace) ||
                 !data.manifest || data.manifest.schema_version !== 1 || typeof data.manifest.project_id !== 'string' ||
                 !data.availability || typeof data.availability.video !== 'boolean' || typeof data.availability.translated_srt !== 'boolean' ||
-                typeof data.ready !== 'boolean') throw new Error('Máy chủ trả về project không hợp lệ hoặc không đúng job.');
+                typeof data.ready !== 'boolean') throw new Error(t('app.may_chu_tra_ve_project'));
             if (requireReady && (!data.ready || data.availability.video !== true || data.availability.translated_srt !== true)) {
-                throw new Error('Video nguồn hoặc phụ đề Việt không còn khả dụng; không thể bàn giao. Nếu đã dọn video, hãy khôi phục file trước.');
+                throw new Error(t('app.video_nguon_hoac_phu_de'));
             }
             return data;
         }
@@ -862,8 +873,8 @@
             if (previous && previous.jobId !== jobId) handoffStates.delete(previous.jobId);
             if (previous && previous.workspace !== workspace) window.VietSubWorkbench?.projectStatus(previous.workspace, '', '');
             activeHandoff = request; pendingHandoffs.add(key); projectReadSequence[workspace]++;
-            handoffStates.set(jobId, {state: 'loading', message: `Đang kiểm tra file và bàn giao sang ${workspaceLabels[workspace]}…`});
-            window.VietSubWorkbench?.projectStatus(workspace, 'Đang kiểm tra video và phụ đề trên máy…', 'loading');
+            handoffStates.set(jobId, {state: 'loading', message: t('app.dang_kiem_tra_file_va', {value: workspaceLabels[workspace]})});
+            window.VietSubWorkbench?.projectStatus(workspace, t('app.dang_kiem_tra_video_va'), 'loading');
             refreshHandoffViews();
             try {
                 const data = await fetchJson(`/api/projects/${encodeURIComponent(jobId)}/handoff`, {
@@ -873,14 +884,14 @@
                 validateProjectSnapshot(data, jobId, workspace, true);
                 workspaceProjects[workspace] = jobId;
                 window.VietSubWorkbench?.projectReceived(workspace, data);
-                handoffStates.set(jobId, {state: 'ready', message: `Đã bàn giao sang ${workspaceLabels[workspace]}${workspace === 'editor' ? ' · sẵn sàng Auto Edit.' : ' · chưa upload lên nền tảng.'}`});
+                handoffStates.set(jobId, {state: 'ready', message: t('app.da_ban_giao_sang_value', {value: workspaceLabels[workspace], value2: workspace === 'editor' ? t('app.san_sang_auto_edit') : t('app.chua_upload_len_nen_tang')})});
                 const navigation = window.VietSubWorkbench?.workspaceState().revision;
                 // A late response may update staging data, but must not undo a user's tab/modal choice.
                 if (navigation === request.navigation && !byId('workbench-shell').inert && !bulkDialogOpen) window.VietSubWorkbench?.selectWorkspace(workspace, true);
-                showToast(`Đã nhận project trong ${workspaceLabels[workspace]}.${workspace === 'editor' ? ' Sẵn sàng chỉnh sửa và render.' : ' Chưa upload lên nền tảng.'}`);
+                showToast(t('app.da_nhan_project_trong_value', {value: workspaceLabels[workspace], value2: workspace === 'editor' ? t('app.san_sang_chinh_sua_va') : t('app.chua_upload_len_nen_tang_2')}));
             } catch (error) {
                 if (activeHandoff !== request || request.epoch !== queueEpoch) return;
-                const message = error.status === 409 ? `${error.message} Video gốc đã bị dọn sẽ không thể dùng cho Auto Edit / Đăng đa nền tảng.` : error.message;
+                const message = error.status === 409 ? t('app.message_video_goc_da_bi', {message: error.message}) : error.message;
                 handoffStates.set(jobId, {state: 'error', message});
                 window.VietSubWorkbench?.projectStatus(workspace, message, 'error');
                 showToast(message, 'error');
@@ -890,7 +901,7 @@
                     activeHandoff = null;
                     if (request.epoch !== queueEpoch) {
                         handoffStates.delete(jobId);
-                        window.VietSubWorkbench?.projectStatus(workspace, 'Hàng đợi đã thay đổi; hãy thử bàn giao lại.', 'error');
+                        window.VietSubWorkbench?.projectStatus(workspace, t('app.hang_doi_da_thay_doi'), 'error');
                     }
                 }
                 refreshHandoffViews();
@@ -900,7 +911,7 @@
         async function refreshProject(workspace, jobId) {
             if (!Object.hasOwn(workspaceProjects, workspace) || !jobId || workspaceProjects[workspace] !== jobId) return;
             const sequence = ++projectReadSequence[workspace];
-            window.VietSubWorkbench?.projectStatus(workspace, 'Đang kiểm tra lại video và phụ đề…', 'loading');
+            window.VietSubWorkbench?.projectStatus(workspace, t('app.dang_kiem_tra_lai_video'), 'loading');
             try {
                 const data = await fetchJson(`/api/projects/${encodeURIComponent(jobId)}?workspace=${encodeURIComponent(workspace)}`);
                 if (sequence !== projectReadSequence[workspace] || workspaceProjects[workspace] !== jobId) return;
@@ -926,7 +937,7 @@
             const queueReady = queuedSourceTypes.every(sourceReady);
             renderQueuePager();
             byId('start-queue-btn').disabled = !queuedCount || running || !queueReady || batchImportBusy || bulkDeleteBusy;
-            byId('start-queue-btn').textContent = running ? 'Đang chạy tuần tự…' : !queueReady ? 'Thiếu thành phần bắt buộc' : `Chạy hàng đợi${queuedCount ? ` (${queuedCount})` : ''}`;
+            byId('start-queue-btn').textContent = running ? t('app.dang_chay_tuan_tu') : !queueReady ? t('app.thieu_thanh_phan_bat_buoc') : t('app.chay_hang_doi_value', {value: queuedCount ? ` (${queuedCount})` : ''});
             const cancelButton = byId('cancel-btn');
             // The running job can be filtered out or on another page; the whole-queue counts still know it runs.
             const runningJobId = queueJobs.find(job => job.status === 'running')?.id || queueRunningJobId;
@@ -935,7 +946,7 @@
             if (!runningJobId || runningJobId !== cancellingJobId) {
                 cancellingJobId = '';
                 cancelButton.disabled = false;
-                cancelButton.textContent = 'Huỷ job';
+                cancelButton.textContent = t('app.huy_job');
             }
             queueHandoffViews = []; refreshHandoffViews();
             if (!queueJobs.length) {
@@ -954,8 +965,8 @@
                 const checkbox = document.createElement('input'); checkbox.type = 'checkbox'; checkbox.checked = selectedQueueIds.has(job.id);
                 checkbox.disabled = bulkDeleteBusy || job.status === 'running'; checkbox.dataset.selectJob = job.id;
                 if (focusJobId === job.id && !checkbox.disabled) focusCheckbox = checkbox;
-                checkbox.setAttribute('aria-label', `Chọn ${job.project_name || job.video_title || `job ${index + 1}`}`);
-                selectLabel.title = job.status === 'running' ? 'Không thể xoá job đang chạy' : 'Chọn để dọn hàng loạt';
+                checkbox.setAttribute('aria-label', t('app.chon_value', {value: job.project_name || job.video_title || `job ${index + 1}`}));
+                selectLabel.title = job.status === 'running' ? t('app.khong_the_xoa_job_dang') : t('app.chon_de_don_hang_loat');
                 checkbox.addEventListener('change', () => {
                     if (bulkDeleteBusy || job.status === 'running') return;
                     if (checkbox.checked) selectedQueueIds.add(job.id); else selectedQueueIds.delete(job.id);
@@ -964,9 +975,9 @@
                 selectLabel.appendChild(checkbox); top.appendChild(selectLabel);
                 const info = document.createElement('div'); info.style.minWidth = '0';
                 const sourceLabel = sourceLabels[job.source_type] || 'Douyin';
-                const sourceMeta = job.source_type === 'local' ? 'VIDEO TRÊN MÁY' : `${sourceLabel.toUpperCase()} · ID ${job.video_id || 'đang chờ giải mã'}`;
+                const sourceMeta = job.source_type === 'local' ? t('app.video_tren_may_2') : `${sourceLabel.toUpperCase()} · ID ${job.video_id || t('app.dang_cho_giai_ma')}`;
                 const queueIndex = document.createElement('div'); queueIndex.className = 'queue-index'; queueIndex.textContent = `JOB ${String(job.position || queuePage * QUEUE_PAGE_SIZE + index + 1).padStart(2,'0')}`;
-                const queueName = document.createElement('div'); queueName.className = 'queue-name'; queueName.textContent = job.project_name || job.video_title || (job.source_type === 'local' ? 'Video trên máy' : `Tên tự động từ ${sourceLabel}`); queueName.title = queueName.textContent;
+                const queueName = document.createElement('div'); queueName.className = 'queue-name'; queueName.textContent = job.project_name || job.video_title || (job.source_type === 'local' ? t('app.video_tren_may') : t('app.ten_tu_dong_tu_sourcelabel', {sourceLabel})); queueName.title = queueName.textContent;
                 const queueId = document.createElement('div'); queueId.className = 'queue-id'; queueId.textContent = `${sourceMeta} · ${String(job.ocr_lang || '').toUpperCase()}`;
                 info.append(queueIndex, queueName, queueId);
                 const badge = document.createElement('span'); badge.className = `badge ${job.status}`; badge.textContent = statusLabels[job.status] || job.status;
@@ -974,7 +985,7 @@
                 const progress = document.createElement('div'); progress.className = 'queue-progress'; progress.setAttribute('role', 'progressbar'); progress.setAttribute('aria-valuemin', '0'); progress.setAttribute('aria-valuemax', '100');
                 const progressValue = jobProgressPercent(job); progress.setAttribute('aria-valuenow', String(progressValue)); const bar = document.createElement('i'); bar.style.width = `${progressValue}%`; progress.appendChild(bar); row.appendChild(progress);
                 if (job.pipeline && job.pipeline.enabled) {
-                    const pLabels = {queued: 'chờ', running: 'đang chạy', success: 'xong', error: 'lỗi', cancelled: 'huỷ', pending: 'chờ render', skipped: 'bỏ qua', disabled: 'tắt'};
+                    const pLabels = {queued: t('app.cho'), running: t('app.dang_chay_2'), success: 'xong', error: t('app.loi_2'), cancelled: t('app.huy'), pending: t('app.cho_render'), skipped: t('app.bo_qua'), disabled: t('app.tat')};
                     const pipeLine = document.createElement('div');
                     pipeLine.className = 'queue-pipeline-badge';
                     const editState = pLabels[job.pipeline.auto_edit] || job.pipeline.auto_edit || '—';
@@ -986,11 +997,11 @@
                 }
                 if (job.error) { const error = document.createElement('div'); error.className = 'queue-error'; error.textContent = job.error; row.appendChild(error); }
                 const actions = document.createElement('div'); actions.className = 'queue-item-actions';
-                if (job.status !== 'running') { const remove = document.createElement('button'); remove.className = 'btn-ghost'; remove.textContent = 'Xoá bản ghi'; remove.title = 'Chỉ xoá bản ghi; giữ nguyên tất cả file'; remove.disabled = bulkDeleteBusy; remove.onclick = () => removeQueueJob(job.id, job.status); actions.appendChild(remove); }
-                if (job.status === 'error' || job.status === 'cancelled') { const retry = document.createElement('button'); retry.className = 'btn-secondary'; retry.disabled = bulkDeleteBusy; retry.textContent = job.retry_step === 'translate' ? 'Chạy lại bước dịch' : job.retry_step === 'ocr' ? 'Chạy lại từ OCR' : 'Chạy lại từ video'; retry.onclick = () => retryQueueJob(job.id); actions.appendChild(retry); }
-                if (job.needs_edge_login) { const login = document.createElement('button'); login.className = 'btn-ghost'; login.textContent = `Mở ${browserName} đăng nhập`; login.onclick = showEdgeLogin; actions.appendChild(login); }
-                if (job.status === 'success' && job.result_ready) { const open = document.createElement('button'); open.className = 'btn-ghost'; open.textContent = 'Mở kết quả'; open.onclick = () => showResult(job.result, true, job.id); actions.appendChild(open); }
-                else if ((job.status === 'error' || job.status === 'cancelled') && job.result?.project_dir) { const open = document.createElement('button'); open.className = 'btn-ghost'; open.textContent = 'Mở thư mục làm dở'; open.onclick = () => openResultPath(job.result.project_dir); actions.appendChild(open); }
+                if (job.status !== 'running') { const remove = document.createElement('button'); remove.className = 'btn-ghost'; remove.textContent = t('app.xoa_ban_ghi'); remove.title = t('app.chi_xoa_ban_ghi_giu'); remove.disabled = bulkDeleteBusy; remove.onclick = () => removeQueueJob(job.id, job.status); actions.appendChild(remove); }
+                if (job.status === 'error' || job.status === 'cancelled') { const retry = document.createElement('button'); retry.className = 'btn-secondary'; retry.disabled = bulkDeleteBusy; retry.textContent = job.retry_step === 'translate' ? t('app.chay_lai_buoc_dich') : job.retry_step === 'ocr' ? t('app.chay_lai_tu_ocr') : t('app.chay_lai_tu_video'); retry.onclick = () => retryQueueJob(job.id); actions.appendChild(retry); }
+                if (job.needs_edge_login) { const login = document.createElement('button'); login.className = 'btn-ghost'; login.textContent = t('app.mo_browsername_dang_nhap', {browserName}); login.onclick = showEdgeLogin; actions.appendChild(login); }
+                if (job.status === 'success' && job.result_ready) { const open = document.createElement('button'); open.className = 'btn-ghost'; open.textContent = t('app.mo_ket_qua'); open.onclick = () => showResult(job.result, true, job.id); actions.appendChild(open); }
+                else if ((job.status === 'error' || job.status === 'cancelled') && job.result?.project_dir) { const open = document.createElement('button'); open.className = 'btn-ghost'; open.textContent = t('app.mo_thu_muc_lam_do'); open.onclick = () => openResultPath(job.result.project_dir); actions.appendChild(open); }
                 if (job.status === 'success') {
                     actions.appendChild(queueHandoffActions(job));
                     if (job.id === focusHandoffJob) focusHandoff = queueHandoffViews[queueHandoffViews.length - 1].buttons[focusHandoffWorkspace];
@@ -1008,17 +1019,17 @@
             const box = document.createElement('div'); box.className = 'queue-empty';
             const icon = document.createElement('span'); icon.className = 'queue-empty-icon'; icon.setAttribute('aria-hidden', 'true');
             icon.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="5" y="4" width="14" height="16" rx="2"/><path d="M9 9h6m-6 4h6m-6 4h3"/></svg>';
-            const title = document.createElement('strong'); title.textContent = 'Hàng đợi đang trống';
-            const hint = document.createElement('span'); hint.textContent = 'Chuẩn bị preview đầu tiên để bắt đầu.';
+            const title = document.createElement('strong'); title.textContent = t('app.hang_doi_dang_trong');
+            const hint = document.createElement('span'); hint.textContent = t('app.chuan_bi_preview_dau_tien');
             box.append(icon, title, hint);
             return box;
         }
 
         function queueNoMatch() {
             const box = document.createElement('div'); box.className = 'queue-empty queue-no-match';
-            const title = document.createElement('strong'); title.textContent = 'Không có job nào khớp bộ lọc';
-            const hint = document.createElement('span'); hint.textContent = 'Thử từ khoá khác hoặc bỏ bớt điều kiện lọc.';
-            const clear = document.createElement('button'); clear.type = 'button'; clear.className = 'btn-ghost'; clear.textContent = 'Xoá bộ lọc';
+            const title = document.createElement('strong'); title.textContent = t('app.khong_co_job_nao_khop');
+            const hint = document.createElement('span'); hint.textContent = t('app.thu_tu_khoa_khac_hoac');
+            const clear = document.createElement('button'); clear.type = 'button'; clear.className = 'btn-ghost'; clear.textContent = t('app.xoa_bo_loc');
             clear.onclick = clearQueueFilter;
             box.append(title, hint, clear);
             return box;
@@ -1044,7 +1055,7 @@
             for (const option of byId('queue-filter-source').options) {
                 if (option.value) option.textContent = `${sourceLabels[option.value] || option.value} (${queueSourceCounts[option.value] || 0})`;
             }
-            byId('queue-filter-status-text').textContent = active ? `${queueMatched}/${queueTotal} job khớp bộ lọc` : '';
+            byId('queue-filter-status-text').textContent = active ? t('app.queuematched_queuetotal_job_khop_bo', {queueMatched, queueTotal}) : '';
         }
 
         // Like a page change, a filter change drops the selection: a job that is not shown is never deleted.
@@ -1053,7 +1064,8 @@
             next.text = String(next.text || '').trim();
             if (next.text === queueFilter.text && next.status === queueFilter.status && next.source === queueFilter.source) return Promise.resolve();
             Object.assign(queueFilter, next);
-            queuePage = 0; queueRevision = -1; selectedQueueIds.clear();
+            // lastQueueSignature too: the same jobs (none, say) still need the view of the new filter.
+            queuePage = 0; queueRevision = -1; lastQueueSignature = ''; selectedQueueIds.clear();
             renderQueueFilter();
             return loadQueue();
         }
@@ -1099,7 +1111,7 @@
         async function showQueuePage(page) {
             const target = Math.min(Math.max(0, page), queuePageCount() - 1);
             if (target === queuePage) return;
-            queuePage = target; queueRevision = -1; selectedQueueIds.clear();
+            queuePage = target; queueRevision = -1; lastQueueSignature = ''; selectedQueueIds.clear();
             await loadQueue();
         }
 
@@ -1112,10 +1124,10 @@
 
         function formatEta(seconds) {
             if (!Number.isFinite(seconds) || seconds < 0) return '';
-            if (seconds < 60) return 'còn dưới 1 phút';
+            if (seconds < 60) return t('app.con_duoi_1_phut');
             const minutes = Math.round(seconds / 60);
-            if (minutes < 60) return `còn khoảng ${minutes} phút`;
-            return `còn khoảng ${Math.floor(minutes / 60)} giờ ${minutes % 60} phút`;
+            if (minutes < 60) return t('app.con_khoang_minutes_phut', {minutes});
+            return t('app.con_khoang_minutes_gio_value', {minutes: Math.floor(minutes / 60), value: minutes % 60});
         }
 
         async function loadQueue() {
@@ -1223,13 +1235,13 @@
 
         async function startQueue() {
             await runOnce('start-queue', async () => {
-                try { await fetchJson('/api/queue/start', {method: 'POST'}); hideResult(); displayedLogCount = 0; progressJobId = ''; byId('console-box').replaceChildren(); await loadQueue(); showToast('Hàng đợi đã bắt đầu chạy tuần tự.'); }
+                try { await fetchJson('/api/queue/start', {method: 'POST'}); hideResult(); displayedLogCount = 0; progressJobId = ''; byId('console-box').replaceChildren(); await loadQueue(); showToast(t('app.hang_doi_da_bat_dau')); }
                 catch (error) { showToast(error.message, 'error'); }
             });
         }
 
         async function removeQueueJob(id, status = 'queued') {
-            if (status !== 'queued' && !window.confirm('Xoá job này khỏi lịch sử? File project đã tạo sẽ không bị xoá.')) return;
+            if (status !== 'queued' && !window.confirm(t('app.xoa_job_nay_khoi_lich'))) return;
             const effectPoint = window.VietSubVFX?.point([...byId('queue-list').children].find(row => row.dataset.jobId === id));
             await runOnce(`remove-${id}`, async () => {
                 try { await fetchJson(`/api/queue/${encodeURIComponent(id)}`, {method: 'DELETE'}); window.VietSubVFX?.smoke(effectPoint); queueRevision = -1; await loadQueue(); }
@@ -1240,17 +1252,17 @@
         async function retryQueueJob(id) {
             const job = queueJobs.find(item => item.id === id);
             if (job?.error_code === 'project_missing' && !window.confirm(
-                'Không tìm thấy file dự án ở vị trí cũ (có thể đã bị di chuyển hoặc xoá). '
-                + 'Chạy lại sẽ chuẩn bị video và làm lại từ đầu. Tiếp tục?'
+                t('app.khong_tim_thay_file_du')
+                + t('app.chay_lai_se_chuan_bi')
             )) return;
             await runOnce(`retry-${id}`, async () => {
-                try { await fetchJson(`/api/queue/${encodeURIComponent(id)}/retry`, {method:'POST'}); hideResult(); await loadQueue(); showToast('Job đã được đưa lại vào hàng đợi.'); }
+                try { await fetchJson(`/api/queue/${encodeURIComponent(id)}/retry`, {method:'POST'}); hideResult(); await loadQueue(); showToast(t('app.job_da_duoc_dua_lai')); }
                 catch (error) { showToast(error.message, 'error'); }
             });
         }
 
         async function showEdgeLogin() {
-            try { await fetchJson('/api/edge/show', {method:'POST', timeoutMs: 90000}); showToast(`Đã mở ${browserName}. Đăng nhập xong rồi bấm chạy lại job.`); }
+            try { await fetchJson('/api/edge/show', {method:'POST', timeoutMs: 90000}); showToast(t('app.da_mo_browsername_dang_nhap', {browserName})); }
             catch (error) { showToast(error.message, 'error'); }
         }
 
@@ -1260,10 +1272,10 @@
         }
 
         async function cancelJob() {
-            const button = byId('cancel-btn'); button.disabled = true; button.textContent = 'Đang huỷ…';
+            const button = byId('cancel-btn'); button.disabled = true; button.textContent = t('app.dang_huy');
             cancellingJobId = queueJobs.find(job => job.status === 'running')?.id || queueRunningJobId || '';
-            try { await fetchJson('/api/cancel', {method:'POST'}); showToast('Đã gửi yêu cầu huỷ job hiện tại.'); }
-            catch (error) { cancellingJobId = ''; button.disabled = false; button.textContent = 'Huỷ job'; showToast(error.message, 'error'); }
+            try { await fetchJson('/api/cancel', {method:'POST'}); showToast(t('app.da_gui_yeu_cau_huy')); }
+            catch (error) { cancellingJobId = ''; button.disabled = false; button.textContent = t('app.huy_job'); showToast(error.message, 'error'); }
         }
 
         function updateSteps(step, status) {
@@ -1273,9 +1285,9 @@
                 item.className = index < activeIndex || status === 'success' ? 'step completed' : index === activeIndex ? `step ${status === 'error' || status === 'cancelled' ? 'error' : 'active'}` : 'step';
             });
             byId('workflow-progress').setAttribute('aria-valuenow', String(progressWidth(step, status)));
-            const captions = {resolve:'Đang giải mã link',download:'Đang chuẩn bị video',ocr:'VideOCR đang quét',translate:`${translationProviderName} đang dịch`,done:'Đã hoàn tất'};
-            const errorCaptions = {resolve:'Lỗi giải mã link',download:'Lỗi chuẩn bị video',ocr:'VideOCR bị lỗi',translate:`Dịch bằng ${translationProviderName} bị lỗi`,done:'Hoàn tất không hợp lệ'};
-            byId('process-caption').textContent = status === 'cancelled' ? 'Job đã huỷ' : status === 'error' ? errorCaptions[step] || 'Job bị lỗi' : captions[step] || 'Sẵn sàng';
+            const captions = {resolve:t('app.dang_giai_ma_link'),download:t('app.dang_chuan_bi_video'),ocr:t('app.videocr_dang_quet'),translate:t('app.translationprovidername_dang_dich', {translationProviderName}),done:t('app.da_hoan_tat')};
+            const errorCaptions = {resolve:t('app.loi_giai_ma_link'),download:t('app.loi_chuan_bi_video'),ocr:t('app.videocr_bi_loi'),translate:t('app.dich_bang_translationprovidername_bi_loi', {translationProviderName}),done:t('app.hoan_tat_khong_hop_le')};
+            byId('process-caption').textContent = status === 'cancelled' ? t('app.job_da_huy') : status === 'error' ? errorCaptions[step] || t('app.job_bi_loi') : captions[step] || t('app.san_sang');
         }
 
         function addLog(text) {
@@ -1331,7 +1343,7 @@
                 pollFailureCount = 0;
             } catch (error) {
                 pollFailureCount += 1;
-                if (pollFailureCount >= 3) byId('process-caption').textContent = 'Mất kết nối cục bộ · đang thử lại';
+                if (pollFailureCount >= 3) byId('process-caption').textContent = t('app.mat_ket_noi_cuc_bo');
                 throw error;
             }
         }
@@ -1349,8 +1361,8 @@
             resultJobId = findResultJobId(result, jobId || progressJobId);
             refreshHandoffViews();
             resultOpenPath = result.project_dir || result.translated_srt || '';
-            byId('result-title').textContent = `${result.project_name || 'Bộ file'} đã sẵn sàng`;
-            byId('res-video').textContent = result.source_video_deleted === true ? 'Đã dọn video nguồn · phụ đề được giữ lại' : result.video || ''; byId('res-thumbnail').textContent = result.thumbnail || ''; byId('res-thumbnail-row').hidden = !result.thumbnail; byId('res-raw').textContent = result.raw_srt || ''; byId('res-vi').textContent = result.translated_srt || '';
+            byId('result-title').textContent = t('app.value_da_san_sang', {value: result.project_name || t('app.bo_file')});
+            byId('res-video').textContent = result.source_video_deleted === true ? t('app.da_don_video_nguon_phu') : result.video || ''; byId('res-thumbnail').textContent = result.thumbnail || ''; byId('res-thumbnail-row').hidden = !result.thumbnail; byId('res-raw').textContent = result.raw_srt || ''; byId('res-vi').textContent = result.translated_srt || '';
             byId('res-publish').textContent = result.publish_metadata || '';
             byId('res-publish-row').hidden = !result.publish_metadata;
             byId('result-box').hidden = false;
@@ -1375,7 +1387,7 @@
                 const data = await fetchJson('/api/check-edge');
                 if (data.browser && data.browser !== browserName) applyBrowserName(data.browser);
                 byId('edge-pill').className = data.connected ? 'status-pill ready' : 'status-pill';
-                byId('edge-pill-text').textContent = data.connected ? `${browserName} sẵn sàng` : `${browserName} chưa mở`;
+                byId('edge-pill-text').textContent = data.connected ? t('app.browsername_san_sang', {browserName}) : t('app.browsername_chua_mo', {browserName});
             }
             catch (_) {}
         }
@@ -1383,19 +1395,19 @@
         // Every label that names the automation browser follows the choice in Settings.
         function applyBrowserName(name) {
             browserName = String(name || '').trim() || 'Chrome';
-            byId('source-sessions-intro').textContent = `Mỗi nền tảng chỉ cần đăng nhập một lần trong profile ${browserName} riêng của app; cookie ở lại trong profile đó. Đăng nhập giúp ít gặp captcha và tải được video cần tài khoản.`;
-            byId('show-edge-btn').textContent = `Mở Gemini trên ${browserName} để đăng nhập`;
+            byId('source-sessions-intro').textContent = t('app.moi_nen_tang_chi_can', {browserName});
+            byId('show-edge-btn').textContent = t('app.mo_gemini_tren_browsername_de', {browserName});
         }
 
         function updateBrowserSettingsUI(data = null) {
             const kind = byId('setting-browser-kind').value || 'chrome';
             byId('browser-path-field').hidden = kind !== 'custom';
             if (!data) return;
-            const where = data.browser_profile_dir ? ` Profile riêng: ${data.browser_profile_dir}.` : '';
+            const where = data.browser_profile_dir ? t('app.profile_rieng_browser_profile_dir', {browser_profile_dir: data.browser_profile_dir}) : '';
             const missing = data.browser_executable ? '' : (kind === 'custom'
-                ? ' Hãy chọn file .exe của trình duyệt.'
-                : ` Chưa tìm thấy ${data.browser_label || 'trình duyệt này'} trên máy.`);
-            byId('browser-help').textContent = `App mở trình duyệt này với profile riêng, chạy song song và không đụng tới trình duyệt bạn đang dùng. Trình duyệt chỉ mở khi cần: dịch bằng Gemini Notebook, tải video cần trình duyệt, hoặc khi bạn bấm đăng nhập.${where}${missing}`;
+                ? t('app.hay_chon_file_exe_cua')
+                : t('app.chua_tim_thay_value_tren', {value: data.browser_label || t('app.trinh_duyet_nay')}));
+            byId('browser-help').textContent = t('app.app_mo_trinh_duyet_nay', {where, missing});
         }
 
         function applyBrowserSettings(data) {
@@ -1409,7 +1421,7 @@
         async function chooseBrowserExecutable() {
             const api = window.pywebview && window.pywebview.api;
             if (!api || typeof api.choose_browser_executable !== 'function') {
-                showToast('Hãy dán đường dẫn đầy đủ tới file .exe của trình duyệt vào ô bên cạnh.', 'error');
+                showToast(t('app.hay_dan_duong_dan_day'), 'error');
                 byId('setting-browser-path').focus();
                 return;
             }
@@ -1425,16 +1437,16 @@
         function updateApiKeyHelp() {
             const help = byId('api-key-help');
             help.textContent = translationApiKeySet
-                ? 'API key đã được mã hoá bằng tài khoản Windows hiện tại. Để trống ô này sẽ giữ nguyên key.'
-                : 'Chưa lưu API key. DeepSeek và OpenRouter bắt buộc phải có key.';
+                ? t('app.api_key_da_duoc_ma')
+                : t('app.chua_luu_api_key_deepseek');
             byId('clear-api-key-btn').disabled = !translationApiKeySet;
-            byId('setting-api-key').placeholder = translationApiKeySet ? 'API key đã lưu' : 'Nhập API key';
+            byId('setting-api-key').placeholder = translationApiKeySet ? t('app.api_key_da_luu') : t('app.nhap_api_key');
         }
 
         function updateTranslationProviderUI(applyPreset = false) {
             const provider = byId('setting-translation-provider').value;
             const usesNotebook = provider === 'notebook';
-            translationProviderName = {notebook: 'Gemini', deepseek: 'DeepSeek API', openrouter: 'OpenRouter'}[provider] || 'API dịch';
+            translationProviderName = {notebook: 'Gemini', deepseek: 'DeepSeek API', openrouter: 'OpenRouter'}[provider] || t('app.api_dich');
             // The browser settings stay visible for every provider: downloads use the browser too.
             byId('notebook-settings').hidden = !usesNotebook;
             byId('api-translation-settings').hidden = usesNotebook;
@@ -1471,10 +1483,10 @@
                 updateTranslationProviderUI(false);
                 updateApiKeyHelp();
                 byId('setting-output').placeholder = data.default_output_dir || 'Documents\\VietSub Studio';
-                const syncWarning = data.output_dir_synced ? ' ⚠ Thư mục này đang được OneDrive đồng bộ: mỗi video xuất sẽ bị upload lên cloud và có thể chậm hơn — cân nhắc chọn thư mục ngoài OneDrive.' : '';
-                byId('output-help').textContent = `Để trống sẽ lưu tại ${data.default_output_dir}. Mỗi project có folder riêng chứa đủ video, SRT và thumbnail.${syncWarning}`;
+                const syncWarning = data.output_dir_synced ? t('app.thu_muc_nay_dang_duoc') : '';
+                byId('output-help').textContent = t('app.de_trong_se_luu_tai', {default_output_dir: data.default_output_dir, syncWarning});
                 paintVideocrPath(data);
-                byId('setting-crop').value = data.crop_coords ? JSON.stringify(data.crop_coords) : 'Toàn khung hình';
+                byId('setting-crop').value = data.crop_coords ? JSON.stringify(data.crop_coords) : t('app.toan_khung_hinh');
                 byId('ocr-lang').value = data.ocr_lang || 'ch';
                 sourceSessionSites = Array.isArray(data.source_session_sites) ? data.source_session_sites : [];
                 sourceCookiesSet = data.source_cookies_set || {};
@@ -1484,6 +1496,8 @@
                 byId('setting-frames-skip').value = data.ocr_frames_to_skip == null ? '' : String(data.ocr_frames_to_skip);
                 byId('setting-edge-background').checked = data.edge_background !== false;
                 byId('setting-check-updates').checked = data.check_updates_on_start !== false;
+                byId('setting-ui-language').value = window.VietSubI18n?.language() || 'vi';
+                saveRequestedLanguage(data.ui_language);
                 byId('setting-auto-delete-source-video').checked = data.auto_delete_source_video === true;
                 byId('setting-generate-publish-metadata').checked = data.generate_publish_metadata === true;
                 if (byId('queue-auto-edit')) {
@@ -1498,10 +1512,10 @@
                 applyBrowserSettings(data);
                 const shortcutButton = byId('create-shortcut-btn');
                 shortcutButton.disabled = !data.desktop_shortcut_supported;
-                shortcutButton.textContent = data.desktop_shortcut_exists ? 'Tạo lại shortcut ngoài Desktop' : 'Tạo shortcut ngoài Desktop';
+                shortcutButton.textContent = data.desktop_shortcut_exists ? t('app.tao_lai_shortcut_ngoai_desktop') : t('app.tao_shortcut_ngoai_desktop');
                 byId('shortcut-help').textContent = data.desktop_shortcut_supported
-                    ? 'Shortcut giúp mở app ngay từ Desktop, không cần tìm lại file EXE.'
-                    : 'Nút này hoạt động trong bản VietSub Studio EXE.';
+                    ? t('app.shortcut_giup_mo_app_ngay')
+                    : t('app.nut_nay_hoat_dong_trong');
             } catch (error) { showToast(error.message, 'error'); }
         }
 
@@ -1509,17 +1523,39 @@
             const help = byId('export-diagnostics-help');
             try {
                 const data = await fetchJson('/api/diagnostics/export', {method: 'POST', body: JSON.stringify({reveal: true})});
-                help.textContent = `Đã tạo: ${data.path}. Hãy xem qua nội dung trước khi gửi cho người khác.`;
-                showToast('Đã tạo gói chẩn đoán.');
+                help.textContent = t('app.da_tao_path_hay_xem', {path: data.path});
+                showToast(t('app.da_tao_goi_chan_doan'));
             } catch (error) { showToast(error.message, 'error'); }
         }
 
         async function createDesktopShortcut() {
             try {
                 await fetchJson('/api/shortcut', {method:'POST'});
-                showToast('Đã tạo shortcut VietSub Studio ngoài Desktop.');
+                showToast(t('app.da_tao_shortcut_vietsub_studio'));
                 await loadSettings();
             } catch (error) { showToast(error.message, 'error'); }
+        }
+
+        // The page runs in one language. Switching loads it again with ?lang=, and that page saves the choice,
+        // so staying on the page (the browser asks when there is unsaved work) leaves everything as it was.
+        function switchLanguage(language) {
+            const current = window.VietSubI18n?.language() || 'vi';
+            byId('setting-ui-language').value = current;
+            if (!language || language === current || !window.location) return;
+            const url = new URL(window.location.href);
+            url.searchParams.set('lang', language);
+            window.location.assign(url.toString());
+        }
+
+        function saveRequestedLanguage(saved) {
+            if (!window.location || !window.history) return;
+            const url = new URL(window.location.href), requested = url.searchParams.get('lang');
+            if (!requested) return;
+            url.searchParams.delete('lang');
+            window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
+            if (requested !== window.VietSubI18n?.language() || requested === saved) return;
+            fetchJson('/api/settings', {method: 'POST', body: JSON.stringify({ui_language: requested})})
+                .catch(error => showToast(error.message, 'error'));
         }
 
         let saveSettingsTimer = null;
@@ -1558,7 +1594,7 @@
                 else if (payload.translation_api_key) translationApiKeySet = true;
                 else if (options.clearApiKey) translationApiKeySet = false;
                 updateApiKeyHelp();
-                if (!options.silent) showToast('Đã lưu thiết lập.');
+                if (!options.silent) showToast(t('app.da_luu_thiet_lap'));
                 loadHealth();
             } catch (error) {
                 showToast(error.message, 'error');
@@ -1591,11 +1627,11 @@
             const textarea = byId('setting-translation-instructions');
             const current = textarea.value.trim();
             const isKnownPreset = Object.values(translationInstructionPresets).some(item => item.instructions === current);
-            if (current && !isKnownPreset && !window.confirm('Thay nội dung "Cách dịch mong muốn" hiện tại bằng mẫu đã chọn?')) return;
+            if (current && !isKnownPreset && !window.confirm(t('app.thay_noi_dung_cach_dich'))) return;
             textarea.value = preset.instructions;
             clearTimeout(saveSettingsTimer);
             await saveSettingsNow({silent: true});
-            showToast(`Đã nạp mẫu: ${preset.label}.`);
+            showToast(t('app.da_nap_mau_label', {label: preset.label}));
         }
 
         async function resetTranslationInstructions() {
@@ -1607,7 +1643,7 @@
         function currentGlossaryProfile() {
             const profiles = Array.isArray(glossaryStore?.profiles) ? glossaryStore.profiles : [];
             const selectedId = byId('setting-glossary-select')?.value || glossaryStore?.active_id || 'default';
-            return profiles.find(item => item.id === selectedId) || profiles[0] || {id: 'default', name: 'Mặc định', style_note: '', entries: []};
+            return profiles.find(item => item.id === selectedId) || profiles[0] || {id: 'default', name: t('app.mac_dinh'), style_note: '', entries: []};
         }
 
         function createGlossaryEntryRow(entry = {}) {
@@ -1615,20 +1651,20 @@
             row.className = 'glossary-entry-row';
             const src = document.createElement('input');
             src.type = 'text'; src.className = 'text-input'; src.maxLength = 120;
-            src.placeholder = 'Thuật ngữ gốc'; src.value = entry.source || ''; src.dataset.glossaryField = 'source';
-            src.setAttribute('aria-label', 'Thuật ngữ gốc');
+            src.placeholder = t('app.thuat_ngu_goc'); src.value = entry.source || ''; src.dataset.glossaryField = 'source';
+            src.setAttribute('aria-label', t('app.thuat_ngu_goc'));
             const tgt = document.createElement('input');
             tgt.type = 'text'; tgt.className = 'text-input'; tgt.maxLength = 120;
-            tgt.placeholder = 'Bản dịch chuẩn'; tgt.value = entry.target || ''; tgt.dataset.glossaryField = 'target';
-            tgt.setAttribute('aria-label', 'Bản dịch chuẩn');
+            tgt.placeholder = t('app.ban_dich_chuan'); tgt.value = entry.target || ''; tgt.dataset.glossaryField = 'target';
+            tgt.setAttribute('aria-label', t('app.ban_dich_chuan'));
             const note = document.createElement('input');
             note.type = 'text'; note.className = 'text-input'; note.maxLength = 120;
-            note.placeholder = 'Ghi chú (tuỳ chọn)'; note.value = entry.note || ''; note.dataset.glossaryField = 'note';
-            note.setAttribute('aria-label', 'Ghi chú thuật ngữ');
+            note.placeholder = t('app.ghi_chu_tuy_chon'); note.value = entry.note || ''; note.dataset.glossaryField = 'note';
+            note.setAttribute('aria-label', t('app.ghi_chu_thuat_ngu'));
             const remove = document.createElement('button');
             remove.type = 'button'; remove.className = 'btn-ghost glossary-entry-remove';
-            remove.textContent = '×'; remove.title = 'Xoá mục thuật ngữ này'; remove.dataset.glossaryRemove = '1';
-            remove.setAttribute('aria-label', 'Xoá mục thuật ngữ');
+            remove.textContent = t('app.text'); remove.title = t('app.xoa_muc_thuat_ngu_nay'); remove.dataset.glossaryRemove = '1';
+            remove.setAttribute('aria-label', t('app.xoa_muc_thuat_ngu'));
             row.append(src, tgt, note, remove);
             return row;
         }
@@ -1657,7 +1693,7 @@
                 const option = document.createElement('option');
                 option.value = profile.id;
                 const count = Array.isArray(profile.entries) ? profile.entries.length : 0;
-                option.textContent = `${profile.name}${count ? ` (${count} mục)` : ''}`;
+                option.textContent = `${profile.name}${count ? t('app.count_muc', {count}) : ''}`;
                 return option;
             });
             select.replaceChildren(...nodes);
@@ -1670,13 +1706,13 @@
             if (!byId('setting-glossary-select')) return;
             const sequence = ++glossaryLoadSequence;
             const status = byId('setting-glossary-status');
-            if (status) status.textContent = 'Đang nạp từ điển…';
+            if (status) status.textContent = t('app.dang_nap_tu_dien');
             try {
                 const data = await fetchJson('/api/glossaries');
                 if (sequence !== glossaryLoadSequence) return;
                 glossariesLoaded = true;
                 renderGlossaryStore(data);
-                if (status) status.textContent = `${glossaryStore.profiles.length} bộ từ điển`;
+                if (status) status.textContent = t('app.count_bo_tu_dien', {count: glossaryStore.profiles.length});
             } catch (error) {
                 if (sequence !== glossaryLoadSequence) return;
                 if (status) status.textContent = error.message;
@@ -1692,8 +1728,8 @@
                     glossaryLoadSequence += 1;
                     glossariesLoaded = true;
                     renderGlossaryStore(data);
-                    if (status) status.textContent = 'Đã chuyển bộ từ điển đang dùng.';
-                    showToast(`Đang dùng bộ từ điển: ${currentGlossaryProfile().name}.`);
+                    if (status) status.textContent = t('app.da_chuyen_bo_tu_dien');
+                    showToast(t('app.dang_dung_bo_tu_dien', {currentGlossaryProfile: currentGlossaryProfile().name}));
                 } catch (error) {
                     if (status) status.textContent = error.message;
                     showToast(error.message, 'error');
@@ -1705,8 +1741,8 @@
             const status = byId('setting-glossary-status');
             try {
                 const data = await fetchJson('/api/glossaries/export', {method: 'POST', body: '{}'});
-                if (status) status.textContent = `Đã xuất ${data.profiles} bộ từ điển: ${data.path}`;
-                showToast('Đã xuất từ điển ra file.');
+                if (status) status.textContent = t('app.da_xuat_profiles_bo_tu', {profiles: data.profiles, path: data.path});
+                showToast(t('app.da_xuat_tu_dien_ra'));
             } catch (error) { showToast(error.message, 'error'); }
         }
 
@@ -1714,17 +1750,17 @@
             if (!file) return;
             const status = byId('setting-glossary-status');
             try {
-                if (file.size > 1024 * 1024) throw new Error('File quá lớn; bản xuất từ điển không vượt quá 1 MB.');
+                if (file.size > 1024 * 1024) throw new Error(t('app.file_qua_lon_ban_xuat'));
                 let payload;
                 try { payload = JSON.parse(await file.text()); }
-                catch (_) { throw new Error('File không phải JSON hợp lệ.'); }
+                catch (_) { throw new Error(t('app.file_khong_phai_json_hop')); }
                 const data = await fetchJson('/api/glossaries/import', {method: 'POST', body: JSON.stringify(payload)});
                 glossaryLoadSequence += 1;
                 glossariesLoaded = true;
                 renderGlossaryStore(data.glossaries);
                 const names = data.imported.map(item => item.name).join(', ');
-                if (status) status.textContent = `Đã nhập ${data.imported.length} bộ từ điển: ${names}`;
-                showToast(`Đã nhập ${data.imported.length} bộ từ điển.`);
+                if (status) status.textContent = t('app.da_nhap_count_bo_tu', {count: data.imported.length, names});
+                showToast(t('app.da_nhap_count_bo_tu_2', {count: data.imported.length}));
             } catch (error) { showToast(error.message, 'error'); }
         }
 
@@ -1732,8 +1768,8 @@
             await runOnce('glossary-crud', async () => {
                 const profiles = glossaryStore.profiles || [];
                 let idx = profiles.length + 1;
-                let candidate = `Bộ từ điển ${idx}`;
-                while (profiles.some(item => item.name === candidate)) { idx += 1; candidate = `Bộ từ điển ${idx}`; }
+                let candidate = t('app.bo_tu_dien_idx', {idx});
+                while (profiles.some(item => item.name === candidate)) { idx += 1; candidate = t('app.bo_tu_dien_idx', {idx}); }
                 try {
                     const data = await fetchJson('/api/glossaries', {
                         method: 'POST',
@@ -1744,7 +1780,7 @@
                     renderGlossaryStore(data);
                     const nameInput = byId('setting-glossary-name');
                     if (nameInput) { nameInput.focus(); nameInput.select?.(); }
-                    showToast(`Đã tạo bộ từ điển "${candidate}".`);
+                    showToast(t('app.da_tao_bo_tu_dien', {candidate}));
                 } catch (error) {
                     showToast(error.message, 'error');
                 }
@@ -1757,7 +1793,7 @@
                 const name = (byId('setting-glossary-name')?.value || '').trim();
                 const styleNote = (byId('setting-glossary-style')?.value || '').trim();
                 const list = byId('setting-glossary-entries');
-                if (!name) { showToast('Tên bộ từ điển không được để trống.', 'error'); return; }
+                if (!name) { showToast(t('app.ten_bo_tu_dien_khong'), 'error'); return; }
                 const entries = [];
                 for (const row of (list?.children || [])) {
                     const inputs = [...(row.querySelectorAll?.('input[data-glossary-field]') || row.children || [])];
@@ -1765,7 +1801,7 @@
                     for (const input of inputs) if (input.dataset?.glossaryField) byField[input.dataset.glossaryField] = (input.value || '').trim();
                     if (!byField.source && !byField.target && !byField.note) continue;
                     if (!byField.source || !byField.target) {
-                        showToast('Mỗi dòng thuật ngữ cần có đủ cả "Thuật ngữ gốc" và "Bản dịch chuẩn".', 'error');
+                        showToast(t('app.moi_dong_thuat_ngu_can'), 'error');
                         return;
                     }
                     entries.push({source: byField.source, target: byField.target, note: byField.note || ''});
@@ -1779,8 +1815,8 @@
                     glossaryLoadSequence += 1;
                     glossariesLoaded = true;
                     renderGlossaryStore(data);
-                    if (status) status.textContent = 'Đã lưu từ điển.';
-                    showToast(`Đã lưu bộ từ điển "${name}" (${entries.length} mục).`);
+                    if (status) status.textContent = t('app.da_luu_tu_dien');
+                    showToast(t('app.da_luu_bo_tu_dien', {name, count: entries.length}));
                 } catch (error) {
                     if (status) status.textContent = error.message;
                     showToast(error.message, 'error');
@@ -1791,14 +1827,14 @@
         async function deleteCurrentGlossary() {
             const profile = currentGlossaryProfile();
             if (!profile || profile.id === 'default') return;
-            if (!window.confirm(`Xoá bộ từ điển "${profile.name}"?`)) return;
+            if (!window.confirm(t('app.xoa_bo_tu_dien_name', {name: profile.name}))) return;
             await runOnce('glossary-crud', async () => {
                 try {
                     const data = await fetchJson(`/api/glossaries/${encodeURIComponent(profile.id)}`, {method: 'DELETE'});
                     glossaryLoadSequence += 1;
                     glossariesLoaded = true;
                     renderGlossaryStore(data);
-                    showToast(`Đã xoá bộ từ điển "${profile.name}".`);
+                    showToast(t('app.da_xoa_bo_tu_dien', {name: profile.name}));
                 } catch (error) {
                     showToast(error.message, 'error');
                 }
@@ -1826,7 +1862,7 @@
                 ? (select.value || presetGlossaryDesired || 'default')
                 : (currentChannelPreset()?.glossary_id || presetGlossaryDesired || 'default'));
             const profiles = Array.isArray(glossaryStore?.profiles) && glossaryStore.profiles.length
-                ? glossaryStore.profiles : [{id: 'default', name: 'Mặc định'}];
+                ? glossaryStore.profiles : [{id: 'default', name: t('app.mac_dinh')}];
             const nodes = profiles.map(p => {
                 const opt = document.createElement('option');
                 opt.value = p.id; opt.textContent = p.name;
@@ -1843,8 +1879,8 @@
                 container.dataset.profilesLoaded = 'false';
                 const notice = document.createElement('small');
                 notice.textContent = presetUploaderProfilesFailed
-                    ? 'Không nạp được danh sách tài khoản Publish Hub; danh sách tài khoản đã lưu của hồ sơ vẫn được giữ nguyên.'
-                    : 'Đang nạp danh sách tài khoản Publish Hub…';
+                    ? t('app.khong_nap_duoc_danh_sach')
+                    : t('app.dang_nap_danh_sach_tai');
                 container.replaceChildren(notice);
                 return;
             }
@@ -1852,7 +1888,7 @@
             const selected = new Set(Array.isArray(selectedIds) ? selectedIds : []);
             if (!presetUploaderProfiles.length) {
                 const empty = document.createElement('small');
-                empty.textContent = 'Chưa có tài khoản Publish Hub. Tạo tài khoản ở Workspace 3 để chọn mặc định.';
+                empty.textContent = t('app.chua_co_tai_khoan_publish');
                 container.replaceChildren(empty);
                 return;
             }
@@ -1897,8 +1933,8 @@
             updatePresetPublicConfirmVisibility();
             renderPresetUploaderProfiles(pub.profile_ids || []);
             if (byId('setting-preset-watermark-status')) {
-                byId('setting-preset-watermark-status').textContent = !hasPreset ? 'Lưu hồ sơ trước khi tải logo PNG.'
-                    : opts.watermark_path ? 'Đã gắn logo PNG riêng cho hồ sơ kênh.' : 'Chưa gắn logo PNG riêng.';
+                byId('setting-preset-watermark-status').textContent = !hasPreset ? t('app.luu_ho_so_truoc_khi')
+                    : opts.watermark_path ? t('app.da_gan_logo_png_rieng') : t('app.chua_gan_logo_png_rieng');
             }
             const warnings = (hasPreset && channelPresetsStore.resolved_warnings?.[preset.id]) || [];
             if (byId('setting-preset-warnings')) byId('setting-preset-warnings').textContent = warnings.join(' ');
@@ -1916,7 +1952,7 @@
             const qSelect = byId('queue-channel-preset');
             if (qSelect) {
                 const qNodes = [];
-                const noneOpt = document.createElement('option'); noneOpt.value = ''; noneOpt.textContent = 'Không dùng hồ sơ kênh'; qNodes.push(noneOpt);
+                const noneOpt = document.createElement('option'); noneOpt.value = ''; noneOpt.textContent = t('app.khong_dung_ho_so_kenh'); qNodes.push(noneOpt);
                 for (const p of presets) {
                     const opt = document.createElement('option'); opt.value = p.id; opt.textContent = p.name; qNodes.push(opt);
                 }
@@ -1929,11 +1965,11 @@
                 const prev = sSelect.value;
                 const sNodes = [];
                 if (!presets.length) {
-                    const opt = document.createElement('option'); opt.value = ''; opt.textContent = 'Chưa có hồ sơ kênh'; sNodes.push(opt);
+                    const opt = document.createElement('option'); opt.value = ''; opt.textContent = t('app.chua_co_ho_so_kenh'); sNodes.push(opt);
                 } else {
                     for (const p of presets) {
                         const opt = document.createElement('option'); opt.value = p.id;
-                        opt.textContent = `${p.name}${p.id === channelPresetsStore.active_id ? ' · đang dùng' : ''}`;
+                        opt.textContent = `${p.name}${p.id === channelPresetsStore.active_id ? t('app.dang_dung') : ''}`;
                         sNodes.push(opt);
                     }
                 }
@@ -1951,7 +1987,7 @@
                     }
                     if (byId('setting-preset-watermark-status')) {
                         byId('setting-preset-watermark-status').textContent = opts.watermark_path
-                            ? 'Đã gắn logo PNG riêng cho hồ sơ kênh.' : 'Chưa gắn logo PNG riêng.';
+                            ? t('app.da_gan_logo_png_rieng') : t('app.chua_gan_logo_png_rieng');
                     }
                     const warnings = channelPresetsStore.resolved_warnings?.[activePreset.id] || [];
                     if (byId('setting-preset-warnings')) byId('setting-preset-warnings').textContent = warnings.join(' ');
@@ -1984,7 +2020,7 @@
                     }
                 }
                 renderChannelPresetsStore(presetData);
-                if (byId('setting-preset-status')) byId('setting-preset-status').textContent = `${channelPresetsStore.presets.length} hồ sơ`;
+                if (byId('setting-preset-status')) byId('setting-preset-status').textContent = t('app.count_ho_so', {count: channelPresetsStore.presets.length});
             } catch (error) {
                 if (sequence !== presetLoadSequence) return;
                 if (byId('setting-preset-status')) byId('setting-preset-status').textContent = error.message;
@@ -1995,8 +2031,8 @@
             await runOnce('channel-preset-crud', async () => {
                 const presets = channelPresetsStore.presets || [];
                 let idx = presets.length + 1;
-                let name = `Hồ sơ kênh ${idx}`;
-                while (presets.some(p => p.name === name)) { idx += 1; name = `Hồ sơ kênh ${idx}`; }
+                let name = t('app.ho_so_kenh_idx', {idx});
+                while (presets.some(p => p.name === name)) { idx += 1; name = t('app.ho_so_kenh_idx', {idx}); }
                 try {
                     const data = await fetchJson('/api/channel-presets', {
                         method: 'POST',
@@ -2015,7 +2051,7 @@
                     }
                     const nameInput = byId('setting-preset-name');
                     if (nameInput) { nameInput.focus(); nameInput.select?.(); }
-                    showToast(`Đã tạo hồ sơ kênh "${name}".`);
+                    showToast(t('app.da_tao_ho_so_kenh', {name}));
                 } catch (error) { showToast(error.message, 'error'); }
             });
         }
@@ -2042,12 +2078,12 @@
         function captureCurrentEditorOptionsIntoPreset() {
             const preset = currentChannelPreset();
             if (!preset) {
-                showToast('Hãy tạo hoặc chọn một hồ sơ kênh trước khi lấy tuỳ chọn Auto Edit.', 'error');
+                showToast(t('app.hay_tao_hoac_chon_mot'), 'error');
                 return;
             }
             const editorState = window.VietSubEditor?.state?.();
             if (!editorState?.options) {
-                showToast('Hãy mở một dự án trong Auto Edit trước để lấy cấu hình hiện tại.', 'error');
+                showToast(t('app.hay_mo_mot_du_an'), 'error');
                 return;
             }
             const fallbackOpts = presetEditorDraft || preset.editor_options || {};
@@ -2064,7 +2100,7 @@
             if (byId('setting-preset-sub-highlight')) byId('setting-preset-sub-highlight').value = captured.subtitle_highlight_color || '#ffd54a';
             if (byId('setting-preset-sub-max-words')) byId('setting-preset-sub-max-words').value = String(captured.subtitle_max_words_per_chunk || 4);
             if (byId('setting-preset-banner')) byId('setting-preset-banner').value = captured.banner_text || '';
-            showToast('Đã nạp cấu hình Auto Edit (TTS, font, phụ đề động, banner…) vào biểu mẫu hồ sơ. Bấm "Lưu hồ sơ kênh".');
+            showToast(t('app.da_nap_cau_hinh_auto'));
         }
 
         async function saveCurrentChannelPreset() {
@@ -2072,7 +2108,7 @@
                 const preset = currentChannelPreset();
                 if (!preset) return;
                 const name = (byId('setting-preset-name')?.value || '').trim();
-                if (!name) { showToast('Tên hồ sơ kênh không được để trống.', 'error'); return; }
+                if (!name) { showToast(t('app.ten_ho_so_kenh_khong'), 'error'); return; }
                 const description = (byId('setting-preset-desc')?.value || '').trim();
                 const glossary_id = presetGlossaryTouched
                     ? (byId('setting-preset-glossary')?.value || 'default')
@@ -2111,8 +2147,8 @@
                     });
                     presetLoadSequence += 1;
                     renderChannelPresetsStore(data);
-                    if (byId('setting-preset-status')) byId('setting-preset-status').textContent = 'Đã lưu hồ sơ.';
-                    showToast(`Đã lưu hồ sơ kênh "${name}".`);
+                    if (byId('setting-preset-status')) byId('setting-preset-status').textContent = t('app.da_luu_ho_so');
+                    showToast(t('app.da_luu_ho_so_kenh', {name}));
                 } catch (error) {
                     if (byId('setting-preset-status')) byId('setting-preset-status').textContent = error.message;
                     showToast(error.message, 'error');
@@ -2132,7 +2168,7 @@
                     const data = await fetchJson(`/api/channel-presets/${encodeURIComponent(preset.id)}/watermark`, {method: 'POST', body, timeoutMs: 60000});
                     presetLoadSequence += 1;
                     renderChannelPresetsStore(data, {preserveFormForId: preset.id});
-                    showToast(`Đã lưu logo PNG cho hồ sơ "${preset.name}". Bản nháp form vẫn được giữ nguyên.`);
+                    showToast(t('app.da_luu_logo_png_cho', {name: preset.name}));
                 } catch (error) {
                     showToast(error.message, 'error');
                 } finally {
@@ -2143,13 +2179,13 @@
 
         async function deleteCurrentChannelPreset() {
             const preset = currentChannelPreset();
-            if (!preset || !window.confirm(`Xoá hồ sơ kênh "${preset.name}"?`)) return;
+            if (!preset || !window.confirm(t('app.xoa_ho_so_kenh_name', {name: preset.name}))) return;
             await runOnce('channel-preset-crud', async () => {
                 try {
                     const data = await fetchJson(`/api/channel-presets/${encodeURIComponent(preset.id)}`, {method: 'DELETE'});
                     presetLoadSequence += 1;
                     renderChannelPresetsStore(data);
-                    showToast(`Đã xoá hồ sơ kênh "${preset.name}".`);
+                    showToast(t('app.da_xoa_ho_so_kenh', {name: preset.name}));
                 } catch (error) { showToast(error.message, 'error'); }
             });
         }
@@ -2185,7 +2221,7 @@
                 };
                 document.dispatchEvent(new CustomEvent('vietsub:apply-channel-preset', {detail}));
                 const warn = Array.isArray(data.warnings) && data.warnings.length ? ` (${data.warnings[0]})` : '';
-                showToast(`Đã áp dụng hồ sơ kênh "${data.preset_name}" cho cả 3 Workspace.${warn}`);
+                showToast(t('app.da_ap_dung_ho_so', {preset_name: data.preset_name, warn}));
             } catch (error) {
                 if (sequence === applyPresetSequence) showToast(error.message, 'error');
             }
@@ -2194,27 +2230,27 @@
         async function testTranslationApi() {
             const button = byId('test-api-btn');
             button.disabled = true;
-            button.textContent = 'Đang kiểm tra…';
+            button.textContent = t('app.dang_kiem_tra');
             try {
                 await saveSettingsNow({silent:true, throwOnError:true});
                 const data = await fetchJson('/api/translation/test', {method:'POST', timeoutMs: 200000});
-                showToast(`${data.provider} · ${data.model}: kết nối OK`);
+                showToast(t('app.provider_model_ket_noi_ok', {provider: data.provider, model: data.model}));
             } catch (error) {
                 showToast(error.message, 'error');
             } finally {
                 button.disabled = false;
-                button.textContent = 'Kiểm tra kết nối API';
+                button.textContent = t('app.kiem_tra_ket_noi_api');
             }
         }
 
         async function clearTranslationApiKey() {
-            if (!translationApiKeySet || !window.confirm('Xoá API key đã lưu trên máy này?')) return;
+            if (!translationApiKeySet || !window.confirm(t('app.xoa_api_key_da_luu'))) return;
             await saveSettingsNow({clearApiKey:true});
         }
 
         async function chooseOutputDirectory() {
             if (!window.pywebview || !window.pywebview.api) {
-                showToast('Nút chọn thư mục hoạt động trong app VietSub Studio.', 'error');
+                showToast(t('app.nut_chon_thu_muc_hoat'), 'error');
                 return;
             }
             try {
@@ -2232,21 +2268,21 @@
             const resolved = typeof data.videocr_resolved_path === 'string' ? data.videocr_resolved_path : '';
             help.dataset.state = data.videocr_found ? '' : 'error';
             help.textContent = data.videocr_found
-                ? `${input.value ? 'Đang dùng' : 'Đã tự tìm thấy'}: ${resolved}`
-                : 'Chưa tìm thấy videocr-cli.exe. Cài VideOCR hoặc bấm "Chọn thư mục…" để chỉ tới nơi đã cài.';
+                ? `${input.value ? t('app.dang_dung_2') : t('app.da_tu_tim_thay')}: ${resolved}`
+                : t('app.chua_tim_thay_videocr_cli');
         }
 
         async function saveVideocrPath(value) {
             try {
                 const data = await fetchJson('/api/settings', {method: 'POST', body: JSON.stringify({videocr_path: value})});
                 paintVideocrPath(data); loadHealth();
-                showToast(data.videocr_found ? 'Đã cập nhật đường dẫn VideOCR.' : 'Chưa tìm thấy VideOCR.', data.videocr_found ? 'success' : 'error');
+                showToast(data.videocr_found ? t('app.da_cap_nhat_duong_dan') : t('app.chua_tim_thay_videocr'), data.videocr_found ? 'success' : 'error');
             } catch (error) { showToast(error.message || String(error), 'error'); }
         }
 
         async function chooseVideocrDirectory() {
             if (!window.pywebview || !window.pywebview.api) {
-                showToast('Nút chọn thư mục hoạt động trong app VietSub Studio.', 'error');
+                showToast(t('app.nut_chon_thu_muc_hoat'), 'error');
                 return;
             }
             try {
@@ -2256,22 +2292,23 @@
         }
 
         async function loadHealth() {
-            const list = byId('diagnostics-list'); list.innerHTML = '<span>Đang kiểm tra…</span>';
+            const list = byId('diagnostics-list'), checking = document.createElement('span');
+            checking.textContent = t('app.dang_kiem_tra'); list.replaceChildren(checking);
             try {
                 const data = await fetchJson('/api/health'); list.replaceChildren();
                 healthReadiness = {local: Boolean(data.ready_local), douyin: Boolean(data.ready_douyin), sources: data.ready_sources || {}};
                 renderQueue();
-                const labels = {videocr:'VideOCR',ffprobe:'FFprobe',ffmpeg:'FFmpeg',translation:'Bộ máy dịch',notebook:'Gemini Notebook',browser:'Trình duyệt tự động hoá',douyin_source:'Tải Douyin/Kuaishou',ytdlp:'yt-dlp',js_runtime:'JavaScript cho YouTube'};
+                const labels = {videocr:'VideOCR',ffprobe:'FFprobe',ffmpeg:'FFmpeg',translation:t('app.bo_may_dich'),notebook:'Gemini Notebook',browser:t('app.trinh_duyet_tu_dong_hoa'),douyin_source:t('app.tai_douyin_kuaishou'),ytdlp:'yt-dlp',js_runtime:'JavaScript cho YouTube'};
                 // The browser check carries the name of the browser chosen in Settings.
-                Object.entries(data.checks).forEach(([key,item]) => { const row=document.createElement('div'); row.className=`diagnostic-item ${item.ok?'ok':item.required?'error':''}`; row.title=item.detail||''; const strong=document.createElement('strong'); strong.textContent=`${item.label||labels[key]||key}: ${item.ok?'OK':item.required?'Thiếu':'Tuỳ chọn'}`; const small=document.createElement('small'); small.textContent=item.detail||''; row.append(strong,small); list.appendChild(row); });
+                Object.entries(data.checks).forEach(([key,item]) => { const row=document.createElement('div'); row.className=`diagnostic-item ${item.ok?'ok':item.required?'error':''}`; row.title=item.detail||''; const strong=document.createElement('strong'); strong.textContent=`${item.label||labels[key]||key}: ${item.ok?'OK':item.required?t('app.thieu'):t('app.tuy_chon')}`; const small=document.createElement('small'); small.textContent=item.detail||''; row.append(strong,small); list.appendChild(row); });
             } catch (error) { healthReadiness = {local: false, douyin: false, sources: {}}; renderQueue(); list.textContent = error.message; }
         }
 
         function sessionState(site, browserConnected) {
-            if (!browserConnected) return {text: `${browserName} chưa mở`, css: ''};
-            if (site.logged_in === true) return {text: 'Đã đăng nhập', css: 'ok'};
-            if (site.logged_in === false) return {text: 'Chưa đăng nhập', css: 'warn'};
-            return site.has_cookies ? {text: 'Có cookie, chưa rõ đăng nhập', css: ''} : {text: 'Chưa có cookie', css: 'warn'};
+            if (!browserConnected) return {text: t('app.browsername_chua_mo', {browserName}), css: ''};
+            if (site.logged_in === true) return {text: t('app.da_dang_nhap'), css: 'ok'};
+            if (site.logged_in === false) return {text: t('app.chua_dang_nhap'), css: 'warn'};
+            return site.has_cookies ? {text: t('app.co_cookie_chua_ro_dang'), css: ''} : {text: t('app.chua_co_cookie'), css: 'warn'};
         }
 
         function renderSourceSessions(data) {
@@ -2285,20 +2322,20 @@
                 const info = document.createElement('div');
                 const name = document.createElement('strong'); name.textContent = label || key;
                 const detail = document.createElement('small');
-                detail.textContent = site.manual_cookie || sourceCookiesSet[key] ? 'Đang dùng cookie thủ công' : '';
+                detail.textContent = site.manual_cookie || sourceCookiesSet[key] ? t('app.dang_dung_cookie_thu_cong') : '';
                 info.append(name, detail);
                 const connected = Boolean(data && data.browser_connected);
                 const state = sessionState(site, connected);
                 const pill = document.createElement('span'); pill.className = `session-pill ${state.css}`; pill.textContent = state.text;
                 const button = document.createElement('button'); button.type = 'button'; button.className = 'btn-ghost';
-                button.textContent = `Mở ${label || key} trên ${browserName}`;
+                button.textContent = t('app.mo_value_tren_browsername', {value: label || key, browserName});
                 button.onclick = () => openSourceLogin(key, label || key);
                 row.append(info, pill, button);
                 list.appendChild(row);
             });
             byId('source-sessions-help').textContent = (data && data.error) || (data && data.browser_connected
-                ? `Trạng thái đọc từ cookie của profile ${browserName} riêng. Xiaohongshu cho khách cookie giống người đã đăng nhập nên app không phân biệt được.`
-                : `${browserName} chưa mở. Bấm "Mở … trên ${browserName}" để đăng nhập; app tự mở ${browserName} với profile riêng, không đụng ${browserName} bạn đang dùng.`);
+                ? t('app.trang_thai_doc_tu_cookie', {browserName})
+                : t('app.browsername_chua_mo_bam_mo', {browserName}));
         }
 
         async function loadSourceSessions() {
@@ -2313,7 +2350,7 @@
             await runOnce(`open-source-${key}`, async () => {
                 try {
                     await fetchJson(`/api/sources/${encodeURIComponent(key)}/open`, {method: 'POST', timeoutMs: 90000});
-                    showToast(`Đã mở ${label} trên ${browserName}. Đăng nhập xong, bấm "Kiểm tra lại đăng nhập".`);
+                    showToast(t('app.da_mo_label_tren_browsername', {label, browserName}));
                     checkEdge();
                 } catch (error) { showToast(error.message, 'error'); }
             });
@@ -2334,26 +2371,26 @@
 
         function updateSourceCookieHelp() {
             const key = byId('setting-source-cookie-site').value;
-            const label = (sourceSessionSites.find(site => site.key === key) || {}).label || key || 'nền tảng';
+            const label = (sourceSessionSites.find(site => site.key === key) || {}).label || key || t('app.nen_tang');
             const saved = Boolean(sourceCookiesSet[key]);
             byId('clear-source-cookie-btn').disabled = !saved;
             byId('setting-source-cookie').placeholder = saved
-                ? `Đã lưu cookie ${label}. Dán chuỗi mới rồi bấm Lưu để thay.`
-                : `Dán Cookie header của ${label}, ví dụ: name=value; name2=value2`;
+                ? t('app.da_luu_cookie_label_dan', {label})
+                : t('app.dan_cookie_header_cua_label', {label});
         }
 
         async function saveSourceCookie(clear = false) {
             const key = byId('setting-source-cookie-site').value;
             if (!key) return;
             const value = clear ? null : byId('setting-source-cookie').value.trim();
-            if (!clear && !value) { showToast('Hãy dán chuỗi cookie trước khi lưu.', 'error'); return; }
-            if (clear && !window.confirm('Xoá cookie thủ công đã lưu cho nền tảng này?')) return;
+            if (!clear && !value) { showToast(t('app.hay_dan_chuoi_cookie_truoc'), 'error'); return; }
+            if (clear && !window.confirm(t('app.xoa_cookie_thu_cong_da'))) return;
             try {
                 const saved = await fetchJson('/api/settings', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({source_cookies: {[key]: value}})});
                 sourceCookiesSet = saved.source_cookies_set || sourceCookiesSet;
                 byId('setting-source-cookie').value = '';
                 updateSourceCookieHelp();
-                showToast(clear ? 'Đã xoá cookie thủ công.' : 'Đã lưu cookie, mã hoá trên máy này.');
+                showToast(clear ? t('app.da_xoa_cookie_thu_cong') : t('app.da_luu_cookie_ma_hoa'));
                 loadSourceSessions();
             } catch (error) { showToast(error.message, 'error'); }
         }
@@ -2362,14 +2399,14 @@
             try {
                 const saved = await fetchJson('/api/settings', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({cookies_file: path})});
                 byId('setting-cookies-file').value = saved.cookies_file ?? path;
-                showToast(path ? 'yt-dlp sẽ dùng file cookies.txt này.' : 'Đã bỏ file cookies.txt.');
+                showToast(path ? t('app.yt_dlp_se_dung_file') : t('app.da_bo_file_cookies_txt'));
             } catch (error) { showToast(error.message, 'error'); }
         }
 
         async function chooseCookiesFile() {
             const api = window.pywebview && window.pywebview.api;
             if (!api || typeof api.choose_cookies_file !== 'function') {
-                showToast('Nút chọn file hoạt động trong cửa sổ app; ở trình duyệt hãy dán đường dẫn đầy đủ.', 'error');
+                showToast(t('app.nut_chon_file_hoat_dong'), 'error');
                 return;
             }
             try {
@@ -2386,7 +2423,7 @@
                 // Only shown to people who used Douzy before v1.6.0.
                 field.hidden = !data.length;
                 if (!data.length) return;
-                data.slice(0,8).forEach(item => { const row=document.createElement('div'); row.className='history-row'; const info=document.createElement('div'); const title=document.createElement('strong'); title.textContent=item.title||`Douyin ${item.aweme_id}`; const meta=document.createElement('small'); meta.textContent=`ID ${item.aweme_id}`; info.append(title,meta); const button=document.createElement('button'); button.className='btn-ghost'; button.textContent='Nạp'; button.onclick=()=>{invalidatePreview(); byId('url-input').value=`https://www.douyin.com/video/${item.aweme_id}`; byId('project-name').value=item.title||''; autoProjectName=item.title||''; byId('char-count').textContent=`${byId('url-input').value.length} ký tự`; updateNamePreview(); if (window.VietSubWorkbench) window.VietSubWorkbench.focusSource(); else window.scrollTo({top:0,behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});}; row.append(info,button); list.appendChild(row); });
+                data.slice(0,8).forEach(item => { const row=document.createElement('div'); row.className='history-row'; const info=document.createElement('div'); const title=document.createElement('strong'); title.textContent=item.title||`Douyin ${item.aweme_id}`; const meta=document.createElement('small'); meta.textContent=`ID ${item.aweme_id}`; info.append(title,meta); const button=document.createElement('button'); button.className='btn-ghost'; button.textContent=t('app.nap'); button.onclick=()=>{invalidatePreview(); byId('url-input').value=`https://www.douyin.com/video/${item.aweme_id}`; byId('project-name').value=item.title||''; autoProjectName=item.title||''; byId('char-count').textContent=t('app.count_ky_tu', {count: byId('url-input').value.length}); updateNamePreview(); if (window.VietSubWorkbench) window.VietSubWorkbench.focusSource(); else window.scrollTo({top:0,behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});}; row.append(info,button); list.appendChild(row); });
             } catch (_) { field.hidden = true; }
         }
 
@@ -2445,7 +2482,7 @@
                 if (!currentPreview || player.dataset.previewId !== currentPreview.id || !player.videoWidth || !player.videoHeight) return;
                 currentPreview.video_resolution = {width: player.videoWidth, height: player.videoHeight};
                 const stage = byId('video-stage'); stage.style.aspectRatio = `${player.videoWidth} / ${player.videoHeight}`; stage.style.minHeight = '0';
-                byId('preview-status').value = currentPreview.source_type === 'local' ? 'Video local sẵn sàng' : 'Sẵn sàng chỉnh crop';
+                byId('preview-status').value = currentPreview.source_type === 'local' ? t('app.video_local_san_sang') : t('app.san_sang_chinh_crop');
                 refreshComposerControls();
             });
             byId('preview-player').addEventListener('error', () => {
@@ -2453,11 +2490,11 @@
                 if (!currentPreview || player.dataset.previewId !== currentPreview.id) return;
                 if (currentPreview.video_resolution) {
                     // H.265 or some MKV files do not play in WebView2, but FFprobe already read the size.
-                    byId('preview-status').value = 'Không phát được trong app; vẫn chỉnh crop và thêm vào hàng đợi được';
+                    byId('preview-status').value = t('app.khong_phat_duoc_trong_app');
                     refreshComposerControls();
                     return;
                 }
-                byId('preview-status').value = 'Không đọc được metadata video';
+                byId('preview-status').value = t('app.khong_doc_duoc_metadata_video');
                 byId('add-queue-btn').disabled = true;
             });
             byId('crop-box').addEventListener('pointerdown', startCropDrag);
@@ -2513,7 +2550,7 @@
                                 renderGlossaryStore(data.glossary_store);
                                 const presetObj = (channelPresetsStore.presets || []).find(p => p.id === id);
                                 const activeGloss = (glossaryStore.profiles || []).find(g => g.id === glossaryStore.active_id);
-                                if (presetObj) showToast(`Hồ sơ kênh "${presetObj.name}" · Từ điển: "${activeGloss?.name || glossaryStore.active_id}".`);
+                                if (presetObj) showToast(t('app.ho_so_kenh_name_tu', {name: presetObj.name, value: activeGloss?.name || glossaryStore.active_id}));
                             }
                         } catch (error) { showToast(error.message, 'error'); }
                     });
@@ -2561,7 +2598,7 @@
             byId('setting-browser-kind').addEventListener('change', () => {
                 updateBrowserSettingsUI();
                 if (byId('setting-browser-kind').value === 'custom' && !byId('setting-browser-path').value.trim()) {
-                    byId('browser-help').textContent = 'Chọn hoặc dán đường dẫn file .exe của một trình duyệt Chromium (Chrome, Edge, Brave, Cốc Cốc…). App giữ trình duyệt cũ cho tới khi có file .exe.';
+                    byId('browser-help').textContent = t('app.chon_hoac_dan_duong_dan');
                     return;
                 }
                 saveSettings();
@@ -2571,6 +2608,7 @@
             byId('create-shortcut-btn').onclick=createDesktopShortcut;
             byId('export-diagnostics-btn').onclick=()=>runOnce('export-diagnostics', exportDiagnostics);
             byId('setting-check-updates').addEventListener('change', saveSettings);
+            byId('setting-ui-language').addEventListener('change', event => switchLanguage(event.target.value));
             byId('check-update-btn').onclick=()=>runOnce('check-update', () => checkForUpdate(true));
             byId('health-btn').onclick=loadHealth;
             byId('refresh-sessions-btn').onclick=loadSourceSessions;

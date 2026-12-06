@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 import { File } from 'node:buffer';
 import { test } from 'node:test';
 import vm from 'node:vm';
+import {loadStrings} from './i18n-loader.mjs';
 
 const APP_JS = readFileSync(new URL('../../static/app.js', import.meta.url), 'utf8');
 
@@ -50,7 +51,7 @@ function makeElement(id = '') {
     return el;
 }
 
-function loadApp({ fetch, confirm = () => true, pywebview, workbench, editor } = {}) {
+function loadApp({ fetch, confirm = () => true, pywebview, workbench, editor, language = '', location, history } = {}) {
     const elements = {}, docListeners = {}, windowListeners = {}, dispatchedEvents = [];
     const document = {
         getElementById(id) { return (elements[id] ??= makeElement(id)); },
@@ -68,6 +69,7 @@ function loadApp({ fetch, confirm = () => true, pywebview, workbench, editor } =
         addEventListener(type, listener) { (windowListeners[type] ??= []).push(listener); },
         emit(type, event = {}) { return Promise.all((windowListeners[type] || []).map(fn => fn(event))); },
         matchMedia: () => ({ matches: true }), confirm, scrollTo() {}, pywebview, VietSubWorkbench: workbench, VietSubEditor: editor,
+        location, history,
     };
     const safeTimeout = (fn, delay, ...args) => { const t = setTimeout(fn, delay, ...args); t.unref?.(); return t; };
     const safeInterval = (fn, delay, ...args) => { const t = setInterval(fn, delay, ...args); t.unref?.(); return t; };
@@ -75,6 +77,7 @@ function loadApp({ fetch, confirm = () => true, pywebview, workbench, editor } =
         document, window, fetch, console, Headers, AbortController, FormData, URL, File, CustomEvent, TextDecoder,
         setTimeout: safeTimeout, clearTimeout, setInterval: safeInterval, clearInterval, JSON, Date, Math,
     });
+    loadStrings(context, language);
     vm.runInContext(APP_JS, context, { filename: 'static/app.js' });
     return { context, elements, document, window, dispatchedEvents, run: code => vm.runInContext(code, context) };
 }
@@ -1118,4 +1121,41 @@ test('the cancel button stays when the running job is filtered out or on another
     assert.equal(app.elements['cancel-btn'].hidden, false);
     app.run("queueCounts = {error: 1}; queueRunningJobId = ''; renderQueue();");
     assert.equal(app.elements['cancel-btn'].hidden, true);
+});
+
+
+test('in English the scripts build their text from the English catalog', async () => {
+    const app = loadApp({fetch: filteringQueue([]), language: 'en'});
+    app.run('eventStreamActive = true;');
+    await app.run('loadQueue()');
+    assert.equal(app.elements['queue-list'].children[0].children[1].textContent, 'The queue is empty');
+    await app.run("setQueueFilter({status: 'error'})");
+    assert.equal(app.elements['queue-list'].children[0].children[0].textContent, 'No job matches the filter');
+    assert.equal(app.run("t('app.count_job_da_chon', {count: 3})"), '3 jobs selected');
+});
+
+test('switching language loads the page again with ?lang=, and only that page saves the choice', async () => {
+    const assigned = [], replaced = [], saved = [];
+    const fetch = async (url, options) => {
+        if (url === '/api/settings' && options?.method === 'POST') saved.push(JSON.parse(options.body));
+        return jsonResponse({});
+    };
+    const history = {replaceState(state, title, url) { replaced.push(url); }};
+    const app = loadApp({fetch, history, location: {href: 'http://127.0.0.1:8123/', assign(url) { assigned.push(url); }}});
+    app.document.getElementById('setting-ui-language').value = 'en';
+    app.run("switchLanguage('en')");
+    assert.deepEqual(assigned, ['http://127.0.0.1:8123/?lang=en']);
+    assert.equal(app.elements['setting-ui-language'].value, 'vi', 'until the new page loads, the select shows the language on screen');
+    assert.deepEqual(saved, [], 'staying on this page (unsaved work) leaves the setting as it was');
+    app.run("switchLanguage('vi')");
+    assert.equal(assigned.length, 1, 'choosing the language already shown does nothing');
+
+    const english = loadApp({fetch, history, language: 'en', location: {href: 'http://127.0.0.1:8123/?lang=en'}});
+    english.run("saveRequestedLanguage('vi')");
+    await flush();
+    assert.deepEqual(saved, [{ui_language: 'en'}]);
+    assert.deepEqual(replaced, ['/'], 'the address no longer asks for a language');
+    english.run("saveRequestedLanguage('en')");
+    await flush();
+    assert.equal(saved.length, 1, 'a language that is already saved is not saved again');
 });

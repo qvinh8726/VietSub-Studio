@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
 import vm from 'node:vm';
+import {loadStrings} from './i18n-loader.mjs';
 
 const source = readFileSync(new URL('../../static/workbench.js', import.meta.url), 'utf8');
 const appSource = readFileSync(new URL('../../static/app.js', import.meta.url), 'utf8');
@@ -115,6 +116,7 @@ function harness({stored = null, storageThrows = false, request, fetch, withApp 
         setInterval(fn) { timers.set(++timerId, fn); return timerId; }, clearInterval: id => timers.delete(id),
         fetch: fetch || (async () => ({ok: true, status: 200, json: async () => ({})})),
     });
+    loadStrings(context);
     vm.runInContext(source, context, {filename: 'static/workbench.js'});
     if (withApp) vm.runInContext(appSource, context, {filename: 'static/app.js'});
     const wb = window.VietSubWorkbench;
