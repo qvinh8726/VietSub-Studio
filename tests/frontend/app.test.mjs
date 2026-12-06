@@ -72,7 +72,7 @@ function loadApp({ fetch, confirm = () => true, pywebview, workbench, editor } =
     const safeTimeout = (fn, delay, ...args) => { const t = setTimeout(fn, delay, ...args); t.unref?.(); return t; };
     const safeInterval = (fn, delay, ...args) => { const t = setInterval(fn, delay, ...args); t.unref?.(); return t; };
     const context = vm.createContext({
-        document, window, fetch, console, Headers, AbortController, FormData, URL, File, CustomEvent,
+        document, window, fetch, console, Headers, AbortController, FormData, URL, File, CustomEvent, TextDecoder,
         setTimeout: safeTimeout, clearTimeout, setInterval: safeInterval, clearInterval, JSON, Date, Math,
     });
     vm.runInContext(APP_JS, context, { filename: 'static/app.js' });
@@ -191,6 +191,7 @@ test('a queued source waits until its own downloader is ready', () => {
     app.run(`
         healthReadiness = {local: true, douyin: true, sources: {local: true, douyin: true, youtube: false}};
         queueJobs = [{id: 'a', status: 'queued', step: 'resolve', source_type: 'youtube', ocr_lang: 'en', result: {}}];
+        queueTotal = 1; queueCounts = {queued: 1}; queuedSourceTypes = ['youtube'];   // as /api/queue reports them
         renderQueue();
     `);
     assert.equal(app.elements['start-queue-btn'].disabled, true);
@@ -926,3 +927,80 @@ test('M-02: switching #queue-channel-preset syncs glossary_store and notifies us
     assert.equal(app.elements['diagnostics-list'].children[0].title, 'FFmpeg 7.1');
 });
 
+
+test('server-sent events are parsed across chunk boundaries and the unfinished frame is kept', () => {
+    const app = loadApp({ fetch: okFetch });
+    const result = app.run(`(() => {
+        const seen = [];
+        let rest = parseEventStream('event: hello\\ndata: {"revision":3}\\n\\nevent: prog', (name, data) => seen.push([name, data]));
+        rest = parseEventStream(rest + 'ress\\r\\ndata: {"status":"running"}\\r\\n\\r\\n: keep-alive\\n\\nevent: queue\\ndata: {"rev', (name, data) => seen.push([name, data]));
+        return JSON.stringify({seen, rest});
+    })()`);
+    assert.deepEqual(JSON.parse(result), {
+        seen: [['hello', {revision: 3}], ['progress', {status: 'running'}]],
+        rest: 'event: queue\ndata: {"rev',
+    });
+});
+
+test('the remaining time is worded for people', () => {
+    const app = loadApp({ fetch: okFetch });
+    assert.equal(app.run('formatEta(42)'), 'còn dưới 1 phút');
+    assert.equal(app.run('formatEta(200)'), 'còn khoảng 3 phút');
+    assert.equal(app.run('formatEta(3900)'), 'còn khoảng 1 giờ 5 phút');
+    assert.equal(app.run('formatEta(null)'), '');
+    assert.equal(app.run('formatEta(-5)'), '');
+});
+
+test('the queue is loaded one page at a time and its controls use the totals of the whole queue', async () => {
+    const requests = [];
+    const page = (offset, total) => ({
+        jobs: Array.from({length: Math.min(50, total - offset)}, (_, index) => ({
+            id: `job-${offset + index}`, status: 'queued', step: 'resolve', source_type: 'douyin', ocr_lang: 'ch', result: {}})),
+        total, offset, limit: 50, counts: {queued: total}, queued_sources: ['douyin'], revision: 9, running: false, current_job_id: '',
+    });
+    const fetch = async url => {
+        requests.push(String(url));
+        const match = /offset=(\d+)/.exec(String(url));
+        const body = match ? page(Number(match[1]), 120) : {status: 'idle', step: 'resolve', logs: [], next_log_index: 0, result: {}};
+        return { ok: true, status: 200, json: async () => body };
+    };
+    const app = loadApp({ fetch });
+    app.run('healthReadiness = {local: true, douyin: true, sources: {douyin: true}}; eventStreamActive = true;');
+    await app.run('loadQueue()');
+    assert.ok(requests.some(url => url.includes('/api/queue?revision=-1&offset=0&limit=50')), requests.join(' '));
+    assert.ok(!requests.some(url => url.includes('/api/progress')), 'progress is not polled while the event stream is up');
+    assert.equal(app.elements['queue-count'].textContent, 120);
+    assert.equal(app.elements['queue-pager'].hidden, false);
+    assert.equal(app.elements['queue-page-label'].textContent, 'Trang 1/3 · 120 job');
+    assert.equal(app.elements['queue-page-prev'].disabled, true);
+    assert.equal(app.elements['start-queue-btn'].textContent, 'Chạy hàng đợi (120)');
+    app.run("selectedQueueIds.add('job-3')");
+    await app.run('showQueuePage(2)');
+    assert.ok(requests.at(-1).includes('offset=100&limit=50'), requests.at(-1));
+    assert.equal(app.run('queueJobs.length'), 20);
+    assert.equal(app.run('selectedQueueIds.size'), 0, 'jobs that are no longer shown are not kept selected');
+    assert.equal(app.elements['queue-page-label'].textContent, 'Trang 3/3 · 120 job');
+    assert.equal(app.elements['queue-page-next'].disabled, true);
+});
+
+test('a progress event shows the real percent and the remaining time, and a queue event reloads only when behind', async () => {
+    const requests = [];
+    const fetch = async url => { requests.push(String(url)); return { ok: true, status: 200, json: async () => ({jobs: null, revision: 5}) }; };
+    const app = loadApp({ fetch });
+    const applied = app.run(`applyProgress({status: 'running', step: 'ocr', job_id: 'job-1', logs: ['[*] bắt đầu'], log_base_index: 0,
+        next_log_index: 1, result: {}, download: {active: false}, progress: {step_fraction: 0.5, percent: 45, eta_seconds: 200}})`);
+    assert.equal(applied, true);
+    assert.equal(app.elements['process-caption'].textContent, 'VideOCR đang quét · 45% · còn khoảng 3 phút');
+    assert.equal(app.run("jobProgressPercent({id: 'job-1', status: 'running', step: 'ocr'})"), 45);
+    assert.equal(app.run("jobProgressPercent({id: 'job-2', status: 'running', step: 'ocr'})"), 52, 'another job keeps the step-based bar');
+    assert.equal(app.run('displayedLogCount'), 1);
+    // A snapshot for a new job that starts in the middle of its log cannot be shown: ask again from the start.
+    assert.equal(app.run(`applyProgress({status: 'running', step: 'download', job_id: 'job-2', logs: ['[*] dòng 4'],
+        log_base_index: 0, next_log_index: 4, result: {}, download: {active: false}, progress: null})`), false);
+    assert.equal(app.run('displayedLogCount'), 0);
+    app.run('queueRevision = 5');
+    await app.run("handleStreamEvent('queue', {revision: 5})");
+    assert.equal(requests.filter(url => url.includes('/api/queue')).length, 0, 'an up-to-date client does not reload');
+    await app.run("handleStreamEvent('queue', {revision: 6})");
+    assert.equal(requests.filter(url => url.includes('/api/queue')).length, 1);
+});

@@ -380,6 +380,10 @@ input[type="checkbox"][role="switch"]:focus-visible { outline: 2px solid var(--a
 .vietsub-inspector .crop-actions .btn-ghost { flex: 1 1 0; min-height: 26px; padding: 2px 5px; font-size: var(--text-xs); }
 
 .queue-card { display: flex; flex: 1 1 0; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
+.queue-pager { display: flex; flex: 0 0 auto; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 9px; }
+.queue-pager[hidden] { display: none; }
+.queue-pager > button { flex: 0 0 auto; width: auto; min-height: 26px; padding: 2px 8px; font-size: var(--text-xs); }
+.queue-page-label { font-size: var(--text-xs); color: var(--text-2); font-variant-numeric: tabular-nums; }
 .queue-head { display: flex; flex: 0 0 auto; flex-wrap: nowrap; align-items: center; gap: 6px; padding: 6px 9px; min-height: 36px; }
 .queue-title { display: flex; align-items: center; gap: 5px; min-width: 0; }
 .queue-count { display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 18px; padding: 0 5px; border: 1px solid var(--border-subtle); border-radius: var(--radius-xs); color: var(--text-2); background: var(--surface-2); font: var(--text-xs) var(--mono); font-variant-numeric: tabular-nums; }

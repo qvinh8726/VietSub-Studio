@@ -157,6 +157,11 @@ def run(output: Path, quick: bool):
                     def route_api(route):
                         path = route.request.url.split(url, 1)[-1].split("?", 1)[0]
                         data = None
+                        if path == "/api/events":
+                            # This script feeds progress and queue fixtures through the polled endpoints,
+                            # so the live stream ends at once and the page uses its polling fallback.
+                            route.fulfill(status=200, content_type="text/event-stream", body="")
+                            return
                         if path == "/api/health":
                             data = {"ready_local": True, "ready_douyin": True, "ready_sources": {s: True for s in app.source_registry.DOWNLOADABLE_SOURCE_TYPES}, "checks": {"videocr": {"ok": True, "required": True, "detail": "QA fixture — no OCR process started"}}}
                         elif path == "/api/check-edge": data = {"connected": False, "browser": "Chrome"}
@@ -196,7 +201,7 @@ def run(output: Path, quick: bool):
                         else: route.fulfill(status=200, content_type="application/json", body=json.dumps(data, ensure_ascii=False))
                     page.route("**/api/**", route_api)
                     try:
-                        page.goto(url, wait_until="networkidle")
+                        page.goto(url, wait_until="load"); page.wait_for_selector("html[data-app-ready='1']", state="attached")
                         page.evaluate("document.fonts.ready")
                         page.wait_for_function("() => typeof VietSubWorkbench !== 'undefined' && document.querySelector('#source-link-tab').getAttribute('aria-selected') === 'true'")
                         # Reset any layout preference written by the preceding viewport.
@@ -406,7 +411,7 @@ def run(output: Path, quick: bool):
                             return data.workbench_layout && Object.entries(expected).every(
                                 ([key, value]) => data.workbench_layout[key] === value);
                         }""", arg=saved, polling=100, timeout=15000)
-                        page.reload(wait_until="networkidle")
+                        page.reload(wait_until="load"); page.wait_for_selector("html[data-app-ready='1']", state="attached")
                         restored = page.evaluate("JSON.parse(localStorage.getItem('vietsub.studio.workbench.v1'))")
                         assert restored == saved
                         check_layout(page, name + " reload", records)
