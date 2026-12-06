@@ -60,54 +60,126 @@ def job_disk_sizes(job):
     return host.DISK_USAGE_CACHE.get_or_compute(host.job_disk_cache_key(job), measure)
 
 
-def bulk_delete_jobs(ids, *, delete_files=False, keep_srt=True, dry_run=False):
+def _checked_delete_request(ids, delete_files, keep_srt, dry_run):
+    """The distinct job ids of a bulk-delete request; a malformed request raises ValueError."""
     if not isinstance(ids, list) or not ids or len(ids) > host.MAX_IN_MEMORY_JOBS:
         raise ValueError("ids phải là danh sách ID không rỗng trong giới hạn hàng đợi.")
     if any(not isinstance(value, str) or not value.strip() for value in ids):
         raise ValueError("ID job không hợp lệ.")
     if any(type(value) is not bool for value in (delete_files, keep_srt, dry_run)):
         raise ValueError("delete_files, keep_srt và dry_run phải là boolean.")
-    ids = list(dict.fromkeys(ids))
+    return list(dict.fromkeys(ids))
+
+
+def _deletable_jobs(ids, failures):
+    """The requested jobs that nothing is working on; the others are reported in ``failures``."""
+    jobs_by_id = {job["id"]: job for job in host.workflow_jobs}
+    selected = []
+    for job_id in ids:
+        job = jobs_by_id.get(job_id)
+        if not job:
+            failures.append({"id": job_id, "error": "Không tìm thấy job."})
+        elif (job.get("status") == "running" or job_id in {host.current_job_id, host.prefetch_job_id}
+              or host.editor_uses_job(job_id)):
+            failures.append({"id": job_id, "error": "Job đang được VietSub/Auto Edit xử lý; chưa thể xoá."})
+        else:
+            selected.append(job)
+    return selected
+
+
+def _plan_file_deletion(selected, keep_srt, protected, failures):
+    """Which files each selected job may delete: ({job id: paths}, {job id: inventory}).
+
+    ``protected`` starts as the paths other features hold and grows with every file a job
+    that stays in the queue still refers to.
+    """
+    if host.preview_lock.locked():
+        raise RuntimeError("Hãy chờ chuẩn bị preview xong trước khi xoá file.")
+    selected_ids = {job["id"] for job in selected}
+    plans, planned_items = {}, {}
+    for job in host.workflow_jobs:
+        if job["id"] not in selected_ids:
+            protected.update(storage.candidates(job, keep_srt=False))
+    for job in selected:
+        paths = set()
+        try:
+            paths = storage.candidates(job, keep_srt) - protected
+            planned_items[job["id"]] = storage.inventory(paths)
+            plans[job["id"]] = paths
+        except OSError as error:
+            protected.update(paths)
+            failures.append({"id": job["id"], "error": redaction.redact_error(error)})
+    # A failed inventory protects all its recorded assets, including SRT,
+    # from a different selected job. Healthy jobs can still be cleaned.
+    for job in selected:
+        if job["id"] not in plans:
+            protected.update(storage.video_paths(job))
+            result = job.get("result") or {}
+            protected.update(storage.canonical(result[key]) for key in ("raw_srt", "translated_srt")
+                             if isinstance(result.get(key), str) and result[key])
+    return {key: paths - protected for key, paths in plans.items()}, planned_items
+
+
+def _delete_planned_files(items):
+    """Delete the planned files: (bytes freed, per-file errors)."""
+    if not items:
+        return 0, []
+    # Fail before any unlink if durable queue state is unavailable. Records
+    # with unlink failures remain retryable; missing files are idempotent.
+    try:
+        host.persist_queue_state_locked()
+    except (OSError, UnicodeError) as error:
+        raise host.QueuePersistenceError(str(error)) from error
+    freed_bytes, file_errors = storage.delete_inventory(items)
+    host.DISK_USAGE_CACHE.clear()
+    return freed_bytes, file_errors
+
+
+def _jobs_fully_deleted(selected, plans, delete_files, file_errors, failures):
+    """Ids of the jobs whose record can go; a job with a file that would not delete is reported instead."""
+    deleted_ids = []
+    for job in selected:
+        job_id = job["id"]
+        if delete_files and job_id not in plans:
+            continue
+        errors = [redaction.redact_error(entry["error"]) for entry in file_errors if entry["path"] in plans.get(job_id, ())]
+        if errors:
+            failures.append({"id": job_id, "error": "; ".join(errors)})
+        else:
+            deleted_ids.append(job_id)
+    return deleted_ids
+
+
+def _pin_kept_inputs(selected, deleted_ids):
+    # A record-only choice also survives the next startup cache prune.
+    # Pin only app-managed inputs, never write beside external local files.
+    for job in selected:
+        if job["id"] not in deleted_ids:
+            continue
+        for path in storage.video_paths(job):
+            if (host.is_managed_local_video(path) or host.path_is_within(path, host.get_download_cache_dir())) and storage.safe_regular(path):
+                with open(path + ".vietsub-keep", "a", encoding="utf-8"):
+                    pass
+
+
+def _expire_deleted_previews(items, failed_paths):
+    # Expire previews only for paths actually removed. Record-only deletion
+    # deliberately leaves managed uploads and all other files untouched.
+    with host.preview_registry_lock:
+        for preview_id, preview in list(host.preview_registry.items()):
+            path = preview.get("source_video")
+            if path and storage.canonical(path) in items and storage.canonical(path) not in failed_paths:
+                host.preview_registry.pop(preview_id, None)
+
+def bulk_delete_jobs(ids, *, delete_files=False, keep_srt=True, dry_run=False):
+    ids = _checked_delete_request(ids, delete_files, keep_srt, dry_run)
     failures, deleted_ids, freed_bytes = [], [], 0
     with host.operation_admission_lock, host.queue_state_lock:
-        jobs_by_id = {job["id"]: job for job in host.workflow_jobs}
-        selected = []
-        for job_id in ids:
-            job = jobs_by_id.get(job_id)
-            if not job:
-                failures.append({"id": job_id, "error": "Không tìm thấy job."})
-            elif (job.get("status") == "running" or job_id in {host.current_job_id, host.prefetch_job_id}
-                  or host.editor_uses_job(job_id)):
-                failures.append({"id": job_id, "error": "Job đang được VietSub/Auto Edit xử lý; chưa thể xoá."})
-            else:
-                selected.append(job)
-        selected_ids = {job["id"] for job in selected}
+        selected = _deletable_jobs(ids, failures)
         plans, planned_items = {}, {}
         protected = host.editor_protected_paths()
         if delete_files:
-            if host.preview_lock.locked():
-                raise RuntimeError("Hãy chờ chuẩn bị preview xong trước khi xoá file.")
-            for job in host.workflow_jobs:
-                if job["id"] not in selected_ids:
-                    protected.update(storage.candidates(job, keep_srt=False))
-            for job in selected:
-                paths = set()
-                try:
-                    paths = storage.candidates(job, keep_srt) - protected
-                    planned_items[job["id"]] = storage.inventory(paths)
-                    plans[job["id"]] = paths
-                except OSError as error:
-                    protected.update(paths)
-                    failures.append({"id": job["id"], "error": redaction.redact_error(error)})
-            # A failed inventory protects all its recorded assets, including SRT,
-            # from a different selected job. Healthy jobs can still be cleaned.
-            for job in selected:
-                if job["id"] not in plans:
-                    protected.update(storage.video_paths(job))
-                    result = job.get("result") or {}
-                    protected.update(storage.canonical(result[key]) for key in ("raw_srt", "translated_srt")
-                                     if isinstance(result.get(key), str) and result[key])
-            plans = {key: paths - protected for key, paths in plans.items()}
+            plans, planned_items = _plan_file_deletion(selected, keep_srt, protected, failures)
         items = {path: info for key, inventory in planned_items.items()
                  for path, info in inventory.items() if path in plans[key]}
         estimate = storage.reclaimable_bytes(items)
@@ -115,48 +187,16 @@ def bulk_delete_jobs(ids, *, delete_files=False, keep_srt=True, dry_run=False):
             eligible = sum(not delete_files or job["id"] in plans for job in selected)
             return {"selected_count": eligible, "reclaimable_bytes": estimate,
                     "failures": failures, "deleted_ids": [], "freed_bytes": 0}
-        # Fail before any unlink if durable queue state is unavailable. Records
-        # with unlink failures remain retryable; missing files are idempotent.
-        if items:
-            try:
-                host.persist_queue_state_locked()
-            except (OSError, UnicodeError) as error:
-                raise host.QueuePersistenceError(str(error)) from error
-        file_errors = []
-        if items:
-            freed_bytes, file_errors = storage.delete_inventory(items)
-            host.DISK_USAGE_CACHE.clear()
+        freed_bytes, file_errors = _delete_planned_files(items)
         failed_paths = {entry["path"] for entry in file_errors}
-        for job in selected:
-            job_id = job["id"]
-            if delete_files and job_id not in plans:
-                continue
-            errors = [redaction.redact_error(entry["error"]) for entry in file_errors if entry["path"] in plans.get(job_id, ())]
-            if errors:
-                failures.append({"id": job_id, "error": "; ".join(errors)})
-            else:
-                deleted_ids.append(job_id)
+        deleted_ids = _jobs_fully_deleted(selected, plans, delete_files, file_errors, failures)
         if deleted_ids and not delete_files:
-            # A record-only choice also survives the next startup cache prune.
-            # Pin only app-managed inputs, never write beside external local files.
-            for job in selected:
-                if job["id"] not in deleted_ids:
-                    continue
-                for path in storage.video_paths(job):
-                    if (host.is_managed_local_video(path) or host.path_is_within(path, host.get_download_cache_dir())) and storage.safe_regular(path):
-                        with open(path + ".vietsub-keep", "a", encoding="utf-8"):
-                            pass
+            _pin_kept_inputs(selected, deleted_ids)
         if deleted_ids:
             candidate_jobs = [job for job in host.workflow_jobs if job["id"] not in deleted_ids]
             host.commit_queue_jobs_locked(candidate_jobs)
-    # Expire previews only for paths actually removed. Record-only deletion
-    # deliberately leaves managed uploads and all other files untouched.
     if delete_files:
-        with host.preview_registry_lock:
-            for preview_id, preview in list(host.preview_registry.items()):
-                path = preview.get("source_video")
-                if path and storage.canonical(path) in items and storage.canonical(path) not in failed_paths:
-                    host.preview_registry.pop(preview_id, None)
+        _expire_deleted_previews(items, failed_paths)
     return {"deleted_ids": deleted_ids, "freed_bytes": freed_bytes,
             "reclaimable_bytes": estimate, "failures": failures, "jobs": host.queue_snapshot()}
 
