@@ -55,8 +55,9 @@ class UploaderAPI:
                     log=self.ctx.log,
                     selectors_provider=lambda:self._selectors()[0],
                 )
+                # The upload jobs live in the app's job database, next to the VietSub queue.
                 queue=UploadQueue(Path(root)/'upload_queue.json',lambda job,cancel,progress,checkpoint:self._execute(root,job,cancel,progress,checkpoint),
-                                  on_finish=self._finish)
+                                  on_finish=self._finish,store_path=Path(root).parent/'jobs.sqlite3')
                 self.instances[root]=(store,browser,queue)
             return self.instances[root]
 

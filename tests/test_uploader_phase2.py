@@ -23,6 +23,7 @@ import app
 from vietsub import redaction
 from vietsub.uploader import adapters, browser, selector_store, youtube_api
 from vietsub.uploader.profiles import ProfileStore
+from vietsub.core.jobstore import JobStore
 from vietsub.uploader.queue import UploadQueue
 from tests.test_uploader_adapters import Node, Page as AdapterPage
 
@@ -376,9 +377,11 @@ class AssistedUploadAndTelemetryTests(unittest.TestCase):
         self.assertEqual(calls, ["p1", "p2"])
 
         # Restart with awaiting_user_submit persisted -> transitions immediately to uncertain + commit_attempted=True
-        raw = json.loads(queue_path.read_text(encoding="utf-8"))
-        raw["jobs"][1].update(status="awaiting_user_submit", commit_attempted=False, awaiting_deadline=9999999999.0)
-        queue_path.write_text(json.dumps(raw), encoding="utf-8")
+        with JobStore(queue_path.with_suffix(".sqlite3")) as store:
+            record = store.get_job("upload", jobs[1]["id"])
+            store.save_job("upload", record.id, "awaiting_user_submit", {
+                **record.payload, "status": "awaiting_user_submit", "commit_attempted": False,
+                "awaiting_deadline": 9999999999.0})
         reloaded = UploadQueue(queue_path, lambda *a: None)
         recovered = reloaded.get(jobs[1]["id"])
         self.assertEqual(recovered["status"], "uncertain")

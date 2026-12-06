@@ -22,6 +22,7 @@ from vietsub import manifest
 from vietsub.editor.tts import TTSService
 from vietsub.sources import web, ytdlp_source
 from vietsub.uploader import adapters, browser as uploader_browser
+from vietsub.core.jobstore import JobStore
 from vietsub.uploader.queue import UploadQueue
 
 
@@ -362,8 +363,9 @@ class M05QueueStartupCleanupAndRetryTests(unittest.TestCase):
             queue = UploadQueue(qpath, lambda *args: {"status": "draft"})
             try:
                 # Interrupted running job persisted to disk and orphan snapshot directory deleted.
-                persisted = json.loads(qpath.read_text(encoding="utf-8"))
-                self.assertEqual(persisted["jobs"][0]["status"], "error")
+                with JobStore(qpath.with_suffix(".sqlite3")) as store:
+                    self.assertEqual(store.get_job("upload", active_id).status, "error")
+                self.assertFalse(qpath.exists(), "the v2.1 JSON queue was imported and set aside")
                 self.assertFalse((snapshots / f"{orphan_id}-stale").exists())
                 # Also sweep active_id dir since status is no longer ACTIVE after interrupt.
                 self.assertFalse((snapshots / f"{active_id}-keep").exists())
