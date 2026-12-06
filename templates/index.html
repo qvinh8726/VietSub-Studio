@@ -209,6 +209,31 @@
                             <label class="queue-pipeline-check" for="queue-auto-publish" title="Tự động xếp hàng Publish Hub sau khi Auto Edit xong"><input id="queue-auto-publish" type="checkbox" aria-label="Tự động xếp hàng Publish" disabled><span>Tự đăng</span></label>
                         </div>
                     </div>
+                    <div id="queue-filter-bar" class="queue-filter-bar" role="search" aria-label="Tìm và lọc hàng đợi" hidden>
+                        <input id="queue-search" class="text-input" type="search" maxlength="200" autocomplete="off" spellcheck="false" placeholder="Tìm theo tên, ID video hoặc link" aria-label="Tìm job theo tên, ID video hoặc link">
+                        <div class="queue-filter-row">
+                            <select id="queue-filter-status" class="select-input" aria-label="Lọc theo trạng thái">
+                                <option value="">Mọi trạng thái</option>
+                                <option value="queued">Đang chờ</option>
+                                <option value="running">Đang chạy</option>
+                                <option value="success">Hoàn tất</option>
+                                <option value="error">Lỗi</option>
+                                <option value="cancelled">Đã huỷ</option>
+                            </select>
+                            <select id="queue-filter-source" class="select-input" aria-label="Lọc theo loại job (nguồn video)">
+                                <option value="">Mọi loại job</option>
+                                <option value="local">Video trên máy</option>
+                                <option value="douyin">Douyin</option>
+                                <option value="tiktok">TikTok</option>
+                                <option value="youtube">YouTube</option>
+                                <option value="bilibili">Bilibili</option>
+                                <option value="xiaohongshu">Xiaohongshu</option>
+                                <option value="kuaishou">Kuaishou</option>
+                            </select>
+                            <button id="queue-filter-clear" class="btn-ghost" type="button" hidden>Xoá lọc</button>
+                        </div>
+                        <span id="queue-filter-status-text" class="editor-sr-only" role="status" aria-live="polite"></span>
+                    </div>
                     <div class="queue-bulk-tools" aria-label="Chọn và dọn hàng đợi, lịch sử">
                         <div class="queue-selection-shortcuts">
                             <label class="queue-select-all"><input id="queue-select-all" type="checkbox">Tất cả</label>

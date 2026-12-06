@@ -22,6 +22,13 @@
         let queueTotal = 0;
         let queueCounts = {};
         let queuedSourceTypes = [];
+        // Search and filters run on the server: queueJobs only ever holds the matching jobs of the current page.
+        const queueFilter = {text: '', status: '', source: ''};
+        let queueMatched = 0;
+        let queueSourceCounts = {};
+        let queueRunningJobId = '';
+        let queueReloadPending = false;
+        let queueSearchTimer = null;
         // Live updates arrive over /api/events; polling is only the fallback while that stream is down.
         let eventStreamActive = false;
         let eventStreamRetryTimer = null;
@@ -754,7 +761,8 @@
                 ++queueEpoch; queueRevision = -1;
                 const deleted = new Set(data.deleted_ids || []);
                 for (const id of deleted) selectedQueueIds.delete(id);
-                queueJobs = Array.isArray(data.jobs) ? data.jobs : queueJobs.filter(job => !deleted.has(job.id));
+                // The reply lists the whole queue; this view holds one filtered page, which loadQueue fetches again below.
+                queueJobs = queueJobs.filter(job => !deleted.has(job.id));
                 lastQueueSignature = JSON.stringify(queueJobs);
                 if (deleted.size) hideResult();
                 const failures = data.failures || [];
@@ -910,7 +918,9 @@
                 if (!queueJobs.some(job => job.id === id && job.status !== 'running')) selectedQueueIds.delete(id);
             }
             refreshBulkEstimate();
-            byId('queue-count').textContent = queueTotal;
+            const filtering = queueFilterActive();
+            byId('queue-count').textContent = filtering ? `${queueMatched}/${queueTotal}` : queueTotal;
+            renderQueueFilter();
             const queuedCount = queueCounts.queued || 0;
             const running = (queueCounts.running || 0) > 0;
             const queueReady = queuedSourceTypes.every(sourceReady);
@@ -918,17 +928,18 @@
             byId('start-queue-btn').disabled = !queuedCount || running || !queueReady || batchImportBusy || bulkDeleteBusy;
             byId('start-queue-btn').textContent = running ? 'Đang chạy tuần tự…' : !queueReady ? 'Thiếu thành phần bắt buộc' : `Chạy hàng đợi${queuedCount ? ` (${queuedCount})` : ''}`;
             const cancelButton = byId('cancel-btn');
-            const runningJob = queueJobs.find(job => job.status === 'running');
-            cancelButton.hidden = !runningJob;
+            // The running job can be filtered out or on another page; the whole-queue counts still know it runs.
+            const runningJobId = queueJobs.find(job => job.status === 'running')?.id || queueRunningJobId;
+            cancelButton.hidden = !runningJobId && !(queueCounts.running > 0);
             // "Đang huỷ…" only belongs to the job that was cancelled; the next job gets a usable button.
-            if (!runningJob || runningJob.id !== cancellingJobId) {
+            if (!runningJobId || runningJobId !== cancellingJobId) {
                 cancellingJobId = '';
                 cancelButton.disabled = false;
                 cancelButton.textContent = 'Huỷ job';
             }
             queueHandoffViews = []; refreshHandoffViews();
             if (!queueJobs.length) {
-                list.innerHTML = '<div class="queue-empty"><span class="queue-empty-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="5" y="4" width="14" height="16" rx="2"/><path d="M9 9h6m-6 4h6m-6 4h3"/></svg></span><strong>Hàng đợi đang trống</strong><span>Chuẩn bị preview đầu tiên để bắt đầu.</span></div>';
+                list.replaceChildren(filtering ? queueNoMatch() : queueEmptyState());
                 return;
             }
             const active = document.activeElement;
@@ -954,7 +965,7 @@
                 const info = document.createElement('div'); info.style.minWidth = '0';
                 const sourceLabel = sourceLabels[job.source_type] || 'Douyin';
                 const sourceMeta = job.source_type === 'local' ? 'VIDEO TRÊN MÁY' : `${sourceLabel.toUpperCase()} · ID ${job.video_id || 'đang chờ giải mã'}`;
-                const queueIndex = document.createElement('div'); queueIndex.className = 'queue-index'; queueIndex.textContent = `JOB ${String(queuePage * QUEUE_PAGE_SIZE + index + 1).padStart(2,'0')}`;
+                const queueIndex = document.createElement('div'); queueIndex.className = 'queue-index'; queueIndex.textContent = `JOB ${String(job.position || queuePage * QUEUE_PAGE_SIZE + index + 1).padStart(2,'0')}`;
                 const queueName = document.createElement('div'); queueName.className = 'queue-name'; queueName.textContent = job.project_name || job.video_title || (job.source_type === 'local' ? 'Video trên máy' : `Tên tự động từ ${sourceLabel}`); queueName.title = queueName.textContent;
                 const queueId = document.createElement('div'); queueId.className = 'queue-id'; queueId.textContent = `${sourceMeta} · ${String(job.ocr_lang || '').toUpperCase()}`;
                 info.append(queueIndex, queueName, queueId);
@@ -993,12 +1004,93 @@
             }
         }
 
-        function queuePageCount() { return Math.max(1, Math.ceil(queueTotal / QUEUE_PAGE_SIZE)); }
+        function queueEmptyState() {
+            const box = document.createElement('div'); box.className = 'queue-empty';
+            const icon = document.createElement('span'); icon.className = 'queue-empty-icon'; icon.setAttribute('aria-hidden', 'true');
+            icon.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="5" y="4" width="14" height="16" rx="2"/><path d="M9 9h6m-6 4h6m-6 4h3"/></svg>';
+            const title = document.createElement('strong'); title.textContent = 'Hàng đợi đang trống';
+            const hint = document.createElement('span'); hint.textContent = 'Chuẩn bị preview đầu tiên để bắt đầu.';
+            box.append(icon, title, hint);
+            return box;
+        }
+
+        function queueNoMatch() {
+            const box = document.createElement('div'); box.className = 'queue-empty queue-no-match';
+            const title = document.createElement('strong'); title.textContent = 'Không có job nào khớp bộ lọc';
+            const hint = document.createElement('span'); hint.textContent = 'Thử từ khoá khác hoặc bỏ bớt điều kiện lọc.';
+            const clear = document.createElement('button'); clear.type = 'button'; clear.className = 'btn-ghost'; clear.textContent = 'Xoá bộ lọc';
+            clear.onclick = clearQueueFilter;
+            box.append(title, hint, clear);
+            return box;
+        }
+
+        function queueFilterActive() { return Boolean(queueFilter.text || queueFilter.status || queueFilter.source); }
+
+        function queueQuery() {
+            let query = `offset=${queuePage * QUEUE_PAGE_SIZE}&limit=${QUEUE_PAGE_SIZE}`;
+            if (queueFilter.text) query += `&q=${encodeURIComponent(queueFilter.text)}`;
+            if (queueFilter.status) query += `&status=${encodeURIComponent(queueFilter.status)}`;
+            if (queueFilter.source) query += `&source=${encodeURIComponent(queueFilter.source)}`;
+            return query;
+        }
+
+        function renderQueueFilter() {
+            const active = queueFilterActive();
+            byId('queue-filter-bar').hidden = !queueTotal && !active;
+            byId('queue-filter-clear').hidden = !active;
+            for (const option of byId('queue-filter-status').options) {
+                if (option.value) option.textContent = `${statusLabels[option.value] || option.value} (${queueCounts[option.value] || 0})`;
+            }
+            for (const option of byId('queue-filter-source').options) {
+                if (option.value) option.textContent = `${sourceLabels[option.value] || option.value} (${queueSourceCounts[option.value] || 0})`;
+            }
+            byId('queue-filter-status-text').textContent = active ? `${queueMatched}/${queueTotal} job khớp bộ lọc` : '';
+        }
+
+        // Like a page change, a filter change drops the selection: a job that is not shown is never deleted.
+        function setQueueFilter(changes) {
+            const next = {...queueFilter, ...changes};
+            next.text = String(next.text || '').trim();
+            if (next.text === queueFilter.text && next.status === queueFilter.status && next.source === queueFilter.source) return Promise.resolve();
+            Object.assign(queueFilter, next);
+            queuePage = 0; queueRevision = -1; selectedQueueIds.clear();
+            renderQueueFilter();
+            return loadQueue();
+        }
+
+        function clearQueueFilter() {
+            clearTimeout(queueSearchTimer);
+            byId('queue-search').value = ''; byId('queue-filter-status').value = ''; byId('queue-filter-source').value = '';
+            byId('queue-search').focus();
+            return setQueueFilter({text: '', status: '', source: ''});
+        }
+
+        function wireQueueFilter() {
+            const search = byId('queue-search');
+            search.addEventListener('input', () => {
+                clearTimeout(queueSearchTimer);
+                queueSearchTimer = setTimeout(() => setQueueFilter({text: search.value}), 250);
+            });
+            search.addEventListener('keydown', event => {
+                if (event.key !== 'Enter' && event.key !== 'Escape') return;
+                if (event.key === 'Escape') { if (!search.value) return; search.value = ''; }
+                event.preventDefault?.();
+                clearTimeout(queueSearchTimer);
+                return setQueueFilter({text: search.value});
+            });
+            byId('queue-filter-status').addEventListener('change', () => setQueueFilter({status: byId('queue-filter-status').value}));
+            byId('queue-filter-source').addEventListener('change', () => setQueueFilter({source: byId('queue-filter-source').value}));
+            byId('queue-filter-clear').onclick = clearQueueFilter;
+        }
+
+        function queuePageCount() { return Math.max(1, Math.ceil(queueMatched / QUEUE_PAGE_SIZE)); }
 
         function renderQueuePager() {
             const pages = queuePageCount();
             byId('queue-pager').hidden = pages <= 1;
-            byId('queue-page-label').textContent = `Trang ${queuePage + 1}/${pages} · ${queueTotal} job`;
+            byId('queue-page-label').textContent = queueFilterActive()
+                ? `Trang ${queuePage + 1}/${pages} · ${queueMatched}/${queueTotal} job`
+                : `Trang ${queuePage + 1}/${pages} · ${queueTotal} job`;
             byId('queue-page-prev').disabled = queuePage <= 0 || bulkDeleteBusy;
             byId('queue-page-next').disabled = queuePage >= pages - 1 || bulkDeleteBusy;
         }
@@ -1027,27 +1119,34 @@
         }
 
         async function loadQueue() {
-            if (queueLoadInFlight) return;
-            queueLoadInFlight = true;
-            const epoch = queueEpoch;
+            // One request at a time; a call that arrives meanwhile asks again once the current one is back.
+            if (queueLoadInFlight) { queueReloadPending = true; return; }
+            queueLoadInFlight = true; queueReloadPending = false;
+            const epoch = queueEpoch, query = queueQuery();
             byId('queue-list').setAttribute('aria-busy', 'true');
             try {
                 // Handle each response on its own, so a failed progress poll never drops a good queue update.
                 // While the event stream is up, progress arrives there and is not polled.
                 const [queueResult, progressResult] = await Promise.allSettled([
-                    fetchJson(`/api/queue?revision=${queueRevision}&offset=${queuePage * QUEUE_PAGE_SIZE}&limit=${QUEUE_PAGE_SIZE}`),
+                    fetchJson(`/api/queue?revision=${queueRevision}&${query}`),
                     eventStreamActive ? Promise.resolve() : pollProgress(),
                 ]);
                 if (queueResult.status === 'fulfilled') {
                     if (epoch !== queueEpoch) return;
+                    // The page or the filter changed while this request was out: its jobs belong to another view.
+                    if (query !== queueQuery()) { queueReloadPending = true; return; }
                     const data = queueResult.value;
                     queueRevision = Number.isInteger(data.revision) ? data.revision : queueRevision;
-                    const totalsChanged = Number.isInteger(data.total) && (data.total !== queueTotal
-                        || JSON.stringify(data.counts || {}) !== JSON.stringify(queueCounts));
+                    const matched = Number.isInteger(data.matched) ? data.matched : data.total;
+                    const totalsChanged = Number.isInteger(data.total) && (data.total !== queueTotal || matched !== queueMatched
+                        || JSON.stringify(data.counts || {}) !== JSON.stringify(queueCounts)
+                        || JSON.stringify(data.source_counts || {}) !== JSON.stringify(queueSourceCounts));
                     if (Number.isInteger(data.total)) {
-                        queueTotal = data.total; queueCounts = data.counts || {};
+                        queueTotal = data.total; queueMatched = matched; queueCounts = data.counts || {};
+                        queueSourceCounts = data.source_counts || {};
                         queuedSourceTypes = Array.isArray(data.queued_sources) ? data.queued_sources : [];
                     }
+                    if (typeof data.current_job_id === 'string') queueRunningJobId = data.current_job_id;
                     if (queuePage > 0 && queuePage > queuePageCount() - 1) {
                         // The page emptied (jobs were deleted): show the last page that still has jobs.
                         queuePage = queuePageCount() - 1; queueRevision = -1; queueLoadInFlight = false;
@@ -1063,7 +1162,10 @@
                 }
                 if (progressResult.status === 'rejected') console.warn(progressResult.reason);
             }
-            finally { queueLoadInFlight = false; byId('queue-list').setAttribute('aria-busy', 'false'); }
+            finally {
+                queueLoadInFlight = false; byId('queue-list').setAttribute('aria-busy', 'false');
+                if (queueReloadPending) { queueReloadPending = false; loadQueue(); }
+            }
         }
 
         function scheduleQueuePolling() {
@@ -1159,7 +1261,7 @@
 
         async function cancelJob() {
             const button = byId('cancel-btn'); button.disabled = true; button.textContent = 'Đang huỷ…';
-            cancellingJobId = queueJobs.find(job => job.status === 'running')?.id || '';
+            cancellingJobId = queueJobs.find(job => job.status === 'running')?.id || queueRunningJobId || '';
             try { await fetchJson('/api/cancel', {method:'POST'}); showToast('Đã gửi yêu cầu huỷ job hiện tại.'); }
             catch (error) { cancellingJobId = ''; button.disabled = false; button.textContent = 'Huỷ job'; showToast(error.message, 'error'); }
         }
@@ -2296,6 +2398,7 @@
             scheduleQueuePolling(); startEventStream(); setInterval(checkEdge, 5000);
             byId('queue-page-prev').onclick = () => showQueuePage(queuePage - 1);
             byId('queue-page-next').onclick = () => showQueuePage(queuePage + 1);
+            wireQueueFilter();
         }
 
         window.addEventListener('load', () => {

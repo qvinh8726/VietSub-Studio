@@ -63,6 +63,56 @@ class QueuePagingTests(unittest.TestCase):
                 self.assertEqual(self.client.get(f"/api/queue?{query}").status_code, 400)
 
 
+class QueueFilterTests(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch.dict(app.app.config, TESTING=True))
+        jobs = [
+            job(1, "queued", project_name="Tiên Hiệp tập 1"),
+            job(2, "error", project_name="Đấu La Đại Lục", source_type="youtube"),
+            job(3, "success", project_name="Tiên hiệp tập 2", source_type="local", video_id=""),
+            job(4, "cancelled", project_name="", video_title="Kiếm Lai 12"),
+            job(5, "success", project_name="Phàm Nhân Tu Tiên", source_type="youtube"),
+        ]
+        self.enterContext(patch.object(app, "workflow_jobs", jobs))
+        self.enterContext(patch.object(app, "queue_revision", 9))
+        self.client = app.app.test_client()
+
+    def page(self, query):
+        response = self.client.get(f"/api/queue?{query}")
+        self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
+        data = response.get_json()
+        return [item["id"] for item in data["jobs"] or []], data
+
+    def test_search_ignores_case_and_vietnamese_accents_and_needs_every_word(self):
+        ids, data = self.page("q=tien%20hiep")
+        self.assertEqual(ids, ["job-1", "job-3"], "Phàm Nhân Tu Tiên has 'tien' but not 'hiep'")
+        self.assertEqual([item["position"] for item in data["jobs"]], [1, 3], "a job keeps its number in the whole queue")
+        self.assertEqual((data["matched"], data["total"]), (2, 5))
+        self.assertEqual(self.page("q=dau%20LA")[0], ["job-2"])
+        self.assertEqual(self.page("q=ki%E1%BA%BEm%20lai")[0], ["job-4"], "the video title is searched when there is no name")
+        self.assertEqual(self.page("q=douyin.com/video/2")[0], ["job-2"], "the link is searched")
+        self.assertEqual(self.page("q=%20%20")[1]["matched"], 5, "blank search text is no filter")
+
+    def test_status_and_type_filters_combine_with_search_and_paging(self):
+        self.assertEqual(self.page("status=success&source=youtube")[0], ["job-5"])
+        ids, data = self.page("status=success,error&offset=1&limit=1")
+        self.assertEqual(ids, ["job-3"], "offset and limit apply to the matching jobs")
+        self.assertEqual(data["matched"], 3)
+        self.assertEqual(self.page("q=tien&source=local")[0], ["job-3"])
+        self.assertEqual(data["counts"], {"queued": 1, "error": 1, "success": 2, "cancelled": 1}, "counts describe the whole queue")
+        self.assertEqual(data["source_counts"], {"douyin": 2, "youtube": 2, "local": 1})
+
+    def test_an_up_to_date_client_still_gets_the_filtered_totals(self):
+        data = self.page("revision=9&status=success")[1]
+        self.assertIsNone(data["jobs"])
+        self.assertEqual((data["matched"], data["total"]), (2, 5))
+
+    def test_unknown_filter_values_are_rejected(self):
+        for query in ("status=done", "status=queued,bogus", "source=vimeo", "q=" + "x" * 201):
+            with self.subTest(query=query[:24]):
+                self.assertEqual(self.client.get(f"/api/queue?{query}").status_code, 400)
+
+
 class EventStreamTests(unittest.TestCase):
     def setUp(self):
         self.enterContext(patch.dict(app.app.config, TESTING=True))

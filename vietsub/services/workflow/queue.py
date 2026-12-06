@@ -9,6 +9,7 @@ import uuid
 
 from vietsub import channel_presets, redaction, storage
 from vietsub.core import jobstore
+from vietsub.core import queue_filter as queue_filters
 from vietsub.core.context import HOST as host
 from vietsub.sources import local as local_source
 
@@ -617,20 +618,34 @@ def queue_paging(arguments):
     return whole("offset", 0, 0, 10 ** 9), whole("limit", None, 1, MAX_PAGE_SIZE)
 
 
-def queue_page(offset=0, limit=None):
-    """One page of the queue for the UI, with what its controls need to know about the whole queue."""
+def queue_filter(arguments):
+    """The search and filters asked for by a request (q, status, source). Raises ValueError."""
+    return queue_filters.parse(arguments, {"local", *host.DOWNLOAD_SOURCE_TYPES})
+
+
+def queue_page(offset=0, limit=None, wanted=None):
+    """One page of the jobs that match wanted (every job without it), with what the controls need
+    to know about the whole queue: total and counts never depend on the filter; matched does."""
     # Copy under the lock, then serialize outside it so file checks never block the queue worker.
     with host.queue_state_lock:
         jobs = host.workflow_jobs
-        counts = {}
+        counts, source_counts = {}, {}
         for job in jobs:
             counts[job["status"]] = counts.get(job["status"], 0) + 1
+            source = job.get("source_type", "douyin")
+            source_counts[source] = source_counts.get(source, 0) + 1
         queued_sources = sorted({job.get("source_type", "douyin") for job in jobs if job["status"] == "queued"})
         total = len(jobs)
-        selected = jobs[offset:] if limit is None else jobs[offset:offset + limit]
-        page = [{**job, "result": dict(job.get("result") or {})} for job in selected]
-    return {"jobs": [host.serialize_job(job) for job in page], "total": total, "offset": offset, "limit": limit,
-            "counts": counts, "queued_sources": queued_sources}
+        # Positions in the whole queue, so a job keeps its number whatever the filter and page.
+        if wanted is not None and wanted.active:
+            positions = [index for index, job in enumerate(jobs) if wanted.matches(job)]
+        else:
+            positions = range(total)
+        chosen = positions[offset:] if limit is None else positions[offset:offset + limit]
+        page = [(index + 1, {**jobs[index], "result": dict(jobs[index].get("result") or {})}) for index in chosen]
+    return {"jobs": [{**host.serialize_job(job), "position": position} for position, job in page], "total": total,
+            "matched": len(positions), "offset": offset, "limit": limit, "counts": counts,
+            "source_counts": source_counts, "queued_sources": queued_sources}
 
 
 def enqueue_workflow(

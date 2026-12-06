@@ -405,6 +405,15 @@ input[type="checkbox"][role="switch"]:focus-visible { outline: 2px solid var(--a
 .queue-pipeline-check input:disabled + span { opacity: 0.48; cursor: not-allowed; }
 .queue-pipeline-badge { margin-top: 5px; padding: 2px 6px; border-radius: var(--radius-xs); background: var(--accent-soft); border: 1px solid var(--accent-border); color: var(--text-1); font: var(--text-xs)/1.35 var(--mono); overflow-wrap: anywhere; }
 
+/* Queue search and filters: the server narrows the list, so the bar stays when nothing matches */
+.queue-filter-bar { display: grid; flex: 0 0 auto; gap: 4px; padding: 5px 8px; border-bottom: 1px solid var(--border-subtle); background: var(--surface-1); }
+.queue-filter-bar[hidden] { display: none; }
+.queue-filter-bar :is(.text-input, .select-input) { height: 26px; padding: 0 7px; font-size: var(--text-xs); }
+.queue-filter-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: 4px; align-items: center; }
+.queue-filter-row .btn-ghost { min-height: 26px; padding: 2px 7px; font-size: var(--text-xs); white-space: nowrap; }
+.queue-filter-row .btn-ghost[hidden] { display: none; }
+.queue-no-match .btn-ghost { margin-top: 4px; min-height: 26px; padding: 2px 8px; font-size: var(--text-xs); }
+
 /* Compact bulk tools */
 /* Selection and cleanup tools are noise until the queue has jobs */
 .queue-card:has(.queue-list > .queue-empty) :is(.queue-selection-shortcuts, .queue-selection-summary, #clear-finished-btn) { display: none; }
