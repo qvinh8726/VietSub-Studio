@@ -10,7 +10,8 @@ from flask import Blueprint, Response, jsonify, request, send_file
 
 from vietsub import manifest as project_manifest
 from vietsub import storage
-from vietsub.api.schema import Body, Field, accepts
+from vietsub.api.accepts import accepts
+from vietsub.api.schema import Body, Field
 from vietsub.core.context import HOST as host
 
 bp = Blueprint("vietsub", __name__)

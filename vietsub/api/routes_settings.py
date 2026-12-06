@@ -8,7 +8,8 @@ from flask import Blueprint, jsonify, request
 from vietsub import channel_presets
 from vietsub import glossary as translation_glossary
 from vietsub import manifest as project_manifest
-from vietsub.api.schema import Body, Field, accepts
+from vietsub.api.accepts import accepts
+from vietsub.api.schema import Body, Field
 from vietsub.core import fsio
 from vietsub.core.context import HOST as host
 from vietsub.sources import browser as browser_source

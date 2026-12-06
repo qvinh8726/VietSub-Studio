@@ -2,7 +2,7 @@
 
 The document lists every ``/api/`` path with its methods, path parameters and the
 token header. A request body is described where the route declares one
-(``vietsub.api.schema.accepts``); response bodies are not described.
+(``vietsub.api.accepts.accepts``); response bodies are not described.
 """
 from __future__ import annotations
 

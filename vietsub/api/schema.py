@@ -1,19 +1,17 @@
 """Declared shapes of JSON request bodies.
 
-A route says which fields its body may carry and of which JSON type. ``accepts`` checks
-that before the route runs and answers 400 with the field's name, and the OpenAPI
-document shows the same shape. Rules that depend on the app's state or on several fields
-stay in the route: this layer only knows types, choices and lengths.
+A route says which fields its body may carry and of which JSON type.
+``vietsub.api.accepts.accepts`` checks that before the route runs and answers 400 with
+the field's name, and the OpenAPI document shows the same shape. Rules that depend on the
+app's state or on several fields stay in the route: this layer only knows types, choices
+and lengths. This module has no dependency on Flask.
 """
 from __future__ import annotations
 
-import functools
 import math
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any, NamedTuple, TypeVar, cast
-
-from flask import jsonify, request
+from typing import Any, NamedTuple, cast
 
 _KINDS: Mapping[str, tuple[str, str]] = {
     # kind -> (how the error message names it, how an array names its elements)
@@ -21,7 +19,6 @@ _KINDS: Mapping[str, tuple[str, str]] = {
     "integer": ("số nguyên", "số nguyên"), "number": ("số", "số"),
     "object": ("đối tượng JSON", "đối tượng JSON"), "array": ("danh sách", "danh sách"), "any": ("", ""),
 }
-View = TypeVar("View", bound=Callable[..., Any])
 
 
 def _is(kind: str, value: object) -> bool:
@@ -122,31 +119,6 @@ class Body:
         if self.closed:
             result["additionalProperties"] = False
         return result
-
-
-def accepts(body: Body, *, methods: tuple[str, ...] = ("POST",)) -> Callable[[View], View]:
-    """Check the JSON object body of a route against ``body`` for the given methods.
-
-    A body that is not a JSON object is left to the route, which already answers that
-    case in its own words.
-    """
-    def decorate(view: View) -> View:
-        @functools.wraps(view)
-        def checked(*args: Any, **kwargs: Any) -> Any:
-            if request.method in methods:
-                data: object = request.get_json(silent=True)
-                if isinstance(data, dict):
-                    problem = body.problem(cast("dict[str, object]", data))
-                    if problem is not None:
-                        # A route with its own sentence keeps its old answer exactly; the others name the field.
-                        answer = {"error": problem.message} if body.message else {"error": problem.message,
-                                                                                    "field": problem.field}
-                        return jsonify(answer), 400
-            return view(*args, **kwargs)
-
-        checked.__request_bodies__ = dict.fromkeys(methods, body)  # type: ignore[attr-defined]
-        return cast("View", checked)
-    return decorate
 
 
 def body_of(view: object, method: str) -> Body | None:

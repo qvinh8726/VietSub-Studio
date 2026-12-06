@@ -13,8 +13,9 @@ from flask import Blueprint, jsonify, render_template, request, send_from_direct
 
 from vietsub import manifest as project_manifest
 from vietsub import redaction
+from vietsub.api.accepts import accepts
 from vietsub.api.openapi import build_document as build_openapi_document
-from vietsub.api.schema import Body, Field, accepts
+from vietsub.api.schema import Body, Field
 from vietsub.core.context import HOST as host
 from vietsub.services import diagnostics as diagnostics_service
 from vietsub.sources import registry as source_registry
