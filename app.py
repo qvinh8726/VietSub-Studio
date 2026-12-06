@@ -5,7 +5,6 @@ import copy
 import time
 import uuid
 import sqlite3
-import ast
 import shutil
 import subprocess
 import unicodedata
@@ -13,28 +12,45 @@ import urllib.error
 import urllib.request
 import json
 import math
-import base64
 import http.client
 import webbrowser
 import hashlib
 import hmac
 import secrets
 import tempfile
-import zipfile
-from collections import deque
-from queue import Empty, Full, Queue
+from queue import Empty, Full
 from threading import Event, Lock, Thread, current_thread, local
 from urllib.parse import parse_qs, urlparse
-from flask import Flask, render_template, request, jsonify, send_file, send_from_directory
+from flask import Flask, request, jsonify
 from werkzeug.exceptions import HTTPException, InternalServerError
 from werkzeug.serving import make_server
 
 from vietsub import storage, publish, redaction
-from vietsub import channel_presets
 from vietsub import glossary as translation_glossary
 from vietsub import manifest as project_manifest
 from vietsub import srt_utils
 from vietsub import updater as app_updater
+from vietsub.api import routes_settings, routes_system, routes_vietsub
+from vietsub.core import fsio
+from vietsub.core.cache import TtlCache
+from vietsub.services.ocr import videocr as ocr_videocr
+from vietsub.services.ocr import runner as ocr_runner
+from vietsub.services.translate import api_client as translate_api_client
+from vietsub.services.translate import api_translate as translate_api
+from vietsub.services.translate import gemini as translate_gemini
+from vietsub.services.workflow import events as workflow_events
+from vietsub.services.workflow import pipeline as workflow_pipeline
+from vietsub.services.workflow import progress as workflow_progress
+from vietsub.services.workflow import queue as workflow_queue
+from vietsub.services.workflow import runner as workflow_runner
+from vietsub.services.workflow import worker as workflow_worker
+from vietsub.services.translate import prompts as translate_prompts
+from vietsub.services.translate import chunking as translate_chunking
+from vietsub.services.translate import validation as translate_validation
+from vietsub.core.context import HOST, LateBoundContext
+from vietsub.core.events import ChangeSignal
+from vietsub.core.jobstore import JobStore
+from vietsub.desktop import secrets as desktop_secrets
 from vietsub.sources import browser as browser_source
 from vietsub.sources import browser_capture
 from vietsub.sources import cookies as cookie_utils
@@ -46,6 +62,10 @@ from vietsub.sources import sessions as session_sites
 from vietsub.sources import web as web_source
 from vietsub.sources import ytdlp_source
 from vietsub.sources.base import DownloadCancelledError, SourceError, url_host
+
+# Routes and orchestration that moved into vietsub/api and vietsub/services reach this
+# module's functions and state through HOST, resolved at call time.
+HOST.bind(globals())
 
 SOURCE_DIR = os.path.dirname(os.path.abspath(__file__))
 RESOURCE_DIR = getattr(sys, "_MEIPASS", SOURCE_DIR)
@@ -123,20 +143,19 @@ LOG_PATH = os.path.join(CONFIG_DIR, "vietsub-studio.log")
 DOWNLOAD_DIR_OVERRIDE = os.environ.get("VIETSUB_STUDIO_DOWNLOAD_DIR", "").strip()
 DOWNLOAD_CACHE_DIRNAME = ".vietsub-downloads"
 
-SUPPORTED_OCR_LANGS = {"ch", "en", "ja", "ko", "vi"}
-SUPPORTED_OCR_MODEL_MODES = {"auto", "fast", "accurate"}
-MAX_OCR_FRAMES_TO_SKIP = 10
+SUPPORTED_OCR_LANGS = ocr_videocr.SUPPORTED_OCR_LANGS
+SUPPORTED_OCR_MODEL_MODES = ocr_videocr.SUPPORTED_OCR_MODEL_MODES
+MAX_OCR_FRAMES_TO_SKIP = ocr_videocr.MAX_OCR_FRAMES_TO_SKIP
 VIDEOCR_CHUNK_SECONDS = 10 * 60
 VIDEOCR_CHUNK_THRESHOLD_SECONDS = 45 * 60
-# Minimum wall-clock limit for one VideOCR process; longer spans get more time.
-VIDEOCR_PROCESS_TIMEOUT_SECONDS = 30 * 60
-VIDEOCR_UNKNOWN_SPAN_TIMEOUT_SECONDS = 4 * 60 * 60
+VIDEOCR_PROCESS_TIMEOUT_SECONDS = ocr_videocr.VIDEOCR_PROCESS_TIMEOUT_SECONDS
+VIDEOCR_UNKNOWN_SPAN_TIMEOUT_SECONDS = ocr_videocr.VIDEOCR_UNKNOWN_SPAN_TIMEOUT_SECONDS
 VIDEOCR_TRANSCODE_TIMEOUT_SECONDS = 15 * 60
 PROCESS_FAILURE_TAIL_LINES = 20
-TRANSLATION_CHUNK_THRESHOLD_SECONDS = 45 * 60
-TRANSLATION_CHUNK_TARGET_SECONDS = 30 * 60
-TRANSLATION_CHUNK_MAX_BLOCKS = 400
-TRANSLATION_CHUNK_MAX_CHARS = 24_000
+TRANSLATION_CHUNK_THRESHOLD_SECONDS = translate_chunking.TRANSLATION_CHUNK_THRESHOLD_SECONDS
+TRANSLATION_CHUNK_TARGET_SECONDS = translate_chunking.TRANSLATION_CHUNK_TARGET_SECONDS
+TRANSLATION_CHUNK_MAX_BLOCKS = translate_chunking.TRANSLATION_CHUNK_MAX_BLOCKS
+TRANSLATION_CHUNK_MAX_CHARS = translate_chunking.TRANSLATION_CHUNK_MAX_CHARS
 # Socket timeout for each read; the whole request also has an overall deadline.
 TRANSLATION_API_TIMEOUT_SECONDS = 180
 TRANSLATION_API_REQUEST_DEADLINE_SECONDS = 30 * 60
@@ -144,7 +163,7 @@ TRANSLATION_API_MAX_ATTEMPTS = 3
 TRANSLATION_API_RETRY_DELAYS = (2, 4, 8)
 TRANSLATION_API_MAX_RETRY_AFTER_SECONDS = 120
 TRANSLATION_API_MAX_RESPONSE_BYTES = 16 * 1024 * 1024
-MAX_TRANSLATION_INSTRUCTIONS_CHARS = 16_000
+MAX_TRANSLATION_INSTRUCTIONS_CHARS = translate_prompts.MAX_TRANSLATION_INSTRUCTIONS_CHARS
 TRANSLATION_PROMPT_VERSION = "vi-v5-source-language"
 SUPPORTED_TRANSLATION_PROVIDERS = {"notebook", "deepseek", "openrouter", "custom"}
 TRANSLATION_PROVIDER_PRESETS = {
@@ -284,8 +303,19 @@ queue_state_initialized = False
 # the desktop queue, so its empty in-memory list must never reach the file.
 queue_persistence_enabled = False
 queue_revision = 0
+# Bumped whenever the queue, the running job's state or its log changes; /api/events sleeps on it.
+EVENTS = ChangeSignal()
 update_cache_lock = Lock()
 update_install_lock = Lock()
+# True while the native window is the client: the index page then carries no token and
+# asks DesktopApi.get_api_token() over the pywebview bridge instead.
+desktop_bridge_token = False
+# Durable job store (jobs.sqlite3): the VietSub queue and the Auto Edit history. See open_job_store.
+JOB_STORE = None
+job_store_lock = Lock()
+# Feature APIs, registered at the end of this module; None until then.
+editor_api = None
+uploader_api = None
 operation_admission_lock = Lock()
 shutdown_event = Event()
 pipeline_state_lock = Lock()
@@ -387,234 +417,30 @@ def get_update_status(force=False):
     )
 
 
-def reset_progress(job_id=""):
-    with status_lock:
-        progress_status.update({
-            "status": "running",
-            "step": "resolve",
-            "logs": [],
-            "log_base_index": 0,
-            "error": "",
-            "job_id": job_id,
-            "result_ready": False,
-            "result": {
-                "project_name": "",
-                "project_dir": "",
-                "video": "",
-                "source_video": "",
-                "thumbnail": "",
-                "raw_srt": "",
-                "translated_srt": "",
-            }
-        })
-
-
-def mark_current_job_persistence_error(error):
-    message = redaction.redact_error(f"Không thể lưu trạng thái hàng đợi: {error}")
-    with queue_state_lock:
-        candidate_jobs = copy.deepcopy(workflow_jobs)
-        for job in candidate_jobs:
-            if job["id"] == current_job_id:
-                job.update({"status": "error", "error": message, "result_ready": False})
-                break
-        replace_queue_jobs_locked(candidate_jobs)
-    with status_lock:
-        progress_status.update({"status": "error", "error": message, "result_ready": False})
-    return QueuePersistenceError(message)
-
-
-def update_progress(*, status=None, step=None, error=None, result=None, result_ready=None):
-    safe_error = redaction.redact_error(error) if error is not None else None
-    with status_lock:
-        if status is not None:
-            progress_status["status"] = status
-        if step is not None:
-            progress_status["step"] = step
-        if safe_error is not None:
-            progress_status["error"] = safe_error
-        if result:
-            progress_status["result"].update(result)
-        if result_ready is not None:
-            progress_status["result_ready"] = bool(result_ready)
-    if current_job_id:
-        try:
-            with queue_state_lock:
-                candidate_jobs = copy.deepcopy(workflow_jobs)
-                for job in candidate_jobs:
-                    if job["id"] != current_job_id:
-                        continue
-                    if status is not None:
-                        job["status"] = status
-                    if step is not None:
-                        job["step"] = step
-                    if safe_error is not None:
-                        job["error"] = safe_error
-                    if result:
-                        job["result"].update(result)
-                    if result_ready is not None:
-                        job["result_ready"] = bool(result_ready)
-                    commit_queue_jobs_locked(candidate_jobs, retain_on_failure=True)
-                    break
-        except QueuePersistenceError as persist_error:
-            raise mark_current_job_persistence_error(persist_error) from persist_error
-
-
-def idle_download_progress():
-    return {
-        "active": False,
-        "source": "",
-        "phase": "",
-        "downloaded": 0,
-        "total": None,
-        "percent": None,
-        "speed": None,
-        "connections": None,
-        "notice": "",
-        "logged_bucket": -1,
-    }
-
-
-def download_progress_is_silent():
-    # The background prefetch must not overwrite what the visible job or preview shows.
-    return bool(getattr(workflow_context, "quiet", False))
-
-
-def reset_download_progress(source=""):
-    if download_progress_is_silent():
-        return
-    with download_progress_lock:
-        download_progress.clear()
-        download_progress.update(idle_download_progress())
-        download_progress.update({"active": True, "source": source, "phase": "start"})
-
-
-def clear_download_progress():
-    if download_progress_is_silent():
-        return
-    with download_progress_lock:
-        download_progress.clear()
-        download_progress.update(idle_download_progress())
-
-
-def set_download_progress(**values):
-    if download_progress_is_silent():
-        return
-    with download_progress_lock:
-        download_progress.update(values)
-
-
-def format_megabytes(value):
-    return f"{(value or 0) / (1024 * 1024):,.1f} MB"
-
-
-def report_download_progress(downloaded, total=None, speed=None):
-    """Progress callback for every downloader: updates /api/progress and logs each 10%."""
-    if download_progress_is_silent():
-        return
-    downloaded = max(0, int(downloaded or 0))
-    total = int(total) if total else None
-    percent = min(100, int(downloaded * 100 / total)) if total else None
-    with download_progress_lock:
-        download_progress.update({
-            "active": True,
-            "phase": "download",
-            "downloaded": downloaded,
-            "total": total,
-            "percent": percent,
-            "speed": float(speed) if speed else None,
-        })
-        bucket = percent // 10 if percent is not None else None
-        should_log = bucket is not None and bucket > download_progress.get("logged_bucket", -1)
-        if should_log:
-            download_progress["logged_bucket"] = bucket
-    if should_log:
-        speed_text = f", {format_megabytes(speed)}/s" if speed else ""
-        log_to_app(
-            f"Tải video: {percent}% ({format_megabytes(downloaded)}/{format_megabytes(total)}{speed_text})",
-            durable=False,
-        )
-
-
-def bound_download_callbacks():
-    """(on_progress, on_notice) for stream_download, bound to the calling thread's context.
-
-    stream_download calls them from its own download threads, where the thread-local
-    workflow_context is empty; without this the background prefetch would overwrite the
-    progress and console of the visible job.
-    """
-    quiet = download_progress_is_silent()
-
-    def on_progress(downloaded, total=None, speed=None):
-        if not quiet:
-            report_download_progress(downloaded, total, speed)
-
-    def on_notice(message):
-        log_to_app(message, quiet=quiet)
-
-    return on_progress, on_notice
-
-
-def bound_download_connections_callback():
-    """Keep worker-thread connection reports tied to the originating foreground job."""
-    quiet = download_progress_is_silent()
-
-    def on_connections(count):
-        if not quiet:
-            with download_progress_lock:
-                download_progress["connections"] = count if type(count) is int and count > 0 else None
-
-    return on_connections
-
-
-def log_download_summary(result, started, label="video"):
-    """One line with the size, time and average speed of a finished stream_download."""
-    if not isinstance(result, dict) or not result.get("bytes"):
-        return
-    elapsed = max(0.001, time.monotonic() - started)
-    connections = int(result.get("connections") or 1)
-    how = f"{connections} kết nối song song" if connections > 1 else "1 kết nối"
-    log_to_app(
-        f"Đã tải {format_megabytes(result['bytes'])} {label} trong {elapsed:,.1f} giây "
-        f"({format_megabytes(result['bytes'] / elapsed)}/s, {how})."
-    )
-
-
-def download_progress_snapshot():
-    with download_progress_lock:
-        snapshot = dict(download_progress) or idle_download_progress()
-    snapshot.pop("logged_bucket", None)
-    return snapshot
+reset_progress = workflow_progress.reset_progress
+mark_current_job_persistence_error = workflow_progress.mark_current_job_persistence_error
+update_progress = workflow_progress.update_progress
+idle_download_progress = workflow_progress.idle_download_progress
+download_progress_is_silent = workflow_progress.download_progress_is_silent
+reset_download_progress = workflow_progress.reset_download_progress
+clear_download_progress = workflow_progress.clear_download_progress
+set_download_progress = workflow_progress.set_download_progress
+format_megabytes = workflow_progress.format_megabytes
+report_download_progress = workflow_progress.report_download_progress
+bound_download_callbacks = workflow_progress.bound_download_callbacks
+bound_download_connections_callback = workflow_progress.bound_download_connections_callback
+log_download_summary = workflow_progress.log_download_summary
+download_progress_snapshot = workflow_progress.download_progress_snapshot
 
 
 download_progress.update(idle_download_progress())
 
 
-def progress_snapshot(after_log_index=0):
-    with status_lock:
-        after_log_index = max(after_log_index, progress_status["log_base_index"])
-        start_index = min(
-            len(progress_status["logs"]),
-            max(0, after_log_index - progress_status["log_base_index"]),
-        )
-        snapshot = {
-            "status": progress_status["status"],
-            "step": progress_status["step"],
-            "logs": list(progress_status["logs"][start_index:]),
-            "log_base_index": progress_status["log_base_index"],
-            "next_log_index": progress_status["log_base_index"] + len(progress_status["logs"]),
-            "error": progress_status["error"],
-            "job_id": progress_status.get("job_id", ""),
-            "result_ready": bool(progress_status.get("result_ready")),
-            "result": dict(progress_status["result"])
-        }
-    snapshot["download"] = download_progress_snapshot()
-    # Validation already ran when the job succeeded; polling only re-checks file presence.
-    snapshot["result_ready"] = (
-        snapshot["status"] == "success"
-        and snapshot["result_ready"]
-        and project_files_present(snapshot["result"])
-    )
-    return snapshot
+progress_snapshot = workflow_progress.progress_snapshot
+load_step_rates = workflow_progress.load_step_rates
+report_step_progress = workflow_progress.report_step_progress
+note_video_duration = workflow_progress.note_video_duration
+event_stream = workflow_events.event_stream
 
 
 def validate_notebook_url(value, allow_empty=False):
@@ -687,32 +513,13 @@ def validate_translation_api_key(value, allow_empty=True):
     return normalized
 
 
-def validate_ocr_lang(value):
-    if not isinstance(value, str) or value not in SUPPORTED_OCR_LANGS:
-        raise ValueError("Ngôn ngữ OCR này chưa được hỗ trợ.")
-    return value
+validate_ocr_lang = ocr_videocr.validate_ocr_lang
 
 
-def validate_ocr_model_mode(value):
-    if value in (None, ""):
-        return "auto"
-    if not isinstance(value, str) or value not in SUPPORTED_OCR_MODEL_MODES:
-        raise ValueError("Chế độ model OCR không hợp lệ.")
-    return value
+validate_ocr_model_mode = ocr_videocr.validate_ocr_model_mode
 
 
-def validate_ocr_frames_to_skip(value):
-    if value in (None, ""):
-        return None
-    if isinstance(value, bool):
-        raise ValueError("Số khung hình bỏ qua phải là số nguyên.")
-    try:
-        number = int(value)
-    except (TypeError, ValueError):
-        raise ValueError("Số khung hình bỏ qua phải là số nguyên.")
-    if not 0 <= number <= MAX_OCR_FRAMES_TO_SKIP:
-        raise ValueError(f"Số khung hình bỏ qua phải từ 0 đến {MAX_OCR_FRAMES_TO_SKIP}.")
-    return number
+validate_ocr_frames_to_skip = ocr_videocr.validate_ocr_frames_to_skip
 
 
 def validate_output_dir(value):
@@ -726,24 +533,7 @@ def validate_output_dir(value):
     return os.path.abspath(expanded)
 
 
-def validate_crop_coords(value, allow_none=True):
-    if value is None and allow_none:
-        return None
-    if not isinstance(value, dict):
-        raise ValueError("Vùng OCR không hợp lệ.")
-    required = ("crop_x", "crop_y", "crop_width", "crop_height")
-    try:
-        coords = {key: round(float(value[key]), 6) for key in required}
-    except (KeyError, TypeError, ValueError):
-        raise ValueError("Vùng OCR phải có đủ tọa độ x, y, rộng và cao.")
-    if not (
-        0 <= coords["crop_x"] < 1
-        and 0 <= coords["crop_y"] < 1
-        and 0 < coords["crop_width"] <= 1 - coords["crop_x"] + 1e-6
-        and 0 < coords["crop_height"] <= 1 - coords["crop_y"] + 1e-6
-    ):
-        raise ValueError("Vùng OCR phải nằm hoàn toàn bên trong khung video.")
-    return coords
+validate_crop_coords = ocr_videocr.validate_crop_coords
 
 
 def validate_video_resolution(value, allow_none=True):
@@ -943,10 +733,11 @@ def request_app_shutdown():
     shutdown_event.set()
     cancel_event.set()
     prefetch_cancel_event.set()
-    adapter = globals().get("editor_api")
+    EVENTS.close()      # ends every open /api/events stream
+    adapter = editor_api
     if adapter:
         adapter.jobs.shutdown()
-    upload = globals().get("uploader_api")
+    upload = uploader_api
     if upload:
         upload.shutdown()
     with active_process_lock:
@@ -980,6 +771,12 @@ def request_app_shutdown():
     cleanup.join(timeout=2)
     if cleanup.is_alive():
         log_to_app("Đóng trình duyệt của app chưa phản hồi; không tiếp tục chờ khi thoát.", "error")
+    # Last: every worker that could still record a task has been joined or abandoned above.
+    close_job_store()
+
+
+# DPAPI on Windows. Elsewhere secrets are not stored at all (legacy plain: values still load).
+SECRET_STORE = desktop_secrets.default_secret_store()
 
 
 def protect_config_secret(secret):
@@ -992,33 +789,7 @@ def protect_text_secret(secret):
     if not secret:
         return ""
     redaction.register_secret(secret)
-    raw = secret.encode("utf-8")
-    if os.name != "nt":
-        return "plain:" + base64.b64encode(raw).decode("ascii")
-
-    import ctypes
-
-    class DataBlob(ctypes.Structure):
-        _fields_ = [("size", ctypes.c_ulong), ("data", ctypes.POINTER(ctypes.c_byte))]
-
-    input_buffer = ctypes.create_string_buffer(raw)
-    input_blob = DataBlob(len(raw), ctypes.cast(input_buffer, ctypes.POINTER(ctypes.c_byte)))
-    output_blob = DataBlob()
-    if not ctypes.windll.crypt32.CryptProtectData(
-        ctypes.byref(input_blob),
-        None,
-        None,
-        None,
-        None,
-        0x01,
-        ctypes.byref(output_blob),
-    ):
-        raise OSError("Windows không thể mã hoá API key.")
-    try:
-        encrypted = ctypes.string_at(output_blob.data, output_blob.size)
-    finally:
-        ctypes.windll.kernel32.LocalFree(output_blob.data)
-    return "dpapi:" + base64.b64encode(encrypted).decode("ascii")
+    return SECRET_STORE.protect(secret)
 
 
 def unprotect_config_secret(protected):
@@ -1026,40 +797,7 @@ def unprotect_config_secret(protected):
         return ""
     if not isinstance(protected, str):
         raise ValueError("API key đã lưu không hợp lệ.")
-    if protected.startswith("plain:"):
-        plain = base64.b64decode(protected[6:], validate=True).decode("utf-8")
-        redaction.register_secret(plain)
-        return plain
-    if not protected.startswith("dpapi:") or os.name != "nt":
-        raise ValueError("API key đã lưu không thể giải mã trên máy này.")
-
-    import ctypes
-
-    class DataBlob(ctypes.Structure):
-        _fields_ = [("size", ctypes.c_ulong), ("data", ctypes.POINTER(ctypes.c_byte))]
-
-    encrypted = base64.b64decode(protected[6:], validate=True)
-    input_buffer = ctypes.create_string_buffer(encrypted)
-    input_blob = DataBlob(
-        len(encrypted),
-        ctypes.cast(input_buffer, ctypes.POINTER(ctypes.c_byte)),
-    )
-    output_blob = DataBlob()
-    if not ctypes.windll.crypt32.CryptUnprotectData(
-        ctypes.byref(input_blob),
-        None,
-        None,
-        None,
-        None,
-        0x01,
-        ctypes.byref(output_blob),
-    ):
-        raise OSError("Windows không thể giải mã API key đã lưu.")
-    try:
-        raw = ctypes.string_at(output_blob.data, output_blob.size)
-    finally:
-        ctypes.windll.kernel32.LocalFree(output_blob.data)
-    text = raw.decode("utf-8")
+    text = SECRET_STORE.unprotect(protected)
     redaction.register_secret(text)
     return text
 
@@ -1250,16 +988,23 @@ def load_app_config(strict=False):
     merged_config = {**default_config, **saved_config}
     return merged_config
 
+def legacy_write_options(path):
+    """Options that keep the v2.1.0 behaviour of this module's own writers in fsio.
+
+    They use a visible "<name>.<random>.tmp" sibling and never fsync: the queue file
+    is rewritten on every job change.
+    """
+    return {"prefix": os.path.basename(path) + ".", "fsync": False}
+
+
+def legacy_write_json(path, value, *, make_parents=True):
+    # newline=None and allow_nan=True reproduce json.dump() into a text-mode file.
+    fsio.write_json_atomic(path, value, allow_nan=True, newline=None, make_parents=make_parents,
+                           **legacy_write_options(path))
+
+
 def save_app_config(config):
-    os.makedirs(os.path.dirname(CONFIG_PATH), exist_ok=True)
-    temporary_path = f"{CONFIG_PATH}.{uuid.uuid4().hex}.tmp"
-    try:
-        with open(temporary_path, "w", encoding="utf-8") as f:
-            json.dump(config, f, indent=2, ensure_ascii=False)
-        os.replace(temporary_path, CONFIG_PATH)
-    finally:
-        if os.path.exists(temporary_path):
-            os.remove(temporary_path)
+    legacy_write_json(CONFIG_PATH, config)
 
 
 def is_packaged_app():
@@ -1377,7 +1122,9 @@ def create_desktop_shortcut():
 
 
 def ensure_initial_desktop_shortcut():
-    if not is_packaged_app():
+    # An instance with an explicit config folder (a smoke test, CI, a side-by-side copy) starts with a
+    # fresh config; it must not repoint the user's desktop shortcut at itself. Settings can still create one.
+    if not is_packaged_app() or CONFIG_DIR_OVERRIDE:
         return ""
     try:
         config = load_app_config(strict=True)
@@ -1493,6 +1240,7 @@ def log_to_app(msg, log_type="system", *, durable=True, quiet=None):
         if overflow > 0:
             del progress_status["logs"][:overflow]
             progress_status["log_base_index"] += overflow
+    EVENTS.bump()
 
 from vietsub.sources.browser_lifecycle import BrowserLifecycle, HeadedBrowserRequired
 
@@ -2271,39 +2019,9 @@ GEMINI_LOGIN_SELECTORS = (
 )
 
 
-def first_visible_locator(page, selectors, *, require_enabled=False):
-    for selector in selectors:
-        try:
-            locator = page.locator(selector)
-            for index in range(locator.count()):
-                candidate = locator.nth(index)
-                if not candidate.is_visible():
-                    continue
-                if require_enabled and not candidate.is_enabled():
-                    continue
-                return candidate
-        except Exception:
-            pass
-    return None
-
-
-def edge_page_needs_login(page):
-    hostname = (urlparse(page.url).hostname or "").lower()
-    if hostname == "accounts.google.com" or hostname.endswith(".accounts.google.com"):
-        return True
-    return first_visible_locator(page, GEMINI_LOGIN_SELECTORS) is not None
-
-
-def wait_for_gemini_prompt(page, timeout_seconds=15):
-    deadline = time.monotonic() + timeout_seconds
-    while True:
-        check_cancel_requested()
-        prompt_input = first_visible_locator(page, GEMINI_INPUT_SELECTORS)
-        if prompt_input is not None or edge_page_needs_login(page):
-            return prompt_input
-        if time.monotonic() >= deadline:
-            return None
-        page.wait_for_timeout(500)
+first_visible_locator = translate_gemini.first_visible_locator
+edge_page_needs_login = translate_gemini.edge_page_needs_login
+wait_for_gemini_prompt = translate_gemini.wait_for_gemini_prompt
 
 
 def get_sync_playwright():
@@ -2891,14 +2609,7 @@ def write_project_manifest(project, *, video_id, source_url, status, error="", r
         "video_resolution": project.get("video_resolution"),
         "updated_at": int(time.time()),
     }
-    temporary_path = f"{manifest_path}.{uuid.uuid4().hex}.tmp"
-    try:
-        with open(temporary_path, "w", encoding="utf-8") as f:
-            json.dump(manifest, f, indent=2, ensure_ascii=False)
-        os.replace(temporary_path, manifest_path)
-    finally:
-        if os.path.exists(temporary_path):
-            os.remove(temporary_path)
+    legacy_write_json(manifest_path, manifest, make_parents=False)
     # Add the inter-workspace sidecar without changing the legacy export contract.
     # A locked/corrupt newer sidecar must not turn a valid VietSub export into a failure.
     try:
@@ -2915,73 +2626,14 @@ def write_project_manifest(project, *, video_id, source_url, status, error="", r
         log_to_app(f"Bộ file VietSub được giữ nguyên; chưa lưu được manifest Workbench: {manifest_error}", "error")
 
 
-def read_videocr_gui_settings():
-    """Parse videocr_gui_config.ini whatever code page VideOCR used to write it.
-
-    VideOCR writes the file in the Windows ANSI code page, so a profile folder
-    such as C:\\Users\\José breaks a strict UTF-8 read. Lines without "=" are
-    ignored instead of raising.
-    """
-    if not os.path.isfile(VIDEOCR_CONFIG):
-        return {}
-    try:
-        with open(VIDEOCR_CONFIG, "rb") as handle:
-            raw = handle.read(1024 * 1024)
-    except OSError:
-        return {}
-    text = ""
-    for encoding in ("utf-8-sig", "mbcs", "latin-1"):
-        try:
-            text = raw.decode(encoding)
-            break
-        except (UnicodeDecodeError, LookupError):
-            continue
-    settings = {}
-    for line in text.splitlines():
-        key, separator, value = line.partition("=")
-        if separator and key.strip():
-            settings[key.strip()] = value.strip()
-    return settings
+read_videocr_gui_settings = ocr_runner.read_videocr_gui_settings
 
 
-def videocr_ini_flag(settings, key, default="true"):
-    value = str(settings.get(key, default)).strip().lower()
-    return value if value in {"true", "false"} else default
+videocr_ini_flag = ocr_videocr.videocr_ini_flag
 
 
-def get_videocr_crop_coords():
-    raw_crop_boxes = read_videocr_gui_settings().get("--saved_crop_boxes")
-    if not raw_crop_boxes:
-        return None
-    try:
-        crop_boxes = ast.literal_eval(raw_crop_boxes)
-    except (ValueError, SyntaxError, TypeError, MemoryError, RecursionError):
-        return None
-    if isinstance(crop_boxes, (list, tuple)) and crop_boxes and isinstance(crop_boxes[0], dict):
-        coords = crop_boxes[0].get("coords")
-        required = ("crop_x", "crop_y", "crop_width", "crop_height")
-        try:
-            normalized = {key: float(coords[key]) for key in required}
-        except (KeyError, TypeError, ValueError):
-            return None
-        if (
-            0 <= normalized["crop_x"] < 1
-            and 0 <= normalized["crop_y"] < 1
-            and 0 < normalized["crop_width"] <= 1 - normalized["crop_x"]
-            and 0 < normalized["crop_height"] <= 1 - normalized["crop_y"]
-        ):
-            return validate_crop_coords(normalized)
-    return None
-
-
-def get_saved_crop_coords():
-    configured = load_app_config().get("crop_coords")
-    if configured is not None:
-        try:
-            return validate_crop_coords(configured)
-        except ValueError:
-            pass
-    return get_videocr_crop_coords()
+get_videocr_crop_coords = ocr_runner.get_videocr_crop_coords
+get_saved_crop_coords = ocr_runner.get_saved_crop_coords
 
 def resolve_path_executable(name):
     """Find a tool in absolute PATH directories only.
@@ -3112,572 +2764,35 @@ def get_video_duration_seconds(video_path):
         return None
 
 
-def format_videocr_time(seconds):
-    total_seconds = max(0, int(seconds))
-    hours, remainder = divmod(total_seconds, 3600)
-    minutes, secs = divmod(remainder, 60)
-    return f"{hours:02d}:{minutes:02d}:{secs:02d}"
+format_videocr_time = ocr_videocr.format_videocr_time
 
 
-def format_srt_timestamp(milliseconds):
-    total = max(0, int(milliseconds))
-    hours, remainder = divmod(total, 3_600_000)
-    minutes, remainder = divmod(remainder, 60_000)
-    seconds, millis = divmod(remainder, 1_000)
-    return f"{hours:02d}:{minutes:02d}:{seconds:02d},{millis:03d}"
+format_srt_timestamp = srt_utils.format_timestamp_clamped
 
 
-def align_crop_for_h264(pixel_crop, resolution):
-    if not pixel_crop or not resolution:
-        return None
-    crop_x, crop_y, crop_width, crop_height = pixel_crop
-    frame_width, frame_height = resolution
-    left = max(0, crop_x - (crop_x % 2))
-    top = max(0, crop_y - (crop_y % 2))
-    right = min(frame_width, crop_x + crop_width)
-    bottom = min(frame_height, crop_y + crop_height)
-    right -= right % 2
-    bottom -= bottom % 2
-    if right - left < 2 or bottom - top < 2:
-        return None
-    return left, top, right - left, bottom - top
+align_crop_for_h264 = ocr_videocr.align_crop_for_h264
 
 
-def build_videocr_normalization_filter(normalized_crop, pixel_crop, resolution):
-    if normalized_crop and pixel_crop and resolution:
-        target_crop = align_crop_for_h264(pixel_crop, resolution)
-        if target_crop:
-            _, _, target_width, target_height = target_crop
-            crop_x = normalized_crop["crop_x"]
-            crop_y = normalized_crop["crop_y"]
-            crop_width = normalized_crop["crop_width"]
-            crop_height = normalized_crop["crop_height"]
-            return (
-                f"crop=w='max(2,trunc(iw*{crop_width:.9f}/2)*2)'"
-                f":h='max(2,trunc(ih*{crop_height:.9f}/2)*2)'"
-                f":x='trunc(iw*{crop_x:.9f}/2)*2'"
-                f":y='trunc(ih*{crop_y:.9f}/2)*2',"
-                f"scale={target_width}:{target_height}:flags=bilinear,setsar=1"
-            )
-    if resolution:
-        target_width = resolution[0] - (resolution[0] % 2)
-        target_height = resolution[1] - (resolution[1] % 2)
-        return (
-            f"scale={target_width}:{target_height}:force_original_aspect_ratio=decrease:flags=bilinear,"
-            f"pad={target_width}:{target_height}:(ow-iw)/2:(oh-ih)/2,setsar=1"
-        )
-    return ""
+build_videocr_normalization_filter = ocr_videocr.build_videocr_normalization_filter
 
 
-def build_videocr_command(
-    video_path,
-    output_srt,
-    ocr_lang,
-    *,
-    pixel_crop,
-    use_gpu,
-    use_server_model,
-    normalize_to_simplified,
-    frames_to_skip,
-    time_start=None,
-    time_end=None,
-):
-    cmd = [
-        resolve_videocr_cli(),
-        "--video_path", video_path,
-        "--output", output_srt,
-        "--lang", ocr_lang,
-    ]
-    if time_start is not None:
-        cmd += ["--time_start", format_videocr_time(time_start)]
-    if time_end is not None:
-        cmd += ["--time_end", format_videocr_time(math.ceil(time_end))]
-    if pixel_crop:
-        crop_x, crop_y, crop_width, crop_height = pixel_crop
-        cmd += [
-            "--crop_x", str(crop_x),
-            "--crop_y", str(crop_y),
-            "--crop_width", str(crop_width),
-            "--crop_height", str(crop_height),
-        ]
-    else:
-        cmd += ["--use_fullframe", "true"]
-    if frames_to_skip is not None:
-        cmd += ["--frames_to_skip", str(frames_to_skip)]
-    cmd += ["--use_gpu", use_gpu]
-    cmd += ["--use_server_model", use_server_model]
-    cmd += ["--normalize_to_simplified_chinese", normalize_to_simplified]
-    return cmd
+build_videocr_command = ocr_runner.build_videocr_command
+videocr_candidate_paths = ocr_runner.videocr_candidate_paths
+validate_videocr_path = ocr_runner.validate_videocr_path
+resolve_videocr_cli = ocr_runner.resolve_videocr_cli
+videocr_settings_fields = ocr_runner.videocr_settings_fields
 
 
-def videocr_candidate_paths():
-    """Usual VideOCR install locations, most likely first (no filesystem access)."""
-    roots = [
-        os.environ.get("ProgramFiles") or r"C:\Program Files",
-        os.environ.get("ProgramFiles(x86)") or r"C:\Program Files (x86)",
-        os.path.join(LOCALAPPDATA, "Programs"),
-        LOCALAPPDATA,
-    ]
-    candidates = [os.path.join(root, "VideOCR", VIDEOCR_CLI_NAME) for root in roots if root]
-    on_path = shutil.which(os.path.splitext(VIDEOCR_CLI_NAME)[0])
-    if on_path:
-        candidates.append(on_path)
-    unique = []
-    for candidate in candidates:
-        normalized = os.path.normcase(os.path.abspath(candidate))
-        if normalized not in {os.path.normcase(item) for item in unique}:
-            unique.append(os.path.abspath(candidate))
-    return unique
+videocr_timeout_seconds = ocr_videocr.videocr_timeout_seconds
+videocr_progress = ocr_videocr.videocr_progress
 
 
-def validate_videocr_path(value):
-    """Return the absolute videocr-cli.exe for a chosen folder or file, or raise ValueError."""
-    if not isinstance(value, str) or not value.strip() or "\x00" in value:
-        raise ValueError("Đường dẫn VideOCR không hợp lệ.")
-    path = os.path.expandvars(value.strip().strip('"'))
-    if not os.path.isabs(path):
-        raise ValueError("Đường dẫn VideOCR phải là đường dẫn tuyệt đối.")
-    path = os.path.abspath(path)
-    if os.path.isdir(path):
-        path = os.path.join(path, VIDEOCR_CLI_NAME)
-    if os.path.basename(path).lower() != VIDEOCR_CLI_NAME:
-        raise ValueError(f"Hãy chọn thư mục cài VideOCR hoặc file {VIDEOCR_CLI_NAME}.")
-    if not os.path.isfile(path):
-        raise ValueError(f"Không tìm thấy {VIDEOCR_CLI_NAME} tại: {path}")
-    return path
-
-
-def resolve_videocr_cli(config=None):
-    """Path of the VideOCR CLI to run: the saved choice, else the first install found.
-
-    The result may not exist; callers report it in their "not found" message.
-    """
-    if VIDEOCR_CLI != DEFAULT_VIDEOCR_CLI:
-        return VIDEOCR_CLI
-    if config is None:
-        try:
-            config = load_app_config()
-        except OSError:
-            config = {}
-    configured = str(config.get("videocr_path") or "")
-    if configured and os.path.isfile(configured):
-        return configured
-    return next((path for path in videocr_candidate_paths() if os.path.isfile(path)), DEFAULT_VIDEOCR_CLI)
-
-
-def videocr_settings_fields(config):
-    resolved = resolve_videocr_cli(config)
-    return {
-        "videocr_path": str(config.get("videocr_path") or ""),
-        "videocr_resolved_path": resolved,
-        "videocr_found": os.path.isfile(resolved),
-    }
-
-
-def videocr_timeout_seconds(span_seconds):
-    """Wall-clock limit for one VideOCR run that scans span_seconds of video.
-
-    CPU-only machines OCR slower than real time, so the limit grows with the span
-    (3x plus 10 minutes of model start-up) and never drops below 30 minutes.
-    """
-    try:
-        span = float(span_seconds)
-    except (TypeError, ValueError):
-        span = 0.0
-    if not math.isfinite(span) or span <= 0:
-        return VIDEOCR_UNKNOWN_SPAN_TIMEOUT_SECONDS
-    return max(VIDEOCR_PROCESS_TIMEOUT_SECONDS, math.ceil(span * 3) + 600)
-
-
-def write_process_failure_tail(name, lines):
-    # Per-line output only goes to the app console; the durable log keeps the
-    # last lines of a failed run so earlier steps are not rotated out of the file.
-    if not lines:
-        return
-    write_durable_log(f"[ERROR] {name}: {len(lines)} dòng output cuối trước khi dừng")
-    for line in lines:
-        write_durable_log(f"[OCR] {line}")
-
-
-def execute_videocr_command(cmd, output_srt, *, allow_empty=False, timeout_seconds=None):
-    if os.path.exists(output_srt):
-        os.remove(output_srt)
-    timeout_seconds = timeout_seconds or VIDEOCR_PROCESS_TIMEOUT_SECONDS
-    process_started_at = time.time()
-    proc = subprocess.Popen(
-        cmd,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-        encoding="utf-8",
-        errors="ignore",
-        creationflags=NO_WINDOW_FLAGS,
-    )
-    register_active_process("VideOCR", proc)
-    output_queue = Queue(maxsize=1_000)
-    Thread(target=queue_process_output, args=(proc.stdout, output_queue), daemon=True).start()
-    deadline = time.monotonic() + timeout_seconds
-    recent_output = deque(maxlen=PROCESS_FAILURE_TAIL_LINES)
-
-    def show_line(raw_line):
-        line_str = raw_line.strip()
-        if line_str:
-            recent_output.append(line_str)
-            log_to_app(line_str, "ocr", durable=False)
-
-    completed = False
-    try:
-        while proc.poll() is None:
-            check_cancel_requested()
-            if time.monotonic() >= deadline:
-                stop_process(proc, "VideOCR")
-                raise TimeoutError(
-                    f"VideOCR quá thời gian chờ ({math.ceil(timeout_seconds / 60)} phút) "
-                    "cho đoạn video này."
-                )
-            try:
-                show_line(output_queue.get(timeout=0.5))
-            except Empty:
-                pass
-
-        while True:
-            try:
-                show_line(output_queue.get_nowait())
-            except Empty:
-                break
-
-        check_cancel_requested()
-        if proc.returncode != 0:
-            raise VideoOCRProcessError(proc.returncode)
-        completed = True
-    except BaseException:
-        # Includes WorkflowCancelled and KeyboardInterrupt (Ctrl+C in the CLI).
-        stop_process(proc, "VideOCR")
-        raise
-    finally:
-        unregister_active_process("VideOCR", proc)
-        if not completed:
-            write_process_failure_tail("VideOCR", list(recent_output))
-
-    if not os.path.exists(output_srt):
-        raise FileNotFoundError(f"Không tìm thấy file phụ đề sau quét: {output_srt}")
-    if os.path.getmtime(output_srt) < process_started_at - 1:
-        raise RuntimeError("VideOCR không tạo file phụ đề mới hợp lệ cho lượt chạy này.")
-    if not allow_empty and os.path.getsize(output_srt) <= 0:
-        raise RuntimeError("VideOCR không nhận được phụ đề nào từ video.")
-    return output_srt
-
-
-def transcode_videocr_chunk(
-    video_path,
-    output_path,
-    start_seconds,
-    end_seconds,
-    *,
-    normalized_crop,
-    pixel_crop,
-    resolution,
-):
-    ffmpeg_path = resolve_ffmpeg_executable()
-    if not ffmpeg_path:
-        raise FileNotFoundError(
-            "VideOCR bị crash khi đọc video và không tìm thấy FFmpeg để tự sửa đoạn lỗi. "
-            "Hãy cài FFmpeg rồi chạy lại từ bước OCR."
-        )
-    resolution = resolution or get_video_resolution(video_path)
-    cmd = [
-        ffmpeg_path,
-        "-hide_banner",
-        "-loglevel", "warning",
-        "-ss", f"{start_seconds:.3f}",
-        "-i", video_path,
-        "-t", f"{max(0.001, end_seconds - start_seconds):.3f}",
-        "-map", "0:v:0",
-        "-an",
-    ]
-    video_filter = build_videocr_normalization_filter(normalized_crop, pixel_crop, resolution)
-    if video_filter:
-        cmd += ["-vf", video_filter]
-    cmd += [
-        "-c:v", "libx264",
-        "-preset", "ultrafast",
-        "-crf", "18",
-        "-pix_fmt", "yuv420p",
-        "-movflags", "+faststart",
-        "-y", output_path,
-    ]
-    proc = subprocess.Popen(
-        cmd,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-        encoding="utf-8",
-        errors="ignore",
-        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0,
-    )
-    register_active_process("FFmpeg sửa đoạn video", proc)
-    output_queue = Queue(maxsize=200)
-    Thread(target=queue_process_output, args=(proc.stdout, output_queue), daemon=True).start()
-    recent_output = []
-    deadline = time.monotonic() + VIDEOCR_TRANSCODE_TIMEOUT_SECONDS
-    try:
-        while proc.poll() is None:
-            check_cancel_requested()
-            if time.monotonic() >= deadline:
-                stop_process(proc, "FFmpeg sửa đoạn video")
-                raise TimeoutError("FFmpeg quá thời gian chuẩn hoá đoạn video (15 phút).")
-            try:
-                line = output_queue.get(timeout=0.5).strip()
-                if line:
-                    recent_output.append(line)
-                    recent_output = recent_output[-20:]
-            except Empty:
-                pass
-        check_cancel_requested()
-        if proc.returncode != 0:
-            details = " | ".join(recent_output[-3:])
-            suffix = f" Chi tiết: {details}" if details else ""
-            raise RuntimeError(f"FFmpeg không chuẩn hoá được đoạn video (mã {proc.returncode}).{suffix}")
-    except BaseException:
-        # Includes WorkflowCancelled and KeyboardInterrupt (Ctrl+C in the CLI).
-        stop_process(proc, "FFmpeg sửa đoạn video")
-        raise
-    finally:
-        unregister_active_process("FFmpeg sửa đoạn video", proc)
-    if not os.path.isfile(output_path) or os.path.getsize(output_path) <= 0:
-        raise RuntimeError("FFmpeg không tạo được đoạn video thay thế hợp lệ.")
-    return output_path
-
-
-def read_videocr_srt_entries(srt_path, *, offset_milliseconds=0):
-    with open(srt_path, "r", encoding="utf-8-sig") as source_file:
-        content = source_file.read().strip()
-    if not content:
-        return []
-    blocks = parse_srt_blocks(content)
-    if not blocks:
-        raise RuntimeError(f"VideOCR tạo file SRT không hợp lệ: {srt_path}")
-    entries = []
-    for _, timecode, text in blocks:
-        match = SRT_TIMECODE_PATTERN.fullmatch(timecode)
-        start = srt_timestamp_milliseconds(match.group(1)) + offset_milliseconds
-        end = srt_timestamp_milliseconds(match.group(2)) + offset_milliseconds
-        entries.append({"start": start, "end": end, "text": text.strip()})
-    return entries
-
-
-def write_merged_videocr_srt(entries, output_srt):
-    merged = []
-    for entry in sorted(entries, key=lambda item: (item["start"], item["end"])):
-        if entry["end"] <= entry["start"] or not entry["text"]:
-            continue
-        if (
-            merged
-            and entry["text"] == merged[-1]["text"]
-            and entry["start"] <= merged[-1]["end"] + 250
-        ):
-            merged[-1]["end"] = max(merged[-1]["end"], entry["end"])
-            continue
-        merged.append(dict(entry))
-    if not merged:
-        raise RuntimeError("VideOCR không nhận được phụ đề nào từ video.")
-    content = "\n\n".join(
-        f"{index}\n{format_srt_timestamp(entry['start'])} --> "
-        f"{format_srt_timestamp(entry['end'])}\n{entry['text']}"
-        for index, entry in enumerate(merged, 1)
-    ) + "\n"
-    temporary_path = f"{output_srt}.{uuid.uuid4().hex}.tmp"
-    try:
-        with open(temporary_path, "w", encoding="utf-8", newline="\n") as output_file:
-            output_file.write(content)
-        os.replace(temporary_path, output_srt)
-    finally:
-        if os.path.exists(temporary_path):
-            os.remove(temporary_path)
-    return output_srt
-
-
-def run_videocr(
-    video_path,
-    ocr_lang="ch",
-    output_srt=None,
-    crop_coords=None,
-    use_saved_crop=True,
-    video_resolution=None,
-):
-    check_cancel_requested()
-    videocr_cli = resolve_videocr_cli()
-    if not os.path.isfile(videocr_cli):
-        raise FileNotFoundError(f"Không tìm thấy VideOCR CLI tại: {videocr_cli}")
-    validate_ocr_lang(ocr_lang)
-    log_to_app("Cấu hình toạ độ nhận diện chữ phụ đề...")
-    coords = get_saved_crop_coords() if use_saved_crop else validate_crop_coords(crop_coords)
-    res = validate_video_resolution(video_resolution) if video_resolution else get_video_resolution(video_path)
-    # Bind the exact geometry used by this OCR invocation to its workflow thread.
-    # Reading Settings again after OCR could pick a different default crop.
-    workflow_context.ocr_geometry = {
-        "crop_coords": copy.deepcopy(coords) if res else None,
-        "video_resolution": {"width": res[0], "height": res[1]} if res else None,
-    }
-    video_dir = os.path.dirname(video_path)
-    video_name_no_ext = os.path.splitext(os.path.basename(video_path))[0]
-    output_srt = output_srt or os.path.join(video_dir, video_name_no_ext + ".raw.srt")
-    os.makedirs(os.path.dirname(os.path.abspath(output_srt)), exist_ok=True)
-    if os.path.exists(output_srt):
-        os.remove(output_srt)
-    pixel_crop = None
-    if coords and res:
-        width, height = res
-        crop_x = int(coords["crop_x"] * width)
-        crop_y = int(coords["crop_y"] * height)
-        crop_width = int(coords["crop_width"] * width)
-        crop_height = int(coords["crop_height"] * height)
-        log_to_app(f"Tọa độ crop: x={crop_x}, y={crop_y}, w={crop_width}, h={crop_height}")
-        pixel_crop = crop_x, crop_y, crop_width, crop_height
-    else:
-        log_to_app("Sử dụng cấu hình quét toàn màn hình mặc định.")
-
-    # Defaults come from the VideOCR GUI settings when they are readable.
-    videocr_settings = read_videocr_gui_settings()
-    use_gpu = videocr_ini_flag(videocr_settings, "--use_gpu")
-    use_server_model = videocr_ini_flag(videocr_settings, "--use_server_model")
-    normalize_to_simplified = videocr_ini_flag(
-        videocr_settings, "--normalize_to_simplified_chinese"
-    )
-
-    app_config = load_app_config()
-    try:
-        model_mode = validate_ocr_model_mode(app_config.get("ocr_model_mode"))
-    except ValueError:
-        model_mode = "auto"
-    if model_mode == "fast":
-        use_server_model = "false"
-        log_to_app("Dùng model OCR nhanh (mobile) theo Thiết lập.")
-    elif model_mode == "accurate":
-        use_server_model = "true"
-        log_to_app("Dùng model OCR chính xác (server) theo Thiết lập.")
-    try:
-        frames_to_skip = validate_ocr_frames_to_skip(app_config.get("ocr_frames_to_skip"))
-    except ValueError:
-        frames_to_skip = None
-    if frames_to_skip is not None:
-        log_to_app(f"OCR bỏ qua {frames_to_skip} khung hình giữa mỗi lần quét.")
-
-    duration = get_video_duration_seconds(video_path)
-    if duration and duration > VIDEOCR_CHUNK_THRESHOLD_SECONDS:
-        chunk_count = math.ceil(duration / VIDEOCR_CHUNK_SECONDS)
-        log_to_app(
-            f"Video dài {format_videocr_time(duration)}; chia thành {chunk_count} đoạn "
-            "để tránh VideOCR tích quá nhiều frame rồi bị crash."
-        )
-        entries = []
-        normalize_remaining_chunks = False
-        # ignore_cleanup_errors: a segment still held by a dying process must not
-        # replace the real error (cancel, timeout) with a PermissionError.
-        with tempfile.TemporaryDirectory(
-            prefix="VietSub-VideOCR-", ignore_cleanup_errors=True
-        ) as temporary_dir:
-            for chunk_index in range(chunk_count):
-                check_cancel_requested()
-                start_seconds = chunk_index * VIDEOCR_CHUNK_SECONDS
-                end_seconds = min(duration, start_seconds + VIDEOCR_CHUNK_SECONDS)
-                chunk_timeout = videocr_timeout_seconds(end_seconds - start_seconds)
-                chunk_label = (
-                    f"{format_videocr_time(start_seconds)} - "
-                    f"{format_videocr_time(math.ceil(end_seconds))}"
-                )
-                log_to_app(f"OCR đoạn {chunk_index + 1}/{chunk_count} ({chunk_label})...")
-                chunk_entries = None
-                if not normalize_remaining_chunks:
-                    direct_srt = os.path.join(temporary_dir, f"chunk-{chunk_index + 1:03d}.srt")
-                    direct_cmd = build_videocr_command(
-                        video_path,
-                        direct_srt,
-                        ocr_lang,
-                        pixel_crop=pixel_crop,
-                        use_gpu=use_gpu,
-                        use_server_model=use_server_model,
-                        normalize_to_simplified=normalize_to_simplified,
-                        frames_to_skip=frames_to_skip,
-                        time_start=start_seconds,
-                        time_end=end_seconds,
-                    )
-                    try:
-                        execute_videocr_command(
-                            direct_cmd, direct_srt, allow_empty=True, timeout_seconds=chunk_timeout
-                        )
-                        chunk_entries = read_videocr_srt_entries(direct_srt)
-                    except VideoOCRProcessError as error:
-                        normalize_remaining_chunks = True
-                        log_to_app(
-                            f"VideOCR đọc không ổn định đoạn {chunk_label} ({error}). "
-                            "Video có thể đã đổi độ phân giải giữa chừng; các đoạn còn lại sẽ được "
-                            "chuẩn hoá sang H.264 trước khi OCR.",
-                            "error",
-                        )
-                if chunk_entries is None:
-                    normalized_video = os.path.join(
-                        temporary_dir, f"chunk-{chunk_index + 1:03d}.normalized.mp4"
-                    )
-                    transcode_videocr_chunk(
-                        video_path,
-                        normalized_video,
-                        start_seconds,
-                        end_seconds,
-                        normalized_crop=coords,
-                        pixel_crop=pixel_crop,
-                        resolution=res,
-                    )
-                    normalized_srt = os.path.join(
-                        temporary_dir, f"chunk-{chunk_index + 1:03d}.normalized.srt"
-                    )
-                    normalized_cmd = build_videocr_command(
-                        normalized_video,
-                        normalized_srt,
-                        ocr_lang,
-                        pixel_crop=None,
-                        use_gpu=use_gpu,
-                        use_server_model=use_server_model,
-                        normalize_to_simplified=normalize_to_simplified,
-                        frames_to_skip=frames_to_skip,
-                    )
-                    try:
-                        execute_videocr_command(
-                            normalized_cmd,
-                            normalized_srt,
-                            allow_empty=True,
-                            timeout_seconds=chunk_timeout,
-                        )
-                        chunk_entries = read_videocr_srt_entries(
-                            normalized_srt,
-                            offset_milliseconds=round(start_seconds * 1000),
-                        )
-                    finally:
-                        if os.path.exists(normalized_video):
-                            try:
-                                os.remove(normalized_video)
-                            except OSError:
-                                pass
-                entries.extend(chunk_entries)
-                log_to_app(f"Đã hoàn tất OCR đoạn {chunk_index + 1}/{chunk_count}.")
-        write_merged_videocr_srt(entries, output_srt)
-    else:
-        log_to_app("Khởi động tiến trình VideOCR CLI...")
-        cmd = build_videocr_command(
-            video_path,
-            output_srt,
-            ocr_lang,
-            pixel_crop=pixel_crop,
-            use_gpu=use_gpu,
-            use_server_model=use_server_model,
-            normalize_to_simplified=normalize_to_simplified,
-            frames_to_skip=frames_to_skip,
-        )
-        # Without ffprobe the duration is unknown, so the generous 4-hour limit applies.
-        execute_videocr_command(cmd, output_srt, timeout_seconds=videocr_timeout_seconds(duration))
-
-    log_to_app(f"Quét phụ đề thành công: {output_srt}")
-    return output_srt
+write_process_failure_tail = ocr_runner.write_process_failure_tail
+execute_videocr_command = ocr_runner.execute_videocr_command
+transcode_videocr_chunk = ocr_runner.transcode_videocr_chunk
+read_videocr_srt_entries = ocr_runner.read_videocr_srt_entries
+write_merged_videocr_srt = ocr_runner.write_merged_videocr_srt
+run_videocr = ocr_runner.run_videocr
 
 @browser_automation
 def resolve_url_via_browser(short_url, notebook_url=""):
@@ -3721,30 +2836,11 @@ def resolve_url_via_browser(short_url, notebook_url=""):
         log_to_app(f"Lỗi giải mã link share qua {label}: {e}", "error")
         return None
 
-SRT_TIMECODE_PATTERN = re.compile(
-    r"(?m)^\s*(\d{2}:\d{2}:\d{2}[,.]\d{3})\s*-->\s*"
-    r"(\d{2}:\d{2}:\d{2}[,.]\d{3})(?:\s+.*)?\s*$"
-)
-SRT_TIMECODE_LINE_PATTERN = re.compile(
-    r"^\s*\d{2}:\d{2}:\d{2}[,.]\d{3}\s*-->\s*"
-    r"\d{2}:\d{2}:\d{2}[,.]\d{3}(?:\s+.*)?\s*$"
-)
+SRT_TIMECODE_PATTERN = srt_utils.TIMECODE_PATTERN
+SRT_TIMECODE_LINE_PATTERN = srt_utils.TIMECODE_LINE_PATTERN
 
 
-# Default instructions for community builds: neutral rules for any kind of video.
-TRANSLATION_DEFAULT_INSTRUCTIONS = """\
-Bạn là biên dịch viên phụ đề chuyên nghiệp, dịch sang tiếng Việt.
-
-QUY TẮC:
-- Dịch tự nhiên, sát nghĩa và đúng ngữ cảnh của cả đoạn; không dịch word-by-word.
-- Chọn đại từ nhân xưng theo quan hệ và sắc thái nhân vật (tôi/bạn, anh/em, tao/mày,
-  ngài/tôi...) và giữ cách xưng hô nhất quán trong toàn bộ đoạn.
-- Giữ tên riêng, thương hiệu và thuật ngữ chuyên ngành ở cách gọi phổ biến nhất với người
-  Việt; nếu không chắc, giữ nguyên cách viết gốc.
-- Câu ngắn gọn, dễ đọc trên màn hình; mỗi block không quá 2 dòng.
-- Giữ nguyên tuyệt đối số thứ tự và timestamp của từng block.
-- Chỉ trả về đúng một block SRT; không thêm lời giải thích hay ghi chú.
-""".strip()
+TRANSLATION_DEFAULT_INSTRUCTIONS = translate_prompts.TRANSLATION_DEFAULT_INSTRUCTIONS
 
 # Optional preset for Delta Force game videos (the v1.5.3 default glossary).
 TRANSLATION_PRESET_DELTA_FORCE = """\
@@ -3796,101 +2892,22 @@ TRANSLATION_INSTRUCTION_PRESETS = {
 }
 
 
-def validate_translation_instructions(value):
-    if value in (None, ""):
-        return TRANSLATION_DEFAULT_INSTRUCTIONS
-    if not isinstance(value, str):
-        raise ValueError("Cách dịch mong muốn không hợp lệ.")
-    normalized = value.replace("\r\n", "\n").replace("\r", "\n").strip()
-    if not normalized:
-        return TRANSLATION_DEFAULT_INSTRUCTIONS
-    if len(normalized) > MAX_TRANSLATION_INSTRUCTIONS_CHARS:
-        raise ValueError(
-            f"Cách dịch mong muốn không được vượt quá {MAX_TRANSLATION_INSTRUCTIONS_CHARS:,} ký tự."
-        )
-    if any(ord(character) < 32 and character not in "\n\t" for character in normalized):
-        raise ValueError("Cách dịch mong muốn chứa ký tự điều khiển không hợp lệ.")
-    return normalized
+validate_translation_instructions = translate_prompts.validate_translation_instructions
 
 
-SOURCE_LANGUAGE_NAMES = {
-    "ch": "tiếng Trung",
-    "en": "tiếng Anh",
-    "ja": "tiếng Nhật",
-    "ko": "tiếng Hàn",
-    "vi": "tiếng Việt",
-}
+SOURCE_LANGUAGE_NAMES = translate_prompts.SOURCE_LANGUAGE_NAMES
 
 
-def source_language_name(source_lang):
-    return SOURCE_LANGUAGE_NAMES.get(source_lang, SOURCE_LANGUAGE_NAMES["ch"])
+source_language_name = translate_prompts.source_language_name
 
 
-def build_translation_task_rules(source_lang="ch"):
-    if source_lang == "vi":
-        return (
-            "ĐẦU VÀO LÀ PHỤ ĐỀ TIẾNG VIỆT NHẬN DẠNG BẰNG OCR. ĐẦU RA BẮT BUỘC LÀ TIẾNG VIỆT.\n"
-            "Chỉ sửa lỗi chính tả, dấu và chữ nhận dạng sai; giữ nguyên ý và cách xưng hô.\n"
-            "Giữ nguyên số thứ tự và timestamp; chỉ sửa phần nội dung phụ đề.\n"
-            "Đặt toàn bộ SRT đã sửa trong đúng một block code srt.\n\n"
-            "Hãy sửa SRT sau đây, không được bỏ sót block nào:\n\n"
-        )
-    if source_lang == "ch":
-        language_rules = (
-            "ĐẦU VÀO LÀ TIẾNG TRUNG. ĐẦU RA BẮT BUỘC LÀ TIẾNG VIỆT.\n"
-            "Mỗi block chỉ được có nội dung tiếng Việt tự nhiên.\n"
-            "Tuyệt đối không chép lại câu tiếng Trung và không xuất song ngữ Trung-Việt.\n"
-        )
-    else:
-        name = source_language_name(source_lang)
-        language_rules = (
-            f"ĐẦU VÀO LÀ {name.upper()}. ĐẦU RA BẮT BUỘC LÀ TIẾNG VIỆT.\n"
-            "Mỗi block chỉ được có nội dung tiếng Việt tự nhiên.\n"
-            f"Tuyệt đối không chép lại câu {name} gốc và không xuất song ngữ.\n"
-        )
-    return (
-        language_rules
-        + "Giữ nguyên số thứ tự và timestamp; chỉ dịch phần nội dung phụ đề.\n"
-        + "Đặt toàn bộ SRT đã dịch trong đúng một block code srt.\n\n"
-        + "Hãy dịch SRT sau đây, không được bỏ sót block nào:\n\n"
-    )
+build_translation_task_rules = translate_prompts.build_translation_task_rules
 
 
-def build_translation_prompt(srt_content, translation_instructions=None, source_lang="ch", glossary=None):
-    instructions = validate_translation_instructions(translation_instructions)
-    glossary_block = translation_glossary.format_prompt_block(glossary, source_text=srt_content)
-    prefix = f"{instructions}\n\n{glossary_block}" if glossary_block else instructions
-    return (
-        prefix
-        + "\n\n"
-        + build_translation_task_rules(source_lang)
-        + "```srt\n"
-        + f"{srt_content}\n"
-        + "```"
-    )
+build_translation_prompt = translate_prompts.build_translation_prompt
 
 
-def build_translation_system_prompt(source_lang="ch"):
-    if source_lang == "vi":
-        return (
-            "Bạn là biên tập viên phụ đề tiếng Việt chuyên nghiệp. Đầu vào là phụ đề tiếng Việt "
-            "nhận dạng bằng OCR; hãy sửa lỗi chính tả, dấu và chữ nhận sai mà không đổi ý. "
-            "Tuân thủ quy tắc trong yêu cầu người dùng. Giữ nguyên số thứ tự và timestamp, "
-            "đặt SRT trong đúng một block code srt."
-        )
-    if source_lang == "ch":
-        direction = "Trung sang Việt"
-        echo_rule = "tuyệt đối không chép lại tiếng Trung và không xuất song ngữ"
-    else:
-        name = source_language_name(source_lang)
-        direction = f"{name[len('tiếng '):].capitalize()} sang Việt"
-        echo_rule = f"tuyệt đối không chép lại câu {name} gốc và không xuất song ngữ"
-    name = source_language_name(source_lang)
-    return (
-        f"Bạn là biên dịch viên phụ đề {direction} chuyên nghiệp. Đầu vào là {name}, đầu ra chỉ "
-        f"được là tiếng Việt; {echo_rule}. Tuân thủ từ điển và quy tắc trong yêu cầu người dùng. "
-        "Giữ nguyên số thứ tự và timestamp, đặt SRT trong đúng một block code srt."
-    )
+build_translation_system_prompt = translate_prompts.build_translation_system_prompt
 
 
 def get_translation_runtime_config(config=None, require_ready=False, *, glossary_id=None):
@@ -3948,564 +2965,59 @@ def get_translation_browser_url(config=None):
     return validate_notebook_url(config.get("notebook_url", ""), allow_empty=True)
 
 
-def chat_completions_url(base_url):
-    normalized = base_url.rstrip("/")
-    if normalized.lower().endswith("/chat/completions"):
-        return normalized
-    return normalized + "/chat/completions"
-
-
-def extract_chat_completion_content(payload):
-    if not isinstance(payload, dict):
-        raise TranslationApiError("API dịch trả về JSON không hợp lệ.", retryable=True)
-    choices = payload.get("choices")
-    if not isinstance(choices, list) or not choices:
-        raise TranslationApiError("API dịch không trả về lựa chọn nào.", retryable=True)
-    choice = choices[0]
-    if not isinstance(choice, dict):
-        raise TranslationApiError("API dịch trả về lựa chọn không hợp lệ.", retryable=True)
-    message = choice.get("message")
-    content = message.get("content") if isinstance(message, dict) else choice.get("text")
-    if isinstance(content, list):
-        content = "\n".join(
-            str(item.get("text", ""))
-            for item in content
-            if isinstance(item, dict) and item.get("text")
-        )
-    if choice.get("finish_reason") == "length":
-        raise TranslationApiError("API đã cắt câu trả lời vì chạm giới hạn output token.")
-    if not isinstance(content, str) or not content.strip():
-        raise TranslationApiError("API dịch trả về nội dung trống.", retryable=True)
-    return content.strip()
-
-
-class TranslationApiError(RuntimeError):
-    """A translation API failure that carries its retry decision.
-
-    Retry logic reads these attributes instead of searching the message text.
-    """
-
-    def __init__(self, message, *, retryable=False, status=None, stream_unsupported=False, retry_after=None):
-        super().__init__(message)
-        self.retryable = bool(retryable)
-        self.status = status
-        self.stream_unsupported = bool(stream_unsupported)
-        self.retry_after = retry_after
-
-
-class RefuseRedirectHandler(urllib.request.HTTPRedirectHandler):
-    """Never follow redirects from a translation API.
-
-    urllib would resend the Authorization header to the redirect target, which can
-    be another host or plain HTTP.
-    """
-
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        raise TranslationApiError(
-            f"API dịch chuyển hướng sang {newurl}; app không gửi API key theo chuyển hướng. "
-            "Hãy nhập đúng Base URL cuối cùng trong Thiết lập.",
-            status=code,
-        )
+chat_completions_url = translate_api_client.chat_completions_url
+extract_chat_completion_content = translate_api_client.extract_chat_completion_content
+TranslationApiError = translate_api_client.TranslationApiError
+RefuseRedirectHandler = translate_api_client.RefuseRedirectHandler
 
 
 TRANSLATION_API_OPENER = urllib.request.build_opener(RefuseRedirectHandler)
 
 
-def open_translation_api_request(request_object, timeout):
-    return TRANSLATION_API_OPENER.open(request_object, timeout=timeout)
+open_translation_api_request = translate_api_client.open_translation_api_request
+parse_retry_after_seconds = translate_api_client.parse_retry_after_seconds
+translation_http_error = translate_api_client.translation_http_error
+read_streaming_chat_completion = translate_api_client.read_streaming_chat_completion
+call_openai_compatible_api = translate_api_client.call_openai_compatible_api
 
 
-def parse_retry_after_seconds(headers):
-    try:
-        value = headers.get("Retry-After") if headers is not None else None
-        seconds = int(float(str(value).strip()))
-    except (AttributeError, TypeError, ValueError):
-        return None
-    return max(0, min(seconds, TRANSLATION_API_MAX_RETRY_AFTER_SECONDS))
+extract_api_translated_srt = translate_validation.extract_api_translated_srt
 
 
-def translation_http_error(error, *, stream_requested):
-    try:
-        raw_error = error.read(128 * 1024) or b""
-    except Exception:
-        raw_error = b""
-    text = raw_error.decode("utf-8", errors="replace").strip()
-    detail = text
-    try:
-        payload = json.loads(text)
-        value = payload.get("error", payload) if isinstance(payload, dict) else payload
-        if isinstance(value, dict):
-            value = value.get("message") or value.get("code") or value
-        detail = str(value)
-    except ValueError:
-        pass
-    code = int(error.code or 0)
-    return TranslationApiError(
-        f"API dịch trả lỗi HTTP {code}: {detail[:500] or error.reason}",
-        retryable=code in {408, 409, 425, 429} or code >= 500,
-        status=code,
-        # Only a 400-class rejection that mentions streaming is a streaming problem;
-        # a wrong model name or bad parameter is reported at once.
-        stream_unsupported=stream_requested and code in {400, 415, 422} and "stream" in detail.lower(),
-        retry_after=parse_retry_after_seconds(getattr(error, "headers", None)),
-    )
+format_srt_blocks = srt_utils.format_blocks
 
 
-def read_streaming_chat_completion(response):
-    content_parts = []
-    received_bytes = 0
-    finished = False
-    for raw_line in iter(response.readline, b""):
-        received_bytes += len(raw_line)
-        if received_bytes > TRANSLATION_API_MAX_RESPONSE_BYTES:
-            raise TranslationApiError("Phản hồi streaming của API dịch vượt quá giới hạn an toàn 16 MiB.")
-        if isinstance(raw_line, bytes):
-            line = raw_line.decode("utf-8", errors="replace").strip()
-        else:
-            line = str(raw_line).strip()
-        if not line or not line.startswith("data:"):
-            continue
-        data = line[5:].strip()
-        if data == "[DONE]":
-            finished = True
-            break
-        try:
-            payload = json.loads(data)
-        except json.JSONDecodeError:
-            continue
-        if isinstance(payload, dict) and payload.get("error"):
-            detail = payload["error"]
-            if isinstance(detail, dict):
-                detail = detail.get("message") or detail.get("code") or str(detail)
-            raise TranslationApiError(f"API dịch trả lỗi streaming: {str(detail)[:500]}", retryable=True)
-        choices = payload.get("choices") if isinstance(payload, dict) else None
-        if not isinstance(choices, list) or not choices:
-            continue
-        choice = choices[0] if isinstance(choices[0], dict) else {}
-        finish_reason = choice.get("finish_reason")
-        if finish_reason == "length":
-            raise TranslationApiError("API đã cắt câu trả lời vì chạm giới hạn output token.")
-        delta = choice.get("delta") if isinstance(choice.get("delta"), dict) else {}
-        piece = delta.get("content")
-        if piece is None:
-            message = choice.get("message")
-            piece = message.get("content") if isinstance(message, dict) else choice.get("text")
-        if isinstance(piece, list):
-            piece = "\n".join(
-                str(item.get("text", ""))
-                for item in piece
-                if isinstance(item, dict) and item.get("text")
-            )
-        if isinstance(piece, str):
-            content_parts.append(piece)
-        if finish_reason:
-            finished = True
-    if not finished:
-        raise TranslationApiError(
-            "Luồng streaming của API dịch bị ngắt giữa chừng (không có finish_reason hay [DONE]).",
-            retryable=True,
-        )
-    content = "".join(content_parts).strip()
-    if not content:
-        raise TranslationApiError("API dịch streaming không trả về nội dung.", retryable=True)
-    return content
+split_srt_for_translation = translate_chunking.split_srt_for_translation
 
 
-def call_openai_compatible_api(
-    runtime_config,
-    messages,
-    *,
-    max_tokens=16_000,
-    stream=False,
-    response_hook=None,
-    timeout=None,
-):
-    body = {
-        "model": runtime_config["model"],
-        "messages": messages,
-        "temperature": 0.1,
-        "stream": bool(stream),
-        "max_tokens": max_tokens,
-    }
-    if runtime_config.get("provider") == "deepseek":
-        # DeepSeek enables reasoning by default; disable it so the output budget is
-        # spent on the translated SRT instead of hidden chain-of-thought tokens.
-        body["thinking"] = {"type": "disabled"}
-        body["response_format"] = {"type": "text"}
-    headers = {
-        "Content-Type": "application/json",
-        "Accept": "application/json",
-        "User-Agent": f"VietSub-Studio/{APP_VERSION}",
-    }
-    if runtime_config.get("api_key"):
-        headers["Authorization"] = f"Bearer {runtime_config['api_key']}"
-    if runtime_config.get("provider") == "openrouter":
-        headers["HTTP-Referer"] = f"https://github.com/{GITHUB_REPOSITORY}"
-        headers["X-Title"] = "VietSub Studio"
-    request_object = urllib.request.Request(
-        chat_completions_url(runtime_config["base_url"]),
-        data=json.dumps(body, ensure_ascii=False).encode("utf-8"),
-        headers=headers,
-        method="POST",
-    )
-    try:
-        effective_timeout = TRANSLATION_API_TIMEOUT_SECONDS if timeout is None else max(1.0, float(timeout))
-        with open_translation_api_request(
-            request_object,
-            timeout=effective_timeout,
-        ) as response:
-            if response_hook:
-                response_hook(response)
-            content_type = ""
-            headers = getattr(response, "headers", None)
-            if headers is not None:
-                content_type = str(headers.get("Content-Type", "")).lower()
-            if stream and "text/event-stream" in content_type:
-                return read_streaming_chat_completion(response)
-            raw = response.read(TRANSLATION_API_MAX_RESPONSE_BYTES + 1)
-    except urllib.error.HTTPError as error:
-        raise translation_http_error(error, stream_requested=stream) from error
-    except urllib.error.URLError as error:
-        raise TranslationApiError(
-            f"Không kết nối được API dịch: {error.reason}", retryable=True
-        ) from error
-    except (http.client.HTTPException, OSError) as error:
-        # Includes IncompleteRead, reset connections and socket timeouts mid-response.
-        raise TranslationApiError(
-            f"Kết nối tới API dịch bị gián đoạn ({type(error).__name__}: {error}).",
-            retryable=True,
-        ) from error
-    if len(raw) > TRANSLATION_API_MAX_RESPONSE_BYTES:
-        raise TranslationApiError("Phản hồi API dịch vượt quá giới hạn an toàn 16 MiB.")
-    try:
-        payload = json.loads(raw.decode("utf-8"))
-    except (json.JSONDecodeError, UnicodeError) as error:
-        raise TranslationApiError("API dịch không trả về JSON UTF-8 hợp lệ.", retryable=True) from error
-    return extract_chat_completion_content(payload)
+validate_translated_srt = translate_validation.validate_translated_srt
 
 
-def extract_api_translated_srt(content, source_srt, source_lang=None):
-    fenced_blocks = re.findall(
-        r"```(?:srt)?\s*\n?(.*?)```",
-        content,
-        flags=re.IGNORECASE | re.DOTALL,
-    )
-    candidates = fenced_blocks or [content]
-    translated_srt = max(candidates, key=lambda value: len(SRT_TIMECODE_PATTERN.findall(value)))
-    return normalize_translated_srt(source_srt, translated_srt.strip(), source_lang=source_lang)
+CJK_CHAR_PATTERN = translate_validation.CJK_CHAR_PATTERN
+KANA_CHAR_PATTERN = translate_validation.KANA_CHAR_PATTERN
+HANGUL_CHAR_PATTERN = translate_validation.HANGUL_CHAR_PATTERN
+VIETNAMESE_DIACRITIC_PATTERN = translate_validation.VIETNAMESE_DIACRITIC_PATTERN
 
 
-def format_srt_blocks(blocks):
-    return "\n\n".join(
-        f"{index}\n{timecode}\n{text}" for index, timecode, text in blocks
-    ) + "\n"
+translation_language_stats = translate_validation.translation_language_stats
 
 
-def split_srt_for_translation(srt_content, video_duration_seconds=None):
-    blocks = parse_srt_blocks(srt_content)
-    if not blocks:
-        raise ValueError("SRT gốc không có cấu trúc block hợp lệ.")
-    validate_srt_structure(srt_content, "SRT gốc")
-    end_milliseconds = max(
-        srt_timestamp_milliseconds(SRT_TIMECODE_PATTERN.fullmatch(timecode).group(2))
-        for _, timecode, _ in blocks
-    )
-    try:
-        declared_duration = float(video_duration_seconds)
-    except (TypeError, ValueError):
-        declared_duration = None
-    if declared_duration is None or not math.isfinite(declared_duration) or declared_duration <= 0:
-        declared_duration = end_milliseconds / 1000
-    # Size limits apply to every video so a dense SRT never exceeds one request's
-    # output budget; the 30-minute time boundary only applies to long videos.
-    use_time_boundaries = declared_duration > TRANSLATION_CHUNK_THRESHOLD_SECONDS
-    if not use_time_boundaries and (
-        len(blocks) <= TRANSLATION_CHUNK_MAX_BLOCKS
-        and len(format_srt_blocks(blocks)) <= TRANSLATION_CHUNK_MAX_CHARS
-    ):
-        return [srt_content], False
-
-    chunks = []
-    current = []
-    current_chars = 0
-    chunk_start_milliseconds = None
-    next_time_boundary = None
-    target_chunk_milliseconds = TRANSLATION_CHUNK_TARGET_SECONDS * 1000
-
-    for block in blocks:
-        _, timecode, text = block
-        start_milliseconds = srt_timestamp_milliseconds(
-            SRT_TIMECODE_PATTERN.fullmatch(timecode).group(1)
-        )
-        # Count the blank-line separator too, so a joined chunk stays within the limit.
-        block_chars = len(format_srt_blocks([block])) + 1
-        reached_time_boundary = (
-            current
-            and next_time_boundary is not None
-            and start_milliseconds >= next_time_boundary
-        )
-        reached_size_boundary = current and (
-            len(current) >= TRANSLATION_CHUNK_MAX_BLOCKS
-            or current_chars + block_chars > TRANSLATION_CHUNK_MAX_CHARS
-        )
-        if reached_time_boundary or reached_size_boundary:
-            chunks.append(format_srt_blocks(current))
-            current = []
-            current_chars = 0
-            chunk_start_milliseconds = None
-            next_time_boundary = None
-
-        if chunk_start_milliseconds is None:
-            chunk_start_milliseconds = start_milliseconds
-            if use_time_boundaries:
-                next_time_boundary = chunk_start_milliseconds + target_chunk_milliseconds
-        current.append(block)
-        current_chars += block_chars
-
-    if current:
-        chunks.append(format_srt_blocks(current))
-    return chunks, True
+validate_translation_language = translate_validation.validate_translation_language
 
 
-def validate_translated_srt(source_srt, translated_srt, source_lang=None):
-    validate_srt_structure(source_srt, "SRT gốc")
-    validate_srt_structure(translated_srt, "SRT dịch")
-    source_timecodes = SRT_TIMECODE_PATTERN.findall(source_srt)
-    translated_timecodes = SRT_TIMECODE_PATTERN.findall(translated_srt)
-    if not source_timecodes:
-        raise ValueError("SRT gốc không có mốc thời gian hợp lệ.")
-    if source_timecodes != translated_timecodes:
-        raise ValueError(
-            "Phản hồi Gemini không phải SRT đầy đủ hoặc đã thay đổi mốc thời gian; không lưu file."
-        )
-    validate_translation_language(source_srt, translated_srt, source_lang=source_lang)
-    return translated_srt
+parse_srt_blocks = srt_utils.parse_blocks
 
 
-CJK_CHAR_PATTERN = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
-KANA_CHAR_PATTERN = re.compile(r"[\u3040-\u309f\u30a0-\u30ff\u31f0-\u31ff]")
-HANGUL_CHAR_PATTERN = re.compile(r"[\uac00-\ud7af\u1100-\u11ff\u3130-\u318f]")
-VIETNAMESE_DIACRITIC_PATTERN = re.compile(
-    r"[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ"
-    r"ÀÁẠẢÃÂẦẤẬẨẪĂẰẮẶẲẴÈÉẸẺẼÊỀẾỆỂỄÌÍỊỈĨÒÓỌỎÕÔỒỐỘỔỖƠỜỚỢỞỠÙÚỤỦŨƯỪỨỰỬỮỲÝỴỶỸĐ]"
-)
+srt_timestamp_milliseconds = srt_utils.timecode_ms
 
 
-def translation_language_stats(srt_content):
-    """Return CJK/word counts used to catch an API echoing the Chinese source."""
-    blocks = parse_srt_blocks(srt_content)
-    texts = [text for _, _, text in blocks]
-    joined = "\n".join(texts)
-    cjk_count = len(CJK_CHAR_PATTERN.findall(joined))
-    word_count = sum(character.isalnum() for character in joined)
-    cjk_lines = sum(bool(CJK_CHAR_PATTERN.search(text)) for text in texts)
-    return cjk_count, word_count, cjk_lines, len(texts)
+validate_srt_structure = srt_utils.validate_blocks
 
 
-def validate_translation_language(source_srt, translated_srt, source_lang=None):
-    """Reject unchanged or bilingual source output before it reaches the result file."""
-    if source_lang == "vi":
-        return translated_srt
-
-    source_blocks = parse_srt_blocks(source_srt)
-    translated_blocks = parse_srt_blocks(translated_srt)
-    source_texts = [text for _, _, text in source_blocks]
-    translated_texts = [text for _, _, text in translated_blocks]
-    source_joined = "\n".join(source_texts)
-    translated_joined = "\n".join(translated_texts)
-    source_text = re.sub(r"\s+", "", source_joined)
-    translated_text = re.sub(r"\s+", "", translated_joined)
-    unchanged = bool(source_text) and source_text == translated_text
-
-    source_cjk, source_words, _, _ = translation_language_stats(source_srt)
-    translated_cjk, translated_words, translated_cjk_lines, translated_lines = (
-        translation_language_stats(translated_srt)
-    )
-
-    # Japanese (Kana; may also include Kanji)
-    source_kana = len(KANA_CHAR_PATTERN.findall(source_joined))
-    if source_kana >= 4 and (source_kana / max(1, source_words) >= 0.15 or source_lang == "ja"):
-        translated_kana = len(KANA_CHAR_PATTERN.findall(translated_joined))
-        translated_kana_lines = sum(bool(KANA_CHAR_PATTERN.search(text)) for text in translated_texts)
-        kana_ratio = translated_kana / max(1, translated_words)
-        kana_line_ratio = translated_kana_lines / max(1, translated_lines)
-        kana_bilingual = (
-            translated_kana >= max(6, int(source_kana * 0.2))
-            and (kana_ratio >= 0.08 or kana_line_ratio >= 0.30)
-        )
-        if unchanged or kana_ratio >= 0.15 or kana_bilingual:
-            raise ValueError(
-                "Model vẫn trả về tiếng Nhật hoặc song ngữ Nhật-Việt; "
-                "hãy chạy lại bước dịch hoặc chọn model dịch mạnh hơn."
-            )
-
-    # Korean (Hangul)
-    source_hangul = len(HANGUL_CHAR_PATTERN.findall(source_joined))
-    if source_hangul >= 4 and (source_hangul / max(1, source_words) >= 0.25 or source_lang == "ko"):
-        translated_hangul = len(HANGUL_CHAR_PATTERN.findall(translated_joined))
-        translated_hangul_lines = sum(bool(HANGUL_CHAR_PATTERN.search(text)) for text in translated_texts)
-        hangul_ratio = translated_hangul / max(1, translated_words)
-        hangul_line_ratio = translated_hangul_lines / max(1, translated_lines)
-        hangul_bilingual = (
-            translated_hangul >= max(6, int(source_hangul * 0.2))
-            and (hangul_ratio >= 0.10 or hangul_line_ratio >= 0.30)
-        )
-        if unchanged or hangul_ratio >= 0.25 or hangul_bilingual:
-            raise ValueError(
-                "Model vẫn trả về tiếng Hàn hoặc song ngữ Hàn-Việt; "
-                "hãy chạy lại bước dịch hoặc chọn model dịch mạnh hơn."
-            )
-
-    # Chinese (CJK)
-    if source_cjk >= 4 and source_cjk / max(1, source_words) >= 0.25:
-        translated_ratio = translated_cjk / max(1, translated_words)
-        translated_line_ratio = translated_cjk_lines / max(1, translated_lines)
-        bilingual = (
-            translated_cjk >= max(8, int(source_cjk * 0.2))
-            and (translated_ratio >= 0.12 or translated_line_ratio >= 0.30)
-        )
-        if unchanged or translated_ratio >= 0.35 or bilingual:
-            raise ValueError(
-                "Model vẫn trả về tiếng Trung hoặc song ngữ Trung-Việt; "
-                "hãy chạy lại bước dịch hoặc chọn model dịch mạnh hơn."
-            )
-        return translated_srt
-
-    # English (or Latin-script untranslated echo when source has no CJK/Kana/Hangul/Vietnamese diacritics)
-    source_vi = len(VIETNAMESE_DIACRITIC_PATTERN.findall(source_joined))
-    source_latin_words = len(re.findall(r"[A-Za-z]{2,}", source_joined))
-    is_english_source = (
-        source_lang == "en"
-        or (
-            source_lang is None
-            and source_vi == 0
-            and source_cjk == 0
-            and source_kana == 0
-            and source_hangul == 0
-            and source_latin_words >= 4
-        )
-    )
-    if is_english_source:
-        comparable = [
-            (" ".join(src.lower().split()), " ".join(dst.lower().split()))
-            for src, dst in zip(source_texts, translated_texts)
-            if len(re.findall(r"[A-Za-z]", src)) >= 4
-        ]
-        if comparable:
-            identical = sum(1 for src, dst in comparable if src == dst)
-            translated_vi = len(VIETNAMESE_DIACRITIC_PATTERN.findall(translated_joined))
-            translated_alpha = len(re.findall(r"[A-Za-zÀ-ỹ]", translated_joined))
-            too_much_echo = (
-                (len(comparable) >= 2 and identical / len(comparable) >= 0.75)
-                or (
-                    len(comparable) == 1
-                    and identical == 1
-                    and len(re.findall(r"[A-Za-z]{2,}", comparable[0][0])) >= 4
-                )
-            )
-            long_without_vietnamese = (
-                len(comparable) >= 6 and translated_alpha >= 120 and translated_vi == 0
-            )
-            if too_much_echo or long_without_vietnamese:
-                raise ValueError(
-                    "Model vẫn trả về nguyên văn tiếng Anh hoặc chưa dịch sang tiếng Việt; "
-                    "hãy chạy lại bước dịch hoặc chọn model dịch mạnh hơn."
-                )
-
-    return translated_srt
+srt_block_times = srt_utils.block_times
 
 
-def parse_srt_blocks(srt_content):
-    blocks = []
-    for chunk in re.split(r"\n\s*\n", srt_content.replace("\r\n", "\n").strip()):
-        lines = [line.rstrip() for line in chunk.splitlines()]
-        if len(lines) < 3 or not lines[0].strip().isdigit():
-            return []
-        if not SRT_TIMECODE_LINE_PATTERN.fullmatch(lines[1]):
-            return []
-        text = "\n".join(lines[2:]).strip()
-        if not text:
-            return []
-        blocks.append((lines[0].strip(), lines[1].strip(), text))
-    return blocks
-
-
-def srt_timestamp_milliseconds(value):
-    hours, minutes, rest = value.replace(",", ".").split(":")
-    seconds, milliseconds = rest.split(".")
-    return (
-        int(hours) * 3_600_000
-        + int(minutes) * 60_000
-        + int(seconds) * 1_000
-        + int(milliseconds)
-    )
-
-
-def validate_srt_structure(srt_content, label="SRT"):
-    blocks = parse_srt_blocks(srt_content)
-    if not blocks:
-        raise ValueError(f"{label} không có cấu trúc block hợp lệ.")
-    indexes = [int(block[0]) for block in blocks]
-    if any(current <= previous for previous, current in zip(indexes, indexes[1:])):
-        raise ValueError(f"{label} có số thứ tự trùng hoặc không tăng dần.")
-    previous_start = -1
-    for _, timecode, _ in blocks:
-        match = SRT_TIMECODE_PATTERN.fullmatch(timecode)
-        if not match:
-            raise ValueError(f"{label} có mốc thời gian không hợp lệ.")
-        start = srt_timestamp_milliseconds(match.group(1))
-        end = srt_timestamp_milliseconds(match.group(2))
-        if end <= start:
-            raise ValueError(f"{label} có đoạn kết thúc trước hoặc bằng lúc bắt đầu.")
-        if start < previous_start:
-            raise ValueError(f"{label} có mốc bắt đầu không tăng dần.")
-        previous_start = start
-    return blocks
-
-
-def srt_block_times(blocks):
-    times = []
-    for _, timecode, _ in blocks:
-        match = SRT_TIMECODE_PATTERN.fullmatch(timecode)
-        times.append(
-            (srt_timestamp_milliseconds(match.group(1)), srt_timestamp_milliseconds(match.group(2)))
-            if match else None
-        )
-    return times
-
-
-def normalize_translated_srt(source_srt, translated_srt, source_lang=None):
-    """Rebuild a translation on the source indexes and timecodes, block by block.
-
-    Models sometimes renumber a chunk from 1 or rewrite timecodes. When the block
-    count matches and either the indexes or the times still line up, the source
-    values are restored. Glued blocks (a missing blank line) and missing blocks
-    are rejected, so a bad chunk is never cached as a resumable part.
-    """
-    source_blocks = parse_srt_blocks(source_srt)
-    translated_blocks = parse_srt_blocks(translated_srt)
-    if not source_blocks:
-        validate_srt_structure(source_srt, "SRT gốc")
-    if not translated_blocks:
-        raise ValueError("Phản hồi dịch không phải SRT đầy đủ; không lưu file.")
-    for _, _, text in translated_blocks:
-        if any(SRT_TIMECODE_LINE_PATTERN.fullmatch(line) for line in text.splitlines()):
-            raise ValueError("Bản dịch có block bị dính nhau (thiếu dòng trống giữa hai block).")
-    if len(translated_blocks) != len(source_blocks):
-        raise ValueError(
-            f"Bản dịch có {len(translated_blocks)}/{len(source_blocks)} block so với SRT gốc."
-        )
-    same_indexes = [block[0] for block in source_blocks] == [block[0] for block in translated_blocks]
-    same_times = srt_block_times(source_blocks) == srt_block_times(translated_blocks)
-    if not same_indexes and not same_times:
-        raise ValueError("Bản dịch lệch cả số thứ tự lẫn mốc thời gian so với SRT gốc.")
-    rebuilt = "\n\n".join(
-        f"{source_index}\n{source_timecode}\n{translated_text}"
-        for (source_index, source_timecode, _), (_, _, translated_text) in zip(
-            source_blocks, translated_blocks
-        )
-    )
-    return validate_translated_srt(source_srt, rebuilt, source_lang=source_lang)
+normalize_translated_srt = translate_validation.normalize_translated_srt
 
 
 def validate_project_result(result, *, allow_manual_srt=True):
@@ -4577,549 +3089,39 @@ def project_files_present(result):
     )
 
 
-def find_last_response(page, selectors):
-    for selector in selectors:
-        locator = page.locator(selector)
-        if locator.count() > 0:
-            return locator.last
-    return None
+find_last_response = translate_gemini.find_last_response
+is_gemini_generating = translate_gemini.is_gemini_generating
+stop_gemini_generation = translate_gemini.stop_gemini_generation
 
 
-def is_gemini_generating(page):
-    stop_selectors = [
-        "button[aria-label*='Stop']",
-        "button[aria-label*='stop']",
-        "button[aria-label*='Dừng']",
-        "button[aria-label*='dừng']",
-        "button.stop-button",
-    ]
-    for selector in stop_selectors:
-        locator = page.locator(selector)
-        if locator.count() > 0 and locator.first.is_visible():
-            return True
-    return False
+extract_gemini_translated_srt = translate_validation.extract_gemini_translated_srt
 
 
-def stop_gemini_generation(page):
-    stop_selectors = [
-        "button[aria-label*='Stop']",
-        "button[aria-label*='stop']",
-        "button[aria-label*='Dừng']",
-        "button[aria-label*='dừng']",
-        "button.stop-button",
-    ]
-    for selector in stop_selectors:
-        locator = page.locator(selector)
-        if locator.count() > 0 and locator.first.is_visible():
-            try:
-                locator.first.click(timeout=2000)
-                return True
-            except Exception:
-                pass
-    return False
+translate_gemini_chunk = translate_gemini.translate_gemini_chunk
 
 
-def extract_gemini_translated_srt(response, source_srt, source_lang=None):
-    if not response:
-        raise RuntimeError("Không tìm thấy câu trả lời của AI để trích xuất phụ đề.")
-    code_blocks = response.locator("pre")
-    if code_blocks.count() == 0:
-        code_blocks = response.locator("code")
-    # Keep only code blocks that contain subtitles (a term list is ignored) and join
-    # them with a blank line so a reply split over two blocks stays valid SRT.
-    subtitle_blocks = [
-        text.strip()
-        for text in (code_blocks.all_inner_texts() if code_blocks.count() > 0 else [])
-        if SRT_TIMECODE_PATTERN.search(text)
-    ]
-    if subtitle_blocks:
-        translated_srt = "\n\n".join(subtitle_blocks) + "\n"
-    else:
-        translated_srt = response.inner_text()
-    translated_srt = re.sub(r'^```[a-zA-Z0-9]*\n', '', translated_srt, flags=re.MULTILINE)
-    translated_srt = re.sub(r'\n```$', '', translated_srt)
-    return normalize_translated_srt(source_srt, translated_srt.strip(), source_lang=source_lang)
-
-
-def translate_gemini_chunk(
-    gemini_page,
-    prompt_input,
-    response_selectors,
-    submit_selectors,
-    source_srt,
-    chunk_index,
-    chunk_count,
-    translation_instructions=None,
-    source_lang="ch",
-    glossary=None,
-):
-    previous_response = find_last_response(gemini_page, response_selectors)
-    previous_response_text = previous_response.inner_text() if previous_response else ""
-    prompt = build_translation_prompt(
-        source_srt,
-        translation_instructions,
-        source_lang=source_lang,
-        glossary=glossary,
-    )
-    log_to_app(
-        f"Nạp đoạn dịch {chunk_index}/{chunk_count} ({len(source_srt):,} ký tự)..."
-    )
-    try:
-        prompt_input.focus()
-        prompt_input.fill(prompt, timeout=120_000)
-    except Exception as error:
-        raise RuntimeError(
-            f"Không thể nạp đoạn dịch {chunk_index}/{chunk_count} "
-            f"({len(source_srt):,} ký tự): {type(error).__name__}."
-        ) from error
-
-    submit_btn = first_visible_locator(
-        gemini_page,
-        submit_selectors,
-        require_enabled=True,
-    )
-    if not submit_btn:
-        raise RuntimeError("Không tìm thấy nút gửi của Gemini; không thể gửi an toàn.")
-
-    log_to_app(f"Gửi đoạn dịch {chunk_index}/{chunk_count} sang NotebookLM...")
-    submit_btn.click()
-    log_to_app(f"Chờ Gemini trả lời đoạn {chunk_index}/{chunk_count}...")
-    start_wait = time.monotonic()
-    last_length = 0
-    stable_count = 0
-    while True:
-        if cancel_requested():
-            stop_gemini_generation(gemini_page)
-            check_cancel_requested()
-            raise WorkflowCancelled("Đã huỷ quy trình theo yêu cầu.")
-        if time.monotonic() - start_wait > 300:
-            stop_gemini_generation(gemini_page)
-            raise TimeoutError(
-                f"Thời gian dịch đoạn {chunk_index}/{chunk_count} của Gemini quá lâu (quá 5 phút)."
-            )
-        current_response = find_last_response(gemini_page, response_selectors)
-        if current_response:
-            try:
-                text = current_response.inner_text()
-                length = len(text)
-                if is_gemini_generating(gemini_page):
-                    stable_count = 0
-                    last_length = length
-                elif text and text != previous_response_text and length == last_length:
-                    stable_count += 1
-                    if stable_count >= 3:
-                        break
-                else:
-                    stable_count = 0
-                    last_length = length
-            except Exception:
-                pass
-        time.sleep(1)
-
-    translated = extract_gemini_translated_srt(
-        find_last_response(gemini_page, response_selectors),
-        source_srt,
-        source_lang=source_lang,
-    )
-    log_to_app(f"Đã dịch xong đoạn {chunk_index}/{chunk_count}.")
-    return translated
-
-
-def infer_translation_video_path(srt_path):
-    directory = os.path.dirname(srt_path)
-    base_name = os.path.splitext(os.path.basename(srt_path))[0]
-    if base_name.endswith(".raw"):
-        base_name = base_name[:-4]
-    for extension in local_source.LOCAL_VIDEO_EXTENSIONS:
-        candidate = os.path.join(directory, base_name + extension)
-        if os.path.isfile(candidate):
-            return candidate
-    return os.path.join(directory, base_name + ".mp4")
-
-
-def translation_output_path(srt_path, output_srt=None):
-    if output_srt:
-        return output_srt
-    directory = os.path.dirname(srt_path)
-    base_name = os.path.splitext(os.path.basename(srt_path))[0]
-    if base_name.endswith(".raw"):
-        base_name = base_name[:-4]
-    return os.path.join(directory, base_name + ".vi.srt")
+infer_translation_video_path = translate_api.infer_translation_video_path
+translation_output_path = translate_api.translation_output_path
 
 
 def write_text_atomic(path, content):
-    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
-    temporary_path = f"{path}.{uuid.uuid4().hex}.tmp"
-    try:
-        with open(temporary_path, "w", encoding="utf-8", newline="\n") as output_file:
-            output_file.write(content)
-        os.replace(temporary_path, path)
-    finally:
-        if os.path.exists(temporary_path):
-            os.remove(temporary_path)
+    fsio.write_text_atomic(os.path.abspath(path), content, **legacy_write_options(path))
 
 
-def translate_api_chunk(runtime_config, source_srt, chunk_index, chunk_count):
-    source_lang = runtime_config.get("source_lang") or "ch"
-    messages = [
-        {
-            "role": "system",
-            "content": build_translation_system_prompt(source_lang),
-        },
-        {
-            "role": "user",
-            "content": build_translation_prompt(
-                source_srt,
-                runtime_config.get("translation_instructions"),
-                source_lang=source_lang,
-                glossary=runtime_config.get("glossary"),
-            ),
-        },
-    ]
-    for attempt in range(1, TRANSLATION_API_MAX_ATTEMPTS + 1):
-        check_cancel_requested()
-        log_to_app(
-            f"Gửi đoạn {chunk_index}/{chunk_count} tới {runtime_config['label']} "
-            f"(lần thử {attempt}/{TRANSLATION_API_MAX_ATTEMPTS})..."
-        )
-        label = runtime_config["label"]
-        try:
-            use_stream = not runtime_config.get("stream_unsupported")
-            try:
-                response = request_translation_completion(runtime_config, messages, stream=use_stream)
-            except TranslationApiError as error:
-                if not (use_stream and error.stream_unsupported):
-                    raise
-                # Remember the rejection so later chunks of this job go straight to JSON.
-                runtime_config["stream_unsupported"] = True
-                log_to_app(f"{label} không hỗ trợ streaming; chuyển sang JSON đầy đủ.", "error")
-                response = request_translation_completion(runtime_config, messages, stream=False)
-            translated = extract_api_translated_srt(response, source_srt, source_lang=source_lang)
-            log_to_app(f"Đã dịch xong đoạn {chunk_index}/{chunk_count}.")
-            return translated
-        except TranslationApiError as error:
-            if not error.retryable or attempt >= TRANSLATION_API_MAX_ATTEMPTS:
-                raise TranslationApiError(
-                    f"Dịch đoạn {chunk_index}/{chunk_count} qua {label} thất bại: {error}",
-                    status=error.status,
-                ) from error
-            planned_delay = TRANSLATION_API_RETRY_DELAYS[
-                min(attempt - 1, len(TRANSLATION_API_RETRY_DELAYS) - 1)
-            ]
-            delay = max(planned_delay, error.retry_after or 0)
-            log_to_app(
-                f"API lỗi ở đoạn {chunk_index}/{chunk_count}; thử lại sau {delay} giây: {error}",
-                "error",
-            )
-        except ValueError as error:
-            # The model answered, but the SRT failed validation (missing blocks, changed
-            # timestamps, Chinese or bilingual echo); the same request rarely does better.
-            raise RuntimeError(
-                f"Dịch đoạn {chunk_index}/{chunk_count} qua {label} thất bại: {error}"
-            ) from error
-        for _ in range(int(delay)):
-            check_cancel_requested()
-            time.sleep(1)
-    raise RuntimeError("Không thể dịch đoạn phụ đề qua API.")
+translate_api_chunk = translate_api.translate_api_chunk
 
 
-def close_quietly(resource):
-    try:
-        if resource is not None:
-            resource.close()
-    except Exception:
-        pass
+close_quietly = translate_api_client.close_quietly
+close_in_background = translate_api_client.close_in_background
+run_cancellable = translate_api_client.run_cancellable
+request_translation_completion = translate_api_client.request_translation_completion
 
 
-def close_in_background(resource):
-    """Close without waiting: HTTPResponse.close() blocks while another thread is in read()."""
-    if resource is not None:
-        Thread(target=close_quietly, args=(resource,), daemon=True).start()
+translation_cache_fingerprint = translate_api.translation_cache_fingerprint
+translate_srt_via_api = translate_api.translate_srt_via_api
 
 
-def run_cancellable(func, *, deadline_seconds, timeout_message):
-    """Run a blocking network call in a helper thread; stop waiting on cancel or deadline.
-
-    func receives a callback that records the open response. Closing that response
-    unblocks a read stuck on a slow or silent server, so Cancel takes effect within
-    about half a second instead of when the server finally finishes.
-    """
-    state = {"response": None, "aborted": False}
-    result = {}
-    done = Event()
-
-    def remember_response(response):
-        state["response"] = response
-        if state["aborted"]:
-            close_quietly(response)
-
-    def target():
-        try:
-            result["value"] = func(remember_response)
-        except BaseException as error:
-            result["error"] = error
-        finally:
-            done.set()
-
-    Thread(target=target, daemon=True).start()
-    deadline = time.monotonic() + deadline_seconds
-    while not done.wait(0.5):
-        cancelled = cancel_requested()
-        if cancelled or time.monotonic() >= deadline:
-            state["aborted"] = True
-            close_in_background(state["response"])
-            if cancelled:
-                check_cancel_requested()
-                raise WorkflowCancelled("Đã huỷ quy trình theo yêu cầu.")
-            raise TranslationApiError(timeout_message, retryable=True)
-    if "error" in result:
-        raise result["error"]
-    return result.get("value")
-
-
-def request_translation_completion(runtime_config, messages, *, stream):
-    deadline_seconds = TRANSLATION_API_REQUEST_DEADLINE_SECONDS
-    return run_cancellable(
-        lambda remember_response: call_openai_compatible_api(
-            runtime_config,
-            messages,
-            max_tokens=32_768,
-            stream=stream,
-            response_hook=remember_response,
-        ),
-        deadline_seconds=deadline_seconds,
-        timeout_message=(
-            f"API dịch không trả lời xong trong hạn chót {math.ceil(deadline_seconds / 60)} phút."
-        ),
-    )
-
-
-def translation_cache_fingerprint(runtime_config):
-    """Separate resumable chunks whenever the translation configuration changes."""
-    source_lang = runtime_config.get("source_lang") or "ch"
-    instructions = validate_translation_instructions(runtime_config.get("translation_instructions"))
-    glossary = runtime_config.get("glossary")
-    glossary_hash = str(runtime_config.get("glossary_hash") or translation_glossary.fingerprint(glossary))
-    # Hash the exact prompt templates so any wording change starts fresh parts.
-    prompt_template = (
-        build_translation_system_prompt(source_lang)
-        + build_translation_prompt(
-            "{SRT}",
-            instructions,
-            source_lang=source_lang,
-            glossary=glossary if glossary_hash else None,
-        )
-    )
-    identity = {
-        "provider": str(runtime_config.get("provider") or ""),
-        "base_url": str(runtime_config.get("base_url") or ""),
-        "model": str(runtime_config.get("model") or ""),
-        "prompt_version": TRANSLATION_PROMPT_VERSION,
-        "source_lang": source_lang,
-        "prompt_template": hashlib.sha256(prompt_template.encode("utf-8")).hexdigest(),
-        "translation_instructions": instructions,
-    }
-    if glossary_hash:
-        identity["glossary_hash"] = glossary_hash
-    encoded = json.dumps(identity, ensure_ascii=False, sort_keys=True).encode("utf-8")
-    return hashlib.sha256(encoded).hexdigest()[:12]
-
-
-def translate_srt_via_api(srt_path, runtime_config, output_srt=None, source_lang="ch"):
-    check_cancel_requested()
-    # A per-job copy: it carries the source language and remembers whether the
-    # gateway rejected streaming, without changing the caller's settings dict.
-    runtime_config = {**runtime_config, "source_lang": source_lang or "ch"}
-    with open(srt_path, "r", encoding="utf-8-sig") as source_file:
-        srt_content = source_file.read().strip()
-    if not srt_content:
-        raise ValueError("File phụ đề trống. Không có gì để dịch.")
-
-    video_path = infer_translation_video_path(srt_path)
-    video_duration = get_video_duration_seconds(video_path) if os.path.isfile(video_path) else None
-    translation_chunks, is_chunked = split_srt_for_translation(
-        srt_content,
-        video_duration_seconds=video_duration,
-    )
-    if is_chunked:
-        log_to_app(
-            f"SRT dài hoặc dày; chia thành {len(translation_chunks)} đoạn để dịch qua "
-            f"{runtime_config['label']}."
-        )
-    else:
-        log_to_app(f"SRT nằm trong giới hạn một request; gửi một lần qua {runtime_config['label']}.")
-
-    output_translated_srt = translation_output_path(srt_path, output_srt)
-    parts_dir = output_translated_srt + ".parts"
-    os.makedirs(parts_dir, exist_ok=True)
-    translated_chunks = []
-    config_hash = translation_cache_fingerprint(runtime_config)
-    try:
-        for chunk_index, source_chunk in enumerate(translation_chunks, 1):
-            source_hash = hashlib.sha256(source_chunk.encode("utf-8")).hexdigest()[:16]
-            part_path = os.path.join(
-                parts_dir,
-                f"part-{chunk_index:04d}-{source_hash}-{config_hash}.srt",
-            )
-            translated = None
-            if os.path.isfile(part_path):
-                try:
-                    with open(part_path, "r", encoding="utf-8-sig") as cached_file:
-                        translated = normalize_translated_srt(
-                            source_chunk, cached_file.read().strip(), source_lang=source_lang
-                        )
-                    log_to_app(f"Dùng lại đoạn dịch đã lưu {chunk_index}/{len(translation_chunks)}.")
-                except (OSError, UnicodeError, ValueError):
-                    translated = None
-            if translated is None:
-                translated = translate_api_chunk(
-                    runtime_config,
-                    source_chunk,
-                    chunk_index,
-                    len(translation_chunks),
-                )
-                write_text_atomic(part_path, translated)
-            translated_chunks.append(translated)
-
-        translated_srt = normalize_translated_srt(
-            srt_content,
-            "\n\n".join(chunk.strip() for chunk in translated_chunks),
-            source_lang=source_lang,
-        )
-        write_text_atomic(output_translated_srt, translated_srt)
-    except Exception:
-        log_to_app(
-            f"Các đoạn dịch tạm được giữ tại: {parts_dir}; lần chạy lại sẽ tiếp tục từ đoạn đã xong.",
-            "error",
-        )
-        raise
-    else:
-        shutil.rmtree(parts_dir, ignore_errors=True)
-
-    log_to_app(f"Đã tạo file phụ đề dịch thành công: {output_translated_srt}")
-    return output_translated_srt
-
-
-@browser_automation
-def translate_srt_via_gemini_edge(
-    srt_path,
-    notebook_url,
-    output_srt=None,
-    translation_instructions=None,
-    source_lang="ch",
-    glossary=None,
-):
-    check_cancel_requested()
-    log_to_app("Đang đọc nội dung phụ đề thô...")
-    with open(srt_path, "r", encoding="utf-8-sig") as f:
-        srt_content = f.read().strip()
-    if not srt_content:
-        raise ValueError("File phụ đề trống. Không có gì để dịch.")
-    translation_instructions = validate_translation_instructions(
-        translation_instructions
-    )
-
-    video_path = infer_translation_video_path(srt_path)
-    video_duration = get_video_duration_seconds(video_path) if os.path.isfile(video_path) else None
-    translation_chunks, is_long_video = split_srt_for_translation(
-        srt_content,
-        video_duration_seconds=video_duration,
-    )
-    if is_long_video:
-        log_to_app(f"SRT dài hoặc dày; chia thành {len(translation_chunks)} đoạn để dịch.")
-    else:
-        log_to_app("SRT nằm trong giới hạn một lượt; dịch toàn bộ trong một lần.")
-
-    notebook_url = validate_notebook_url(notebook_url)
-    edge_background = bool(load_app_config().get("edge_background", True))
-    ensure_browser_running()
-    label = browser_label(short=True)
-
-    log_to_app(f"Kết nối Playwright vào {label} để thực hiện dịch phụ đề...")
-    with get_sync_playwright()() as p:
-        context = browser_context(p)
-        notebook_id = urlparse(notebook_url).path.rstrip("/").rsplit("/", 1)[-1]
-        gemini_page = next(
-            (page for page in context.pages if notebook_id in page.url),
-            None,
-        )
-        if not gemini_page:
-            log_to_app(f"Notebook chưa mở. Đang mở Notebook trong {label}: {notebook_url}...")
-            # The browser starts on one blank tab; reuse it so Notebook never gets a twin tab.
-            gemini_page = reuse_blank_page(context)
-            gemini_page.goto(notebook_url)
-            gemini_page.wait_for_timeout(5000)
-
-        log_to_app(f"Đã liên kết thành công với tab Notebook: '{gemini_page.title()}'")
-        log_to_app("Đang chờ giao diện Notebook sẵn sàng...")
-        prompt_input = wait_for_gemini_prompt(gemini_page)
-        if prompt_input is None and browser_capture.page_needs_attention(gemini_page):
-            require_visible_browser(context, gemini_page)
-            log_to_app("Vui lòng hoàn tất xác minh trong trình duyệt; app chờ tối đa 3 phút.")
-            prompt_input = wait_for_gemini_prompt(gemini_page, timeout_seconds=180)
-        if prompt_input is None and edge_page_needs_login(gemini_page):
-            require_visible_browser(context, gemini_page)
-            raise EdgeLoginRequired(
-                f"Phiên Google đã hết hạn. {label} đã được mở để đăng nhập; đăng nhập xong hãy bấm Chạy lại."
-            )
-        if prompt_input is None:
-            if edge_background:
-                require_visible_browser(context, gemini_page)
-                raise EdgeLoginRequired(
-                    f"App chưa tìm thấy khung chat của Notebook khi {label} chạy ẩn. "
-                    f"{label} đã được mở để kiểm tra; khi khung chat hiện ra hãy bấm Chạy lại."
-                )
-            raise RuntimeError("Không tìm thấy khung nhập liệu chat của Gemini.")
-        set_browser_window_visibility(context, gemini_page, not edge_background)
-
-        response_selectors = [
-            "message-content",
-            ".model-response",
-            ".assistant-message",
-            "[data-message-author='assistant']",
-            "div.markdown",
-            ".chat-message",
-        ]
-        submit_selectors = [
-            "button.send-button",
-            "button[aria-label*='Send']",
-            "button[aria-label*='Gửi']",
-            "button[aria-label*='send']",
-            "button[aria-label*='gửi']",
-        ]
-        translated_chunks = []
-        for chunk_index, source_chunk in enumerate(translation_chunks, 1):
-            check_cancel_requested()
-            try:
-                translated_chunks.append(
-                    translate_gemini_chunk(
-                        gemini_page,
-                        prompt_input,
-                        response_selectors,
-                        submit_selectors,
-                        source_chunk,
-                        chunk_index,
-                        len(translation_chunks),
-                        translation_instructions,
-                        source_lang=source_lang,
-                        glossary=glossary,
-                    )
-                )
-            except RuntimeError as error:
-                if edge_background and "nút gửi" in str(error):
-                    set_browser_window_visibility(context, gemini_page, True)
-                    raise EdgeLoginRequired(str(error)) from error
-                raise
-
-    translated_srt = normalize_translated_srt(
-        srt_content,
-        "\n\n".join(chunk.strip() for chunk in translated_chunks),
-        source_lang=source_lang,
-    )
-    output_translated_srt = translation_output_path(srt_path, output_srt)
-    write_text_atomic(output_translated_srt, translated_srt)
-    log_to_app(f"Đã tạo file phụ đề dịch thành công: {output_translated_srt}")
-    return output_translated_srt
+translate_srt_via_gemini_edge = translate_gemini.translate_srt_via_gemini_edge
 
 def resolve_douyin_aweme_id(request, notebook_url=""):
     """aweme ID of a Douyin SourceRequest: from the URL, over HTTP, or in the browser as a last resort."""
@@ -6029,202 +4031,32 @@ def create_local_video_preview(upload):
         preview_lock.release()
 
 
-def get_job_retry_step(job):
-    result = job.get("result") if isinstance(job.get("result"), dict) else {}
-    available_video = result.get("video") or ""
-    if not os.path.isfile(str(available_video)):
-        available_video = result.get("video_destination") or ""
-    if os.path.isfile(str(available_video)):
-        translation_failed = job.get("step") == "translate" or job.get("resume_step") == "translate"
-        if translation_failed and os.path.isfile(str(result.get("raw_srt") or "")):
-            return "translate"
-        return "ocr"
-    return "download"
+get_job_retry_step = workflow_queue.get_job_retry_step
+job_disk_bytes = workflow_queue.job_disk_bytes
 
 
-def job_disk_bytes(job, keep_srt=True):
-    try:
-        return storage.reclaimable_bytes(storage.inventory(storage.candidates(job, keep_srt)))
-    except OSError:
-        return 0
+# A queue snapshot used to walk the files of every job on every change: about 0.5 s
+# for 500 jobs. Finished jobs now reuse their sizes while their files look unchanged.
+# The time limit covers what the key cannot see, such as hard-link counts.
+DISK_USAGE_CACHE = TtlCache(30.0)
+DISK_USAGE_PATH_KEYS = (*storage.VIDEO_KEYS, "raw_srt", "translated_srt")
 
 
-def _reserve_pipeline_job(job_id, paths=()):
-    if not job_id:
-        return
-    normalized = {storage.canonical(path) for path in paths if isinstance(path, str) and path}
-    with pipeline_state_lock:
-        pipeline_inflight_jobs.add(job_id)
-        if normalized:
-            pipeline_inflight_paths[job_id] = pipeline_inflight_paths.get(job_id, set()) | normalized
+job_disk_cache_key = workflow_queue.job_disk_cache_key
+job_disk_sizes = workflow_queue.job_disk_sizes
 
 
-def _release_pipeline_job(job_id):
-    if not job_id:
-        return
-    with pipeline_state_lock:
-        pipeline_inflight_jobs.discard(job_id)
-        pipeline_inflight_paths.pop(job_id, None)
+_reserve_pipeline_job = workflow_pipeline._reserve_pipeline_job
+_release_pipeline_job = workflow_pipeline._release_pipeline_job
+pipeline_uses_job = workflow_pipeline.pipeline_uses_job
+pipeline_any_active = workflow_pipeline.pipeline_any_active
+pipeline_protected_paths = workflow_pipeline.pipeline_protected_paths
+editor_uses_job = workflow_pipeline.editor_uses_job
+editor_protected_paths = workflow_pipeline.editor_protected_paths
 
 
-def pipeline_uses_job(job_id):
-    with pipeline_state_lock:
-        return job_id in pipeline_inflight_jobs
-
-
-def pipeline_any_active():
-    with pipeline_state_lock:
-        if pipeline_inflight_jobs:
-            return True
-        live = {th for th in pipeline_publish_threads if th.is_alive()}
-        pipeline_publish_threads.intersection_update(live)
-        return bool(live)
-
-
-def pipeline_protected_paths():
-    with pipeline_state_lock:
-        return set().union(*pipeline_inflight_paths.values()) if pipeline_inflight_paths else set()
-
-
-def editor_uses_job(job_id):
-    adapter = globals().get("editor_api")
-    upload = globals().get("uploader_api")
-    return bool(
-        (adapter and adapter.jobs.active(job_id))
-        or (upload and upload.active(job_id))
-        or pipeline_uses_job(job_id)
-    )
-
-
-def editor_protected_paths():
-    adapter = globals().get("editor_api")
-    paths = adapter.jobs.protected_paths() if adapter else set()
-    upload = globals().get("uploader_api")
-    return paths | (upload.protected_paths() if upload else set()) | pipeline_protected_paths()
-
-
-def bulk_delete_jobs(ids, *, delete_files=False, keep_srt=True, dry_run=False):
-    if not isinstance(ids, list) or not ids or len(ids) > MAX_IN_MEMORY_JOBS:
-        raise ValueError("ids phải là danh sách ID không rỗng trong giới hạn hàng đợi.")
-    if any(not isinstance(value, str) or not value.strip() for value in ids):
-        raise ValueError("ID job không hợp lệ.")
-    if any(type(value) is not bool for value in (delete_files, keep_srt, dry_run)):
-        raise ValueError("delete_files, keep_srt và dry_run phải là boolean.")
-    ids = list(dict.fromkeys(ids))
-    failures, deleted_ids, freed_bytes = [], [], 0
-    with operation_admission_lock, queue_state_lock:
-        jobs_by_id = {job["id"]: job for job in workflow_jobs}
-        selected = []
-        for job_id in ids:
-            job = jobs_by_id.get(job_id)
-            if not job:
-                failures.append({"id": job_id, "error": "Không tìm thấy job."})
-            elif (job.get("status") == "running" or job_id in {current_job_id, prefetch_job_id}
-                  or editor_uses_job(job_id)):
-                failures.append({"id": job_id, "error": "Job đang được VietSub/Auto Edit xử lý; chưa thể xoá."})
-            else:
-                selected.append(job)
-        selected_ids = {job["id"] for job in selected}
-        plans, planned_items = {}, {}
-        protected = editor_protected_paths()
-        if delete_files:
-            if preview_lock.locked():
-                raise RuntimeError("Hãy chờ chuẩn bị preview xong trước khi xoá file.")
-            for job in workflow_jobs:
-                if job["id"] not in selected_ids:
-                    protected.update(storage.candidates(job, keep_srt=False))
-            for job in selected:
-                paths = set()
-                try:
-                    paths = storage.candidates(job, keep_srt) - protected
-                    planned_items[job["id"]] = storage.inventory(paths)
-                    plans[job["id"]] = paths
-                except OSError as error:
-                    protected.update(paths)
-                    failures.append({"id": job["id"], "error": redaction.redact_error(error)})
-            # A failed inventory protects all its recorded assets, including SRT,
-            # from a different selected job. Healthy jobs can still be cleaned.
-            for job in selected:
-                if job["id"] not in plans:
-                    protected.update(storage.video_paths(job))
-                    result = job.get("result") or {}
-                    protected.update(storage.canonical(result[key]) for key in ("raw_srt", "translated_srt")
-                                     if isinstance(result.get(key), str) and result[key])
-            plans = {key: paths - protected for key, paths in plans.items()}
-        items = {path: info for key, inventory in planned_items.items()
-                 for path, info in inventory.items() if path in plans[key]}
-        estimate = storage.reclaimable_bytes(items)
-        if dry_run:
-            eligible = sum(not delete_files or job["id"] in plans for job in selected)
-            return {"selected_count": eligible, "reclaimable_bytes": estimate,
-                    "failures": failures, "deleted_ids": [], "freed_bytes": 0}
-        # Fail before any unlink if durable queue state is unavailable. Records
-        # with unlink failures remain retryable; missing files are idempotent.
-        if items:
-            try:
-                persist_queue_state_locked()
-            except (OSError, UnicodeError) as error:
-                raise QueuePersistenceError(str(error)) from error
-        file_errors = []
-        if items:
-            freed_bytes, file_errors = storage.delete_inventory(items)
-        failed_paths = {entry["path"] for entry in file_errors}
-        for job in selected:
-            job_id = job["id"]
-            if delete_files and job_id not in plans:
-                continue
-            errors = [redaction.redact_error(entry["error"]) for entry in file_errors if entry["path"] in plans.get(job_id, ())]
-            if errors:
-                failures.append({"id": job_id, "error": "; ".join(errors)})
-            else:
-                deleted_ids.append(job_id)
-        if deleted_ids and not delete_files:
-            # A record-only choice also survives the next startup cache prune.
-            # Pin only app-managed inputs, never write beside external local files.
-            for job in selected:
-                if job["id"] not in deleted_ids:
-                    continue
-                for path in storage.video_paths(job):
-                    if (is_managed_local_video(path) or path_is_within(path, get_download_cache_dir())) and storage.safe_regular(path):
-                        with open(path + ".vietsub-keep", "a", encoding="utf-8"):
-                            pass
-        if deleted_ids:
-            candidate_jobs = [job for job in workflow_jobs if job["id"] not in deleted_ids]
-            commit_queue_jobs_locked(candidate_jobs)
-    # Expire previews only for paths actually removed. Record-only deletion
-    # deliberately leaves managed uploads and all other files untouched.
-    if delete_files:
-        with preview_registry_lock:
-            for preview_id, preview in list(preview_registry.items()):
-                path = preview.get("source_video")
-                if path and storage.canonical(path) in items and storage.canonical(path) not in failed_paths:
-                    preview_registry.pop(preview_id, None)
-    return {"deleted_ids": deleted_ids, "freed_bytes": freed_bytes,
-            "reclaimable_bytes": estimate, "failures": failures, "jobs": queue_snapshot()}
-
-
-def serialize_job(job):
-    serialized = {
-        key: job.get(key)
-        for key in (
-            "id", "source_url", "video_id", "video_title", "project_name", "ocr_lang",
-            "crop_coords", "video_resolution", "preview_id", "status", "step", "error",
-            "error_code", "result",
-            "created_at", "started_at", "finished_at", "source_type", "needs_edge_login",
-            "resume_step", "channel_preset_id", "pipeline",
-        )
-    }
-    serialized["retry_step"] = (
-        get_job_retry_step(job) if job.get("status") in {"error", "cancelled"} else None
-    )
-    serialized["result_ready"] = (
-        job.get("status") == "success"
-        and bool(job.get("result_ready"))
-        and project_files_present(serialized.get("result"))
-    )
-    serialized["disk_bytes"] = job_disk_bytes(job)
-    serialized["disk_bytes_with_srt"] = job_disk_bytes(job, keep_srt=False)
-    return serialized
+bulk_delete_jobs = workflow_queue.bulk_delete_jobs
+serialize_job = workflow_queue.serialize_job
 
 
 PERSISTED_JOB_KEYS = (
@@ -6236,1280 +4068,47 @@ PERSISTED_JOB_KEYS = (
 )
 
 
-def persisted_job(job):
-    return {key: job.get(key) for key in PERSISTED_JOB_KEYS}
-
-
-def write_queue_file(path, jobs):
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    temporary_path = f"{path}.{uuid.uuid4().hex}.tmp"
-    payload = {
-        "version": QUEUE_SCHEMA_VERSION,
-        "jobs": [persisted_job(job) for job in jobs[-MAX_PERSISTED_JOBS:]],
-    }
-    try:
-        with open(temporary_path, "w", encoding="utf-8") as handle:
-            json.dump(payload, handle, indent=2, ensure_ascii=False)
-        os.replace(temporary_path, path)
-    finally:
-        if os.path.exists(temporary_path):
-            os.remove(temporary_path)
-
-
-def persist_queue_state_locked(jobs=None):
-    if app.config.get("TESTING") or not queue_persistence_enabled:
-        return
-    write_queue_file(QUEUE_PATH, workflow_jobs if jobs is None else jobs)
-
-
-def replace_queue_jobs_locked(candidate_jobs):
-    global queue_revision
-    workflow_jobs[:] = candidate_jobs
-    queue_revision += 1
-
-
-def commit_queue_jobs_locked(candidate_jobs, *, retain_on_failure=False):
-    try:
-        persist_queue_state_locked(candidate_jobs)
-    except (OSError, UnicodeError) as error:
-        if retain_on_failure:
-            replace_queue_jobs_locked(candidate_jobs)
-        if isinstance(error, QueuePersistenceError):
-            raise
-        raise QueuePersistenceError(str(error)) from error
-    replace_queue_jobs_locked(candidate_jobs)
-
-
-def normalize_persisted_job(value):
-    if not isinstance(value, dict):
-        return None
-    try:
-        ocr_lang = validate_ocr_lang(value.get("ocr_lang", "ch"))
-        crop_coords = validate_crop_coords(value.get("crop_coords"))
-        resolution = validate_video_resolution(value.get("video_resolution"))
-    except ValueError:
-        return None
-
-    status = value.get("status")
-    if status not in {"queued", "running", "success", "error", "cancelled"}:
-        status = "error"
-    error = str(value.get("error") or "")
-    if status == "running":
-        status = "error"
-        error = "App đã đóng khi job đang chạy. Bấm Chạy lại để tiếp tục từ file đã có."
-
-    valid_source_types = {"local", *DOWNLOAD_SOURCE_TYPES}
-    source_type = value.get("source_type") if value.get("source_type") in valid_source_types else "douyin"
-    result = value.get("result") if isinstance(value.get("result"), dict) else {}
-    source_video = str(value.get("source_video") or "")
-    if (source_type == "local" and not result.get("source_video_deleted")
-            and not os.path.isfile(source_video) and not os.path.isfile(str(result.get("video") or ""))):
-        status = "error"
-        error = "Video local không còn tồn tại. Hãy chọn lại file MP4."
-
-    error_code = value.get("error_code") if value.get("error_code") in JOB_ERROR_CODES else ""
-    result_ready = bool(value.get("result_ready", False))
-    if status == "success" and (
-        "result_ready" not in value or result_ready
-    ):
-        # Recheck successful files so older false-positive translations become retryable.
-        result_ready = project_result_ready(result)
-        if not result_ready:
-            status = "error"
-            if project_files_present(result) and os.path.isdir(str(result.get("project_dir") or "")):
-                error_code = "translation_invalid"
-                error = (
-                    "File phụ đề dịch không hợp lệ (thiếu block, sai timestamp hoặc chưa được dịch). "
-                    "Hãy chạy lại bước dịch."
-                )
-            else:
-                error_code = "project_missing"
-                error = (
-                    "Không tìm thấy file dự án ở vị trí cũ; thư mục có thể đã bị di chuyển, "
-                    "đổi tên hoặc xoá. Hãy trả thư mục về vị trí cũ rồi mở lại app, hoặc xoá job này."
-                )
-
-    return {
-        "id": str(value.get("id") or uuid.uuid4().hex),
-        "source_url": str(value.get("source_url") or ""),
-        "video_id": str(value.get("video_id") or ""),
-        "video_title": str(value.get("video_title") or ""),
-        "source_video": source_video,
-        "project_name": str(value.get("project_name") or ""),
-        "ocr_lang": ocr_lang,
-        "crop_coords": crop_coords,
-        "video_resolution": (
-            {"width": resolution[0], "height": resolution[1]} if resolution else None
-        ),
-        "preview_id": str(value.get("preview_id") or ""),
-        "use_saved_crop": bool(value.get("use_saved_crop", False)),
-        "source_type": source_type,
-        "managed_source": bool(value.get("managed_source", source_type == "local")),
-        "status": status,
-        "step": value.get("step") if value.get("step") in {"resolve", "download", "ocr", "translate", "done"} else "resolve",
-        "error": error,
-        "result": dict(result),
-        "result_ready": result_ready if status == "success" else False,
-        "error_code": error_code if status in {"error", "cancelled"} else "",
-        "needs_edge_login": bool(value.get("needs_edge_login", False)),
-        "resume_step": (
-            "translate"
-            if status == "error"
-            # Jobs saved before v1.5.4 only carry the legacy Vietnamese message.
-            and (error_code == "translation_invalid" or "tiếng Trung" in error)
-            else value.get("resume_step")
-            if value.get("resume_step") in {"download", "ocr", "translate"}
-            else "download"
-        ),
-        "channel_preset_id": str(value.get("channel_preset_id") or ""),
-        "channel_preset_pinned": bool(
-            value["channel_preset_pinned"]
-            if "channel_preset_pinned" in value
-            else bool(value.get("channel_preset_id"))
-        ),
-        "pipeline": copy.deepcopy(value["pipeline"]) if isinstance(value.get("pipeline"), dict) else None,
-        "created_at": value.get("created_at") or int(time.time()),
-        "started_at": value.get("started_at"),
-        "finished_at": value.get("finished_at"),
-    }
-
-
-def quarantine_corrupt_file(path):
-    if not os.path.isfile(path):
-        return ""
-    # The random suffix keeps two quarantines within the same second apart.
-    quarantined = f"{path}.corrupt-{int(time.time())}-{uuid.uuid4().hex[:8]}"
-    try:
-        os.replace(path, quarantined)
-        log_to_app(f"Đã tách file dữ liệu hỏng để không làm mất dữ liệu: {quarantined}", "error")
-        return quarantined
-    except OSError as error:
-        log_to_app(f"Không thể tách file dữ liệu hỏng: {error}", "error")
-        return ""
-
-
-def load_queue_file(path):
-    """Load saved jobs. Raises OSError when the file exists but cannot be read now."""
-    if not os.path.isfile(path):
-        return []
-    try:
-        text = read_text_file_with_retry(path)
-    except FileNotFoundError:
-        return []
-    try:
-        payload = json.loads(text)
-    except ValueError:
-        quarantine_corrupt_file(path)
-        return []
-    if not isinstance(payload, dict):
-        quarantine_corrupt_file(path)
-        return []
-    version = payload.get("version", 1)
-    if version not in {1, QUEUE_SCHEMA_VERSION}:
-        quarantine_corrupt_file(path)
-        return []
-    values = payload.get("jobs", [])
-    if not isinstance(values, list):
-        quarantine_corrupt_file(path)
-        return []
-    jobs = [normalize_persisted_job(value) for value in values[-MAX_PERSISTED_JOBS:]]
-    return [job for job in jobs if job]
-
-
-def is_managed_local_video(path):
-    if not path:
-        return False
-    try:
-        local_root = os.path.normcase(os.path.abspath(LOCAL_VIDEO_DIR))
-        candidate = os.path.normcase(os.path.abspath(path))
-        return os.path.commonpath([local_root, candidate]) == local_root
-    except (OSError, ValueError):
-        return False
-
-
-def remove_managed_source_if_unused(path):
-    if not is_managed_local_video(path) or os.path.exists(path + ".vietsub-keep"):
-        return
-    target_canon = storage.canonical(path)
-    with operation_admission_lock, queue_state_lock:
-        if target_canon in editor_protected_paths():
-            return
-        in_use = any(
-            job.get("source_video") and storage.canonical(job["source_video"]) == target_canon
-            for job in workflow_jobs
-        )
-        if in_use:
-            return
-        with preview_registry_lock:
-            in_preview = any(
-                preview.get("source_video") and storage.canonical(preview["source_video"]) == target_canon
-                for preview in preview_registry.values()
-            )
-        if in_preview:
-            return
-        try:
-            if storage.safe_regular(path):
-                os.remove(path)
-        except (FileNotFoundError, OSError):
-            pass
-
-
-def prune_orphaned_local_videos(referenced_paths=None):
-    if not os.path.isdir(LOCAL_VIDEO_DIR):
-        return 0
-    referenced = {
-        os.path.normcase(os.path.abspath(path))
-        for path in (referenced_paths or [])
-        if path
-    }
-    cutoff = time.time() - PREVIEW_TTL_SECONDS
-    removed = 0
-    for name in os.listdir(LOCAL_VIDEO_DIR):
-        path = os.path.join(LOCAL_VIDEO_DIR, name)
-        try:
-            if (
-                os.path.isfile(path)
-                and os.path.splitext(name)[1].lower() in local_source.LOCAL_VIDEO_EXTENSIONS
-                and not os.path.exists(path + ".vietsub-keep")
-                and os.path.normcase(os.path.abspath(path)) not in referenced
-                and os.path.getmtime(path) < cutoff
-            ):
-                os.remove(path)
-                removed += 1
-        except OSError:
-            pass
-    return removed
-
-
-def initialize_queue_state():
-    global queue_revision, queue_state_initialized, queue_persistence_enabled
-    with queue_state_lock:
-        if queue_state_initialized:
-            return
-        queue_state_initialized = True
-        try:
-            loaded_jobs = load_queue_file(QUEUE_PATH)
-        except OSError as error:
-            # Keep the unreadable file untouched for this session; never replace it
-            # and never prune local videos whose queue references are unknown.
-            log_to_app(
-                f"Chưa đọc được file hàng đợi ({error}). Phiên này sẽ không ghi đè file cũ; "
-                "hãy đóng các chương trình đang giữ file rồi mở lại app.",
-                "error",
-            )
-            queue_revision += 1
-            return
-        workflow_jobs[:] = loaded_jobs
-        queue_revision += 1
-        queue_persistence_enabled = True
-        referenced_paths = [job.get("source_video") for job in workflow_jobs]
-        try:
-            persist_queue_state_locked()
-        except OSError as error:
-            log_to_app(f"Chưa thể chuẩn hoá file hàng đợi: {error}", "error")
-    removed = prune_orphaned_local_videos(referenced_paths)
-    if removed:
-        log_to_app(f"Đã dọn {removed} video cache mồ côi quá hạn.")
-    try:
-        removed_downloads = prune_download_cache(referenced_paths)
-    except OSError as error:
-        removed_downloads = 0
-        log_to_app(f"Chưa dọn được thư mục tải tạm: {error}", "error")
-    if removed_downloads:
-        log_to_app(f"Đã dọn {removed_downloads} video tải tạm không còn dùng.")
-
-
-def queue_snapshot():
-    # Copy under the lock, then serialize outside it so polling file checks
-    # never block the queue worker's progress updates.
-    with queue_state_lock:
-        jobs = [{**job, "result": dict(job.get("result") or {})} for job in workflow_jobs]
-    return [serialize_job(job) for job in jobs]
-
-
-def enqueue_workflow(
-    video_url,
-    ocr_lang,
-    project_name=None,
-    *,
-    crop_coords=None,
-    video_resolution=None,
-    preview_id="",
-    use_saved_crop=True,
-    autostart=False,
-    channel_preset_id=None,
-):
-    ocr_lang = validate_ocr_lang(ocr_lang)
-    if project_name is not None and not isinstance(project_name, str):
-        raise ValueError("Tên bộ file không hợp lệ.")
-    if channel_preset_id is None:
-        pinned_preset_id = channel_presets.get_active_preset_id(CONFIG_DIR)
-    else:
-        if not isinstance(channel_preset_id, str):
-            raise ValueError("channel_preset_id phải là chuỗi.")
-        pinned_preset_id = channel_preset_id.strip()
-        if pinned_preset_id:
-            channel_presets.get_preset(CONFIG_DIR, pinned_preset_id)
-    preview = get_video_preview(preview_id) if preview_id else None
-    if preview_id and not preview:
-        raise ValueError("Preview đã hết hạn. Hãy tạo lại preview video.")
-    if preview:
-        source_url = preview["source_url"]
-        if video_url != source_url:
-            raise ValueError("Preview không khớp với video đã chọn.")
-        source_type = preview.get("source_type", "douyin")
-    else:
-        request = detect_video_source(video_url)
-        source_url = request.url
-        source_type = request.site
-    normalized_crop = validate_crop_coords(crop_coords)
-    normalized_resolution = validate_video_resolution(video_resolution)
-    job = {
-        "id": uuid.uuid4().hex,
-        "source_url": source_url,
-        "video_id": preview.get("video_id", "") if preview else "",
-        "video_title": preview.get("video_title", "") if preview else "",
-        "source_video": preview.get("source_video", "") if preview else "",
-        "project_name": project_name or "",
-        "ocr_lang": ocr_lang,
-        "crop_coords": normalized_crop,
-        "video_resolution": (
-            {"width": normalized_resolution[0], "height": normalized_resolution[1]}
-            if normalized_resolution else None
-        ),
-        "preview_id": preview_id,
-        "use_saved_crop": bool(use_saved_crop),
-        "source_type": source_type,
-        "managed_source": bool(preview and preview.get("managed_source")),
-        "status": "queued",
-        "step": "resolve",
-        "error": "",
-        "error_code": "",
-        "result": {},
-        "result_ready": False,
-        "needs_edge_login": False,
-        "resume_step": "download",
-        "channel_preset_id": pinned_preset_id,
-        "channel_preset_pinned": True,
-        "pipeline": None,
-        "created_at": int(time.time()),
-        "started_at": None,
-        "finished_at": None,
-    }
-    with queue_state_lock:
-        if len(workflow_jobs) >= MAX_IN_MEMORY_JOBS:
-            raise RuntimeError(
-                f"Hàng đợi đã đạt giới hạn {MAX_IN_MEMORY_JOBS} job. Hãy dọn job đã hoàn tất trước."
-            )
-        candidate_jobs = copy.deepcopy(workflow_jobs)
-        candidate_jobs.append(job)
-        commit_queue_jobs_locked(candidate_jobs)
-    if autostart:
-        start_workflow_queue()
-    return serialize_job(job)
-
-
-def queue_workflow(video_url, ocr_lang, project_name=None):
-    enqueue_workflow(video_url, ocr_lang, project_name, autostart=False)
-    return start_workflow_queue()
-
-
-def run_single_workflow(video_url, ocr_lang, project_name=None):
-    source_url = detect_video_source(video_url).url
-    validate_ocr_lang(ocr_lang)
-    if project_name is not None and not isinstance(project_name, str):
-        raise ValueError("Tên bộ file không hợp lệ.")
-    with operation_admission_lock:
-        if update_install_lock.locked():
-            raise RuntimeError("Ứng dụng đang chuẩn bị cập nhật; chưa thể chạy workflow CLI.")
-        if preview_lock.locked() or not workflow_lock.acquire(blocking=False):
-            raise RuntimeError("Một tác vụ VietSub Studio khác đang chạy.")
-    cancel_event.clear()
-    reset_progress()
-    try:
-        run_workflow_thread(source_url, ocr_lang, project_name, release_workflow_lock=False)
-    finally:
-        cancel_event.clear()
-        workflow_lock.release()
-    return progress_snapshot()
-
-
-def run_prefetch_worker():
-    global prefetch_job_id
-    workflow_context.quiet = True
-    workflow_context.detached = True
-    workflow_context.cancel_event = prefetch_cancel_event
-    try:
-        # Wait until the running job is past its download step so two downloads
-        # never run at the same time.
-        while not prefetch_cancel_event.is_set():
-            with status_lock:
-                status = progress_status["status"]
-                step = progress_status["step"]
-            if status != "running":
-                return
-            if step in {"ocr", "translate"}:
-                break
-            time.sleep(2)
-        if prefetch_cancel_event.is_set():
-            return
-
-        with queue_state_lock:
-            target = next(
-                (
-                    dict(job) for job in workflow_jobs
-                    if job["status"] == "queued"
-                    and not job.get("source_video")
-                    and job.get("source_type", "douyin") in DOWNLOAD_SOURCE_TYPES
-                ),
-                None,
-            )
-            if not target:
-                return
-            prefetch_job_id = target["id"]
-        try:
-            notebook_url = get_translation_browser_url(load_app_config())
-            downloaded = download_video_source(target["source_url"], notebook_url)
-        except WorkflowCancelled:
-            return
-        except Exception:
-            # Best effort only: the queue worker downloads normally on failure.
-            return
-
-        with queue_state_lock:
-            candidate_jobs = copy.deepcopy(workflow_jobs)
-            for job in candidate_jobs:
-                if job["id"] == target["id"] and job["status"] == "queued":
-                    job["source_url"] = downloaded["source_url"]
-                    job["video_id"] = downloaded["video_id"]
-                    job["source_video"] = downloaded["source_video"]
-                    if not job.get("video_title"):
-                        job["video_title"] = downloaded.get("video_title", "")
-                    try:
-                        commit_queue_jobs_locked(candidate_jobs)
-                    except OSError as error:
-                        log_to_app(f"Prefetch chưa thể lưu trạng thái hàng đợi: {error}", "error")
-                    break
-    finally:
-        prefetch_job_id = ""
-        workflow_context.quiet = False
-        workflow_context.detached = False
-        workflow_context.cancel_event = None
-
-
-def start_prefetch_thread():
-    global prefetch_thread
-    if app.config.get("TESTING") or shutdown_event.is_set():
-        return
-    if prefetch_thread and prefetch_thread.is_alive():
-        return
-    prefetch_cancel_event.clear()
-    prefetch_thread = Thread(target=run_prefetch_worker, daemon=True)
-    prefetch_thread.start()
-
-
-def coordinate_prefetch_before_job(job):
-    thread = prefetch_thread
-    if not thread or not thread.is_alive():
-        return
-    if prefetch_job_id == job.get("id"):
-        # The prefetch is fetching exactly this job; let it finish and reuse the file.
-        thread.join()
-    elif not job.get("source_video"):
-        # This job needs its own download; stop the unrelated prefetch first.
-        prefetch_cancel_event.set()
-        thread.join()
-
-
-def missing_runtime_dependencies(source_types):
-    source_types = set(source_types or ())
-    missing = []
-    if not os.path.isfile(resolve_videocr_cli()):
-        missing.append("VideOCR")
-    try:
-        translation_config = get_translation_runtime_config(require_ready=True)
-    except (OSError, UnicodeError, ValueError):
-        missing.append("cấu hình dịch")
-        translation_config = {"provider": ""}
-    # Douyin and Kuaishou pages open in the automation browser, like Notebook translation.
-    needs_browser = translation_config.get("provider") == "notebook" or bool(source_types & BROWSER_SOURCE_TYPES)
-    if needs_browser and not resolve_browser_executable():
-        missing.append(browser_label())
-    if source_types & YTDLP_SOURCE_TYPES and not ytdlp_source.ytdlp_version():
-        missing.append("yt-dlp")
-    return missing
-
-
-def start_workflow_queue():
-    global queue_worker_thread
-    with operation_admission_lock:
-        if shutdown_event.is_set():
-            raise RuntimeError("Ứng dụng đang đóng; chưa thể chạy hàng đợi.")
-        if update_install_lock.locked():
-            raise RuntimeError("Ứng dụng đang chuẩn bị cập nhật; chưa thể chạy hàng đợi.")
-        if preview_lock.locked():
-            raise RuntimeError("Hãy chờ preview hiện tại chuẩn bị xong trước khi chạy hàng đợi.")
-        with queue_state_lock:
-            has_queued = any(job["status"] == "queued" for job in workflow_jobs)
-            if not has_queued:
-                raise RuntimeError("Hàng đợi chưa có video nào sẵn sàng.")
-            queued_sources = {
-                job.get("source_type", "douyin")
-                for job in workflow_jobs
-                if job["status"] == "queued"
-            }
-            missing = [] if app.config.get("TESTING") else missing_runtime_dependencies(queued_sources)
-            if missing:
-                raise RuntimeError("Thiếu thành phần bắt buộc: " + ", ".join(missing) + ".")
-            if queue_worker_thread and queue_worker_thread.is_alive():
-                return queue_worker_thread
-            queue_worker_thread = Thread(target=run_queue_worker, daemon=True)
-            queue_worker_thread.start()
-            return queue_worker_thread
-
-
-def run_queue_worker():
-    global current_job_id, queue_worker_thread
-    while True:
-        with queue_state_lock:
-            picked = None
-            if not shutdown_event.is_set():
-                picked = next((item for item in workflow_jobs if item["status"] == "queued"), None)
-            if not picked:
-                current_job_id = ""
-                queue_worker_thread = None
-                return
-            picked_snapshot = {"id": picked["id"], "source_video": picked.get("source_video", "")}
-        # Outside the lock: wait for a prefetch of this exact job, or stop an unrelated one.
-        coordinate_prefetch_before_job(picked_snapshot)
-        with queue_state_lock:
-            if shutdown_event.is_set():
-                current_job_id = ""
-                queue_worker_thread = None
-                return
-            candidate_jobs = copy.deepcopy(workflow_jobs)
-            job = next(
-                (
-                    item for item in candidate_jobs
-                    if item["id"] == picked_snapshot["id"] and item["status"] == "queued"
-                ),
-                None,
-            )
-            if not job:
-                continue
-            job.update({
-                "status": "running",
-                "error": "",
-                "error_code": "",
-                "needs_edge_login": False,
-                "result_ready": False,
-                "started_at": int(time.time()),
-            })
-            # Clear the previous job's cancel before this job becomes visible as
-            # running, so a cancel sent from here on applies to this job.
-            cancel_event.clear()
-            current_job_id = job["id"]
-            job_data = copy.deepcopy(job)
-            try:
-                commit_queue_jobs_locked(candidate_jobs)
-            except OSError as error:
-                current_job_id = ""
-                log_to_app(f"Không thể ghi trạng thái bắt đầu job: {error}", "error")
-                queue_worker_thread = None
-                return
-        workflow_lock.acquire()
-        reset_progress(job_data["id"])
-        stop_worker = False
-        try:
-            start_prefetch_thread()
-            prepared_video = None
-            if job_data.get("source_video"):
-                prepared_video = {
-                    "source_url": job_data["source_url"],
-                    "video_id": job_data["video_id"],
-                    "source_video": job_data["source_video"],
-                    "video_title": job_data.get("video_title", ""),
-                    "source_type": job_data.get("source_type", "douyin"),
-                }
-            run_workflow_thread(
-                job_data["source_url"],
-                job_data["ocr_lang"],
-                job_data.get("project_name"),
-                prepared_video=prepared_video,
-                crop_coords=job_data.get("crop_coords"),
-                use_saved_crop=job_data.get("use_saved_crop", True),
-                video_resolution=job_data.get("video_resolution"),
-                resume_project=job_data.get("result"),
-                resume_step=job_data.get("resume_step", "download"),
-                channel_preset_id=job_data.get("channel_preset_id") or "",
-                channel_preset_pinned=bool(job_data.get("channel_preset_pinned", False)),
-                release_workflow_lock=False,
-            )
-        except QueuePersistenceError as error:
-            stop_worker = True
-            log_to_app(str(error), "error")
-        except Exception as error:
-            try:
-                update_progress(status="error", error=str(error))
-            except QueuePersistenceError as persist_error:
-                error = persist_error
-                stop_worker = True
-            log_to_app(f"Worker queue gặp lỗi ngoài dự kiến: {error}", "error")
-        finally:
-            cancel_event.clear()
-            workflow_lock.release()
-            should_trigger_pipeline = False
-            with queue_state_lock:
-                candidate_jobs = copy.deepcopy(workflow_jobs)
-                finished_job = None
-                for item in candidate_jobs:
-                    if item["id"] == job_data["id"]:
-                        item["finished_at"] = int(time.time())
-                        finished_job = item
-                        break
-                if (not stop_worker and finished_job
-                        and finished_job.get("status") == "success"
-                        and finished_job.get("result_ready")):
-                    _reserve_pipeline_job(job_data["id"], storage.candidates(finished_job, keep_srt=False))
-                    should_trigger_pipeline = True
-                current_job_id = ""
-                if stop_worker:
-                    replace_queue_jobs_locked(candidate_jobs)
-                else:
-                    try:
-                        commit_queue_jobs_locked(candidate_jobs, retain_on_failure=True)
-                    except OSError as error:
-                        stop_worker = True
-                        log_to_app(f"Không thể lưu thời điểm kết thúc job: {error}", "error")
-        if stop_worker:
-            if should_trigger_pipeline:
-                _release_pipeline_job(job_data["id"])
-            queue_worker_thread = None
-            return
-        if should_trigger_pipeline:
-            try:
-                maybe_trigger_auto_pipeline(job_data["id"], pre_reserved=True)
-            except Exception as pipe_error:
-                _release_pipeline_job(job_data["id"])
-                log_to_app(f"[Auto Pipeline] Lỗi ngoài dự kiến khi chuyển tiếp: {redaction.redact_error(pipe_error)}", "error")
-
-
-def remove_queued_job(job_id):
-    removed = None
-    with queue_state_lock:
-        candidate_jobs = copy.deepcopy(workflow_jobs)
-        for index, job in enumerate(candidate_jobs):
-            if job["id"] != job_id:
-                continue
-            if job["status"] == "running" or job_id in {current_job_id, prefetch_job_id} or editor_uses_job(job_id):
-                raise RuntimeError("Không thể xoá job đang chạy trong VietSub/Auto Edit; hãy huỷ job trước.")
-            removed = candidate_jobs.pop(index)
-            commit_queue_jobs_locked(candidate_jobs)
-            break
-    if removed:
-        remove_managed_source_if_unused(removed.get("source_video"))
-        return serialize_job(removed)
-    raise ValueError("Không tìm thấy video trong hàng đợi.")
-
-
-def clear_finished_jobs():
-    removed_sources = []
-    with queue_state_lock:
-        removable = {"success"}
-        if any(job["status"] in removable and editor_uses_job(job["id"]) for job in workflow_jobs):
-            raise RuntimeError("Có dự án đang dùng trong Auto Edit; chờ hoặc huỷ trước khi dọn lịch sử.")
-        candidate_jobs = copy.deepcopy(workflow_jobs)
-        removed_sources = [
-            job.get("source_video") for job in candidate_jobs
-            if job["status"] in removable and job.get("managed_source")
-        ]
-        candidate_jobs = [job for job in candidate_jobs if job["status"] not in removable]
-        commit_queue_jobs_locked(candidate_jobs)
-    for source_path in removed_sources:
-        remove_managed_source_if_unused(source_path)
-
-
-def retry_queue_job(job_id):
-    with queue_state_lock:
-        if editor_uses_job(job_id):
-            raise RuntimeError("Dự án đang dùng trong Auto Edit; hãy chờ hoặc huỷ tác vụ editor.")
-        candidate_jobs = copy.deepcopy(workflow_jobs)
-        job = next((item for item in candidate_jobs if item["id"] == job_id), None)
-        if not job:
-            raise ValueError("Không tìm thấy video trong hàng đợi.")
-        if job["status"] not in {"error", "cancelled"}:
-            raise RuntimeError("Chỉ có thể chạy lại job bị lỗi hoặc đã huỷ.")
-
-        resume_step = get_job_retry_step(job)
-        source_video = job.get("source_video") or ""
-        if resume_step == "download" and source_video and not os.path.isfile(source_video):
-            if job.get("source_type") == "local":
-                raise FileNotFoundError(
-                    "Video trên máy không còn ở vị trí cũ. Hãy chọn lại file MP4 hoặc MKV."
-                )
-            # A Douyin preview cache may have been cleaned externally; retry by downloading it again.
-            job["source_video"] = ""
-            job["preview_id"] = ""
-
-        job.update({
-            "status": "queued",
-            "step": resume_step if resume_step != "download" else "resolve",
-            "error": "",
-            "error_code": "",
-            "result_ready": False,
-            "needs_edge_login": False,
-            "resume_step": resume_step,
-            "started_at": None,
-            "finished_at": None,
-        })
-        commit_queue_jobs_locked(candidate_jobs)
-        return serialize_job(job)
-
-
-def update_current_job_metadata(**values):
-    if not current_job_id:
-        return
-    with queue_state_lock:
-        candidate_jobs = copy.deepcopy(workflow_jobs)
-        for job in candidate_jobs:
-            if job["id"] == current_job_id:
-                job.update(values)
-                commit_queue_jobs_locked(candidate_jobs)
-                break
-
-
-@browser_automation
-def generate_publish_pack(project, translation_config):
-    prompt = publish.build_prompt(read_text_file(project["translated_srt"]), project["project_name"])
-    check_cancel_requested()
-    if translation_config["provider"] == "notebook":
-        response = publish.request_notebook(sys.modules[__name__], translation_config, prompt)
-    else:
-        response = request_translation_completion(translation_config, [
-            {"role": "system", "content": "Bạn là biên tập viên video tiếng Việt. Chỉ trả về JSON hợp lệ."},
-            {"role": "user", "content": prompt},
-        ], stream=False)
-    metadata = publish.parse_response(response)
-    check_cancel_requested()
-    destination = os.path.join(project["project_dir"], project["project_name"] + ".publish.json")
-    write_text_atomic(destination, json.dumps(metadata, ensure_ascii=False, indent=2) + "\n")
-    project["publish_metadata"] = destination
-    try:
-        project_manifest.save_project(project, metadata=metadata, status="success")
-    except (OSError, ValueError) as manifest_error:
-        log_to_app(f"Publish pack đã lưu; chưa đồng bộ manifest Workbench: {manifest_error}", "error")
-    log_to_app(f"Đã tạo gói dữ liệu xuất bản: {destination}")
-    return destination
-
-
-def auto_cleanup_source_video(project, config):
-    if config.get("auto_delete_source_video") is not True:
-        return 0
-    # Revalidate subtitles before any destructive operation, even when called
-    # independently. A cleaned result keeps subtitle readiness across restarts.
-    validate_project_result(project)
-    with operation_admission_lock, queue_state_lock:
-        protected = editor_protected_paths()
-        for job in workflow_jobs:
-            if job["id"] != current_job_id:
-                protected.update(storage.video_paths(job))
-        paths = storage.video_paths({"result": project}) - protected
-        items = storage.inventory(paths)
-        freed, errors = storage.delete_inventory(items)
-        project["source_video_deleted"] = not os.path.isfile(project["video"])
-        project["source_cleanup_bytes"] = freed
-        project["source_cleanup_errors"] = errors
-    failed_paths = {entry["path"] for entry in errors}
-    if items:
-        with preview_registry_lock:
-            for preview_id, preview in list(preview_registry.items()):
-                path = preview.get("source_video")
-                if path and storage.canonical(path) in items and storage.canonical(path) not in failed_paths:
-                    preview_registry.pop(preview_id, None)
-    for error in errors:
-        log_to_app(f"Chưa dọn được video nguồn: {error['error']}", "error")
-    if freed:
-        log_to_app(f"Đã dọn video nguồn, giải phóng {format_megabytes(freed)}; giữ phụ đề.")
-    return freed
-
-
-def _update_pipeline_status(job_id, result, updates):
-    """Persist pipeline stage status in both project manifest and queue snapshot safely."""
-    now = int(time.time())
-    merged = {}
-    try:
-        with project_manifest.LOCK:
-            target = project_manifest.path_for(result)
-            value = project_manifest.snapshot(result)
-            stage = copy.deepcopy(value.get("stages", {}).get("pipeline") or {})
-            stage.update(updates)
-            stage["updated_at"] = now
-            value["stages"]["pipeline"] = stage
-            value["updated_at"] = now
-            project_manifest.write_atomic(target, value)
-            merged = stage
-    except (OSError, ValueError):
-        merged = {**updates, "updated_at": now}
-    with queue_state_lock:
-        for item in workflow_jobs:
-            if item["id"] == job_id:
-                existing = copy.deepcopy(item.get("pipeline") or {})
-                existing.update(merged)
-                item["pipeline"] = existing
-                global queue_revision
-                queue_revision += 1
-                try:
-                    persist_queue_state_locked()
-                except (OSError, UnicodeError):
-                    pass
-                break
-    return merged
-
-
-def maybe_trigger_auto_pipeline(job_id, *, pre_reserved=False):
-    """Chain VietSub success -> EditorJobs render -> optional UploadQueue after workflow_lock & current_job_id clear."""
-    handoff_claimed = False
-    result = {}
-    pipeline_meta = None
-    auto_publish_enabled = False
-    try:
-        if shutdown_event.is_set() or update_install_lock.locked():
-            return None
-        config = load_app_config()
-        if config.get("auto_edit_after_translate") is not True:
-            return None
-        editor = globals().get("editor_api")
-        if editor is None:
-            return None
-
-        with queue_state_lock:
-            job = next((copy.deepcopy(item) for item in workflow_jobs if item["id"] == job_id), None)
-        if not job or job.get("status") != "success" or not job.get("result_ready"):
-            return None
-        result = job.get("result") or {}
-        if result.get("source_video_deleted") is True:
-            log_to_app("[Auto Pipeline] Bỏ qua Auto Edit vì video nguồn đã bị xoá.", "error")
-            return None
-
-        if not pre_reserved:
-            _reserve_pipeline_job(job_id, storage.candidates(job, keep_srt=False))
-            pre_reserved = True
-
-        # Distinguish jobs explicitly enqueued without a preset (channel_preset_pinned=True, id="")
-        # from legacy pre-3.2 jobs (channel_preset_pinned=False -> fall back to current active preset).
-        requested_preset_id = job.get("channel_preset_id") or ""
-        preset_pinned = bool(job.get("channel_preset_pinned", False))
-        if preset_pinned:
-            preset = (
-                channel_presets.get_active_preset(CONFIG_DIR, override_id=requested_preset_id)
-                if requested_preset_id else None
-            )
-        else:
-            preset = channel_presets.get_active_preset(CONFIG_DIR, override_id=requested_preset_id or None)
-        auto_publish_requested = config.get("auto_queue_publish") is True
-
-        uploader = globals().get("uploader_api")
-        uploader_profiles = None
-        if uploader is not None:
-            try:
-                uploader_profiles = uploader.services()[0].list()
-            except Exception:
-                uploader_profiles = None
-
-        with project_manifest.LOCK:
-            snap = project_manifest.snapshot(
-                result,
-                video_id=job.get("video_id") or "",
-                source_url=job.get("source_url") or "",
-                status="success",
-                geometry_fallback=project_geometry_fallback(job),
-            )
-        inherited_crop = snap.get("crop_box")
-
-        pipeline_warnings = []
-        if preset is not None:
-            resolved = channel_presets.resolve_preset(
-                CONFIG_DIR,
-                preset,
-                uploader_profiles=uploader_profiles,
-                project_dir=result.get("project_dir"),
-                inherited_crop=inherited_crop,
-            )
-            render_options = resolved["editor_options"]
-            publish_defaults = resolved["publish_defaults"]
-            pipeline_warnings.extend(resolved["warnings"])
-            preset_id = resolved["preset_id"]
-            preset_name = resolved["preset_name"]
-        else:
-            render_options = copy.deepcopy(snap.get("editor_options") or {})
-            if inherited_crop is None and render_options.get("crop_box") is None and render_options.get("mask_mode", "none") != "none":
-                render_options["mask_mode"] = "none"
-                pipeline_warnings.append("Dự án không có vùng crop OCR; đã tự chuyển chế độ che chữ về Không che.")
-            publish_defaults = None
-            preset_id = ""
-            preset_name = ""
-            if requested_preset_id and preset_pinned:
-                pipeline_warnings.append("Hồ sơ kênh gắn với job đã bị xoá; dùng cấu hình mặc định.")
-            if auto_publish_requested:
-                pipeline_warnings.append("Chưa chọn Hồ sơ kênh nên bỏ qua bước tự xếp hàng Publish Hub.")
-
-        auto_publish_enabled = auto_publish_requested and bool(publish_defaults) and uploader is not None
-        for warning in pipeline_warnings:
-            log_to_app(f"[Auto Pipeline] {warning}", "system")
-
-        pipeline_meta = {
-            "enabled": True,
-            "preset_id": preset_id,
-            "preset_name": preset_name,
-            "auto_edit": "queued",
-            "auto_publish": "pending" if auto_publish_enabled else "disabled",
-            "upload_job_ids": [],
-            "warnings": list(pipeline_warnings),
-            "error": "",
-        }
-
-        def after_editor_terminal(task_snapshot, state):
-            if state != "success":
-                try:
-                    _update_pipeline_status(job_id, result, {
-                        "auto_edit": state,
-                        "auto_publish": "skipped" if auto_publish_enabled else "disabled",
-                        "error": task_snapshot.get("error", ""),
-                    })
-                finally:
-                    _release_pipeline_job(job_id)
-                return
-            if not auto_publish_enabled or shutdown_event.is_set() or update_install_lock.locked():
-                try:
-                    _update_pipeline_status(job_id, result, {
-                        "auto_edit": "success",
-                        "auto_publish": "skipped" if auto_publish_enabled else "disabled",
-                    })
-                finally:
-                    _release_pipeline_job(job_id)
-                return
-
-            def run_auto_publish():
-                try:
-                    if shutdown_event.is_set() or update_install_lock.locked():
-                        _update_pipeline_status(job_id, result, {
-                            "auto_edit": "success",
-                            "auto_publish": "skipped",
-                        })
-                        return
-                    outcome = uploader.enqueue_pipeline_upload(job_id, publish_defaults, preset_id=preset_id)
-                    combined_warnings = list(dict.fromkeys([*pipeline_warnings, *(outcome.get("warnings") or [])]))
-                    _update_pipeline_status(job_id, result, {
-                        "auto_edit": "success",
-                        "auto_publish": outcome.get("status", "skipped"),
-                        "upload_job_ids": outcome.get("job_ids", []),
-                        "warnings": combined_warnings,
-                        "error": outcome.get("error", ""),
-                    })
-                    if outcome.get("job_ids"):
-                        log_to_app(
-                            f"[Auto Pipeline] Đã tự xếp {len(outcome['job_ids'])} tác vụ Publish Hub "
-                            f"({publish_defaults.get('upload_mode', 'assisted')} / {publish_defaults.get('visibility', 'private')})."
-                        )
-                except Exception as pub_err:
-                    safe_msg = redaction.redact_error(pub_err)
-                    log_to_app(f"[Auto Pipeline] Không thể tự xếp hàng Publish Hub: {safe_msg}", "error")
-                    _update_pipeline_status(job_id, result, {
-                        "auto_edit": "success",
-                        "auto_publish": "error",
-                        "error": safe_msg,
-                    })
-                finally:
-                    _release_pipeline_job(job_id)
-                    with pipeline_state_lock:
-                        pipeline_publish_threads.discard(current_thread())
-
-            worker_thread = Thread(target=run_auto_publish, name=f"pipeline-publish-{job_id[:8]}", daemon=True)
-            with pipeline_state_lock:
-                pipeline_publish_threads.add(worker_thread)
-            try:
-                worker_thread.start()
-            except Exception:
-                with pipeline_state_lock:
-                    pipeline_publish_threads.discard(worker_thread)
-                _release_pipeline_job(job_id)
-                raise
-
-        task = editor.enqueue_project_task(
-            job_id,
-            "render",
-            render_options,
-            allow_preset_watermark=True,
-            pipeline_meta=pipeline_meta,
-            after_terminal=after_editor_terminal,
-        )
-        # Keep job reserved across Gap 2 until after_editor_terminal / run_auto_publish completes.
-        handoff_claimed = True
-        _update_pipeline_status(job_id, result, {**pipeline_meta, "editor_task_id": task["id"]})
-        log_to_app(
-            f"[Auto Pipeline] Đã tự đẩy Auto Edit render cho {result.get('project_name') or job_id[:8]}"
-            + (f" (Hồ sơ: {preset_name})." if preset_name else ".")
-        )
-        return task
-    except Exception as error:
-        safe_msg = redaction.redact_error(error)
-        log_to_app(f"[Auto Pipeline] Không thể tự chạy Auto Edit: {safe_msg}", "error")
-        if result:
-            base_meta = pipeline_meta if isinstance(pipeline_meta, dict) else {"enabled": True}
-            _update_pipeline_status(job_id, result, {
-                **base_meta,
-                "auto_edit": "error",
-                "auto_publish": "skipped" if auto_publish_enabled else "disabled",
-                "error": safe_msg,
-            })
-        return None
-    finally:
-        if pre_reserved and not handoff_claimed:
-            _release_pipeline_job(job_id)
-
-
-def run_workflow_thread(
-    video_url,
-    ocr_lang,
-    project_name=None,
-    *,
-    prepared_video=None,
-    crop_coords=None,
-    use_saved_crop=True,
-    video_resolution=None,
-    resume_project=None,
-    resume_step="download",
-    channel_preset_id="",
-    channel_preset_pinned=False,
-    release_workflow_lock=True,
-):
-    project = None
-    video_id = ""
-    source_url = video_url
-    source_type = (
-        prepared_video.get("source_type", "douyin") if prepared_video else source_type_for_url(video_url)
-    )
-    try:
-        check_cancel_requested()
-        config = load_app_config()
-        override_glossary_id = None
-        if channel_preset_pinned:
-            effective_preset = (
-                channel_presets.get_active_preset(CONFIG_DIR, override_id=channel_preset_id)
-                if channel_preset_id else None
-            )
-        else:
-            effective_preset = channel_presets.get_active_preset(CONFIG_DIR, override_id=channel_preset_id or None)
-        if effective_preset is not None:
-            resolved_preset = channel_presets.resolve_preset(CONFIG_DIR, effective_preset)
-            override_glossary_id = resolved_preset["glossary_id"]
-        translation_config = get_translation_runtime_config(
-            config,
-            require_ready=True,
-            glossary_id=override_glossary_id,
-        )
-        notebook_url = translation_config.get("notebook_url", "")
-        output_dir = validate_output_dir(config.get("output_dir", ""))
-
-        if resume_step in {"ocr", "translate"}:
-            resume_project = resume_project if isinstance(resume_project, dict) else {}
-            required_keys = ("project_name", "project_dir", "video", "raw_srt", "translated_srt")
-            if not all(resume_project.get(key) for key in required_keys):
-                raise FileNotFoundError("Bộ file cũ không còn đầy đủ để chạy tiếp.")
-            project = dict(resume_project)
-            if not os.path.isfile(project["video"]) and os.path.isfile(str(project.get("video_destination") or "")):
-                project["video"] = project["video_destination"]
-                project["move_source_video"] = False
-            project["source_video"] = resume_project.get("source_video", project["video"])
-            project["thumbnail"] = resume_project.get("thumbnail", "")
-            project["video_destination"] = resume_project.get("video_destination", project["video"])
-            project["move_source_video"] = bool(resume_project.get("move_source_video"))
-            if not os.path.isdir(project["project_dir"]) or not os.path.isfile(project["video"]):
-                raise FileNotFoundError("Video dự án không còn tồn tại để chạy tiếp.")
-            source_url = prepared_video.get("source_url", video_url) if prepared_video else video_url
-            video_id = prepared_video.get("video_id", "") if prepared_video else ""
-            log_to_app(
-                "Dùng lại bộ file đã có và tiếp tục từ bước dịch."
-                if resume_step == "translate"
-                else "Dùng lại video dự án và tiếp tục từ bước OCR."
-            )
-            update_progress(step=resume_step, result=project)
-        else:
-            update_progress(step="download")
-            if prepared_video:
-                source_url = prepared_video["source_url"]
-                video_id = prepared_video["video_id"]
-                video_file = prepared_video["source_video"]
-                video_title = prepared_video.get("video_title", "")
-                if not os.path.isfile(video_file):
-                    raise FileNotFoundError("Video preview không còn tồn tại. Hãy tạo lại preview.")
-                log_to_app("Dùng video đã chuẩn bị từ preview, bỏ qua bước tải lại.")
-            else:
-                reset_download_progress(source_type)
-                try:
-                    downloaded = download_video_source(video_url, notebook_url)
-                finally:
-                    clear_download_progress()
-                source_url = downloaded["source_url"]
-                video_id = downloaded["video_id"]
-                video_file = downloaded["source_video"]
-                video_title = downloaded.get("video_title", "")
-                source_type = downloaded.get("source_type", source_type)
-            update_progress(result={"source_video": video_file})
-            project = prepare_project_files(
-                video_file,
-                project_name,
-                video_id,
-                video_title=video_title,
-                output_dir=output_dir,
-                defer_video_move=(
-                    source_type in DOWNLOAD_SOURCE_TYPES and should_move_downloaded_source(video_file)
-                ),
-                include_thumbnail=source_type in DOWNLOAD_SOURCE_TYPES,
-            )
-            update_progress(result=project)
-        if "crop_coords" not in project and not use_saved_crop:
-            project["crop_coords"] = validate_crop_coords(crop_coords)
-        if "video_resolution" not in project and video_resolution:
-            resolution = validate_video_resolution(video_resolution)
-            project["video_resolution"] = {"width": resolution[0], "height": resolution[1]}
-        write_project_manifest(
-            project,
-            video_id=video_id,
-            source_url=source_url,
-            status="processing",
-        )
-
-        if resume_step == "translate":
-            raw_srt = project["raw_srt"]
-            if not os.path.isfile(raw_srt):
-                raise FileNotFoundError("File sub OCR không còn tồn tại để chạy tiếp bước dịch.")
-        else:
-            update_progress(step="ocr")
-            workflow_context.ocr_geometry = None
-            raw_srt = run_videocr(
-                project["video"],
-                ocr_lang=ocr_lang,
-                output_srt=project["raw_srt"],
-                crop_coords=crop_coords,
-                use_saved_crop=use_saved_crop,
-                video_resolution=video_resolution,
-            )
-            geometry = getattr(workflow_context, "ocr_geometry", None)
-            if isinstance(geometry, dict):
-                project.update(copy.deepcopy(geometry))
-            update_progress(result={**project, "raw_srt": raw_srt})
-
-        update_progress(step="translate")
-        if translation_config["provider"] == "notebook":
-            gemini_kwargs = {
-                "output_srt": project["translated_srt"],
-                "translation_instructions": translation_config["translation_instructions"],
-                "source_lang": ocr_lang,
-            }
-            if translation_config.get("glossary_hash"):
-                gemini_kwargs["glossary"] = translation_config.get("glossary")
-            translated_srt = translate_srt_via_gemini_edge(
-                raw_srt,
-                notebook_url,
-                **gemini_kwargs,
-            )
-        else:
-            translated_srt = translate_srt_via_api(
-                raw_srt,
-                translation_config,
-                output_srt=project["translated_srt"],
-                source_lang=ocr_lang,
-            )
-        update_progress(result={"translated_srt": translated_srt})
-        project["raw_srt"] = raw_srt
-        project["translated_srt"] = translated_srt
-        validate_project_result(project, allow_manual_srt=False)
-        project = finalize_project_assets(project, video_id)
-        update_progress(result=project)
-        validate_project_result(project, allow_manual_srt=False)
-        if config.get("generate_publish_metadata") is True:
-            generate_publish_pack(project, translation_config)
-        write_project_manifest(
-            project,
-            video_id=video_id,
-            source_url=source_url,
-            status="success",
-            reset_manual_srt=True,
-        )
-        fresh_config = load_app_config()
-        if fresh_config.get("auto_delete_source_video") is True and fresh_config.get("auto_edit_after_translate") is True:
-            log_to_app("Đang bật Tự động Auto Edit sau khi dịch nên giữ nguyên video nguồn để render.")
-        elif fresh_config.get("auto_delete_source_video") is True:
-            # Persist the completed subtitle export before unlinking media. A crash
-            # during cleanup must not turn valid subtitles into a missing-video job.
-            project["source_video_deleted"] = True
-            update_progress(status="success", step="done", result=project, result_ready=True)
-            write_project_manifest(project, video_id=video_id, source_url=source_url, status="success")
-            try:
-                auto_cleanup_source_video(project, fresh_config)
-            except OSError as cleanup_error:
-                project["source_video_deleted"] = not os.path.isfile(project["video"])
-                project["source_cleanup_errors"] = [{"error": redaction.redact_error(cleanup_error)}]
-                log_to_app(f"Phụ đề đã xuất; chưa dọn được video nguồn: {cleanup_error}", "error")
-            update_progress(result=project)
-            write_project_manifest(project, video_id=video_id, source_url=source_url, status="success")
-        update_progress(result=project)
-
-        update_progress(status="success", step="done", result_ready=True)
-        log_to_app("Success! Hoàn thành toàn bộ quy trình.")
-    except QueuePersistenceError:
-        raise
-    except WorkflowCancelled as e:
-        update_progress(status="cancelled", error=str(e))
-        log_to_app(str(e), "error")
-        if project:
-            try:
-                write_project_manifest(
-                    project,
-                    video_id=video_id,
-                    source_url=source_url,
-                    status="cancelled",
-                    error=str(e),
-                )
-            except OSError as manifest_error:
-                log_to_app(f"Không thể lưu manifest huỷ job: {manifest_error}", "error")
-    except EdgeLoginRequired as e:
-        update_progress(status="error", error=str(e))
-        try:
-            update_current_job_metadata(needs_edge_login=True)
-        except QueuePersistenceError as persist_error:
-            raise mark_current_job_persistence_error(persist_error) from persist_error
-        log_to_app(str(e), "error")
-        if project:
-            try:
-                write_project_manifest(
-                    project,
-                    video_id=video_id,
-                    source_url=source_url,
-                    status="error",
-                    error=str(e),
-                )
-            except OSError:
-                pass
-    except Exception as e:
-        update_progress(status="error", error=str(e))
-        log_to_app(f"Lỗi quy trình: {e}", "error")
-        if project:
-            try:
-                write_project_manifest(
-                    project,
-                    video_id=video_id,
-                    source_url=source_url,
-                    status="error",
-                    error=str(e),
-                )
-            except OSError:
-                pass
-    finally:
-        cancel_event.clear()
-        if release_workflow_lock and workflow_lock.locked():
-            workflow_lock.release()
+persisted_job = workflow_queue.persisted_job
+write_queue_file = workflow_queue.write_queue_file
+persist_queue_state_locked = workflow_queue.persist_queue_state_locked
+replace_queue_jobs_locked = workflow_queue.replace_queue_jobs_locked
+commit_queue_jobs_locked = workflow_queue.commit_queue_jobs_locked
+normalize_persisted_job = workflow_queue.normalize_persisted_job
+quarantine_corrupt_file = workflow_queue.quarantine_corrupt_file
+load_queue_file = workflow_queue.load_queue_file
+is_managed_local_video = workflow_queue.is_managed_local_video
+remove_managed_source_if_unused = workflow_queue.remove_managed_source_if_unused
+prune_orphaned_local_videos = workflow_queue.prune_orphaned_local_videos
+initialize_queue_state = workflow_queue.initialize_queue_state
+queue_snapshot = workflow_queue.queue_snapshot
+queue_paging = workflow_queue.queue_paging
+queue_page = workflow_queue.queue_page
+enqueue_workflow = workflow_queue.enqueue_workflow
+queue_workflow = workflow_queue.queue_workflow
+
+
+run_single_workflow = workflow_worker.run_single_workflow
+run_prefetch_worker = workflow_worker.run_prefetch_worker
+start_prefetch_thread = workflow_worker.start_prefetch_thread
+coordinate_prefetch_before_job = workflow_worker.coordinate_prefetch_before_job
+missing_runtime_dependencies = workflow_worker.missing_runtime_dependencies
+start_workflow_queue = workflow_worker.start_workflow_queue
+run_queue_worker = workflow_worker.run_queue_worker
+
+
+remove_queued_job = workflow_queue.remove_queued_job
+clear_finished_jobs = workflow_queue.clear_finished_jobs
+retry_queue_job = workflow_queue.retry_queue_job
+update_current_job_metadata = workflow_queue.update_current_job_metadata
+
+
+generate_publish_pack = workflow_pipeline.generate_publish_pack
+auto_cleanup_source_video = workflow_pipeline.auto_cleanup_source_video
+_update_pipeline_status = workflow_pipeline._update_pipeline_status
+maybe_trigger_auto_pipeline = workflow_pipeline.maybe_trigger_auto_pipeline
+
+
+run_workflow_thread = workflow_runner.run_workflow_thread
 
 def local_request_host_allowed():
     hostname = (request.host or "").rsplit(":", 1)[0].strip("[]").lower()
@@ -7542,8 +4141,8 @@ def protect_local_control_plane():
     if app.config.get("TESTING"):
         return None
     if not request.path.startswith("/api/") or request.endpoint in {
-        "stream_preview_video",
-        "stream_project_video",
+        "vietsub.stream_preview_video",
+        "vietsub.stream_project_video",
         "editor.stream_output",
         "uploader.media_video",
         "uploader.screenshot",
@@ -7555,7 +4154,7 @@ def protect_local_control_plane():
         return jsonify({"error": "Yêu cầu không được ứng dụng VietSub Studio xác thực."}), 403
     if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
         content_type = (request.content_type or "").lower()
-        if request.endpoint not in {"prepare_local_preview", "editor.upload_watermark", "uploader.upload_media", "channel_preset_watermark"} and "application/json" not in content_type:
+        if request.endpoint not in {"vietsub.prepare_local_preview", "editor.upload_watermark", "uploader.upload_media", "settings.channel_preset_watermark"} and "application/json" not in content_type:
             return jsonify({"error": "API thay đổi trạng thái yêu cầu JSON body."}), 415
     return None
 
@@ -7609,308 +4208,11 @@ def handle_api_internal_error(error):
     return api_error(f"Lỗi nội bộ của VietSub Studio{safe_detail}.", 500)
 
 
-# Web routes
-@app.route('/')
-def index():
-    return render_template('index.html', app_version=APP_VERSION, api_token=API_TOKEN)
-
-
-@app.route('/static/<path:filename>')
-def static_asset(filename):
-    if filename not in {
-        "app.js", "editor.js", "uploader.js", "uploader-THIRD-PARTY.txt", "editor-THIRD-PARTY.txt", "style.css", "motion.css", "sakuga-vfx.js", "workbench.js", "fonts.css", "sakuga-LICENSE.txt",
-        "fonts/be-vietnam-pro-regular.ttf", "fonts/be-vietnam-pro-medium.ttf",
-        "fonts/be-vietnam-pro-semibold.ttf", "fonts/be-vietnam-pro-bold.ttf",
-        "fonts/noto-sans-sc.ttf", "fonts/jetbrains-mono.ttf",
-        "fonts/be-vietnam-pro-OFL.txt", "fonts/noto-sans-sc-OFL.txt", "fonts/jetbrains-mono-OFL.txt",
-    }:
-        return jsonify({"error": "Static asset không tồn tại."}), 404
-    return send_from_directory(os.path.join(RESOURCE_DIR, "static"), filename)
-
-
-@app.route('/avatar.jpg')
-def avatar_image():
-    return send_from_directory(RESOURCE_DIR, "avatar.jpg", mimetype="image/jpeg")
-
-
-@app.route('/api/check-edge')
-def check_edge():
-    # Status only: never starts the browser (it opens on demand).
-    return jsonify({"connected": check_browser_status(), "browser": browser_label(short=True)})
-
-
-@app.route('/api/edge/show', methods=['POST'])
-def show_edge():
-    config = load_app_config()
-    try:
-        show_edge_for_login(config.get("notebook_url"))
-    except (RuntimeError, ValueError, OSError) as error:
-        return api_error(str(error), 400)
-    except Exception as error:
-        # Playwright errors are not RuntimeError subclasses.
-        return api_error(f"Không mở được {browser_label(short=True)}: {error}", 400)
-    return jsonify({"ok": True})
-
-
-@app.route('/api/update')
-def check_update():
-    try:
-        return jsonify(get_update_status())
-    except (RuntimeError, ValueError, urllib.error.URLError):
-        return jsonify({
-            "current_version": APP_VERSION,
-            "latest_version": "",
-            "update_available": False,
-            "check_failed": True,
-        })
-
-
-@app.route('/api/update/open', methods=['POST'])
-def open_update():
-    try:
-        release_url = get_update_status().get("release_url", LATEST_RELEASE_URL)
-    except (RuntimeError, ValueError, urllib.error.URLError):
-        release_url = LATEST_RELEASE_URL
-    if not webbrowser.open(validate_release_url(release_url), new=2):
-        return jsonify({"error": "Không thể mở trang cập nhật trong trình duyệt."}), 500
-    return jsonify({"ok": True, "url": release_url})
-
-
-@app.route('/api/update/install', methods=['POST'])
-def install_update():
-    with operation_admission_lock:
-        if not update_install_lock.acquire(blocking=False):
-            return jsonify({"error": "Một lượt cập nhật khác đang được chuẩn bị."}), 409
-        with queue_state_lock:
-            queue_active = bool(queue_worker_thread and queue_worker_thread.is_alive())
-        if workflow_lock.locked() or preview_lock.locked() or queue_active:
-            update_install_lock.release()
-            return jsonify({"error": "Hãy chờ mọi job và preview hiện tại chạy xong rồi cập nhật app."}), 409
-        editor = globals().get("editor_api")
-        if (editor and editor.jobs.any_active()) or pipeline_any_active():
-            update_install_lock.release()
-            return jsonify({
-                "error": "Auto Edit hoặc Auto Pipeline đang có tác vụ chờ hoặc đang chạy; hãy chờ hoàn tất hoặc huỷ trước khi cập nhật app."
-            }), 409
-        uploader = globals().get("uploader_api")
-        if uploader and uploader.any_active():
-            update_install_lock.release()
-            return jsonify({
-                "error": "Publish Hub đang có phiên đăng nhập, tạo metadata hoặc tác vụ upload đang hoạt động; hãy chờ hoàn tất trước khi cập nhật app."
-            }), 409
-
-    keep_locked_for_exit = False
-    update_package = None
-    try:
-        prefetch_cancel_event.set()
-        if prefetch_thread and prefetch_thread.is_alive():
-            prefetch_thread.join(timeout=10)
-            if prefetch_thread.is_alive():
-                return jsonify({"error": "Chưa thể dừng tải trước an toàn để cập nhật."}), 409
-
-        try:
-            payload = fetch_latest_release_payload()
-            update_package = prepare_update_executable(payload)
-            launch_update_helper(update_package)
-        except (OSError, RuntimeError, ValueError, urllib.error.URLError, subprocess.SubprocessError) as error:
-            if update_package:
-                try:
-                    if os.path.exists(update_package["staged_path"]):
-                        os.remove(update_package["staged_path"])
-                except OSError:
-                    pass
-                shutil.rmtree(update_package["update_dir"], ignore_errors=True)
-            return api_error(str(error), 400)
-
-        schedule_app_exit()
-        keep_locked_for_exit = not app.config.get("TESTING")
-        return jsonify({
-            "status": "installing",
-            "version": update_package["version"],
-            "message": "Đã xác minh bản cập nhật. App sẽ tự khởi động lại.",
-        }), 202
-    finally:
-        if not keep_locked_for_exit:
-            prefetch_cancel_event.clear()
-            update_install_lock.release()
-
-
-@app.route('/api/shortcut', methods=['POST'])
-def create_shortcut():
-    try:
-        shortcut_path = create_desktop_shortcut()
-        with config_write_lock:
-            config = load_app_config(strict=True)
-            config["desktop_shortcut_initialized"] = True
-            save_app_config(config)
-    except (OSError, RuntimeError, subprocess.SubprocessError) as error:
-        return api_error(str(error), 400)
-    return jsonify({"ok": True, "path": shortcut_path})
-
-
-@app.route('/api/health')
-def health():
-    config = load_app_config()
-    try:
-        validate_notebook_url(config.get("notebook_url"))
-        notebook_ok = True
-    except ValueError:
-        notebook_ok = False
-    try:
-        translation_provider = validate_translation_provider(
-            config.get("translation_provider")
-        )
-    except ValueError:
-        translation_provider = "notebook"
-    try:
-        runtime_config = get_translation_runtime_config(config, require_ready=True)
-        translation_ok = True
-        translation_detail = (
-            f"Dịch bằng Gemini Notebook qua {browser_label(get_browser_kind(config), short=True)}."
-            if runtime_config["provider"] == "notebook"
-            else f"{runtime_config['label']} · model {runtime_config['model']}"
-        )
-    except (OSError, UnicodeError, ValueError) as error:
-        translation_ok = False
-        translation_detail = redaction.redact_error(error)
-    browser_kind = get_browser_kind(config)
-    browser_name = browser_label(browser_kind)
-    browser_executable = resolve_browser_executable(config)
-    browser_available = bool(browser_executable)
-    ytdlp_version = ytdlp_source.ytdlp_version()
-    js_runtime = get_js_runtime()
-    js_runtime_name = next(iter(js_runtime), "") if js_runtime else ""
-    checks = {
-        "videocr": {
-            "ok": os.path.isfile(resolve_videocr_cli()),
-            "required": True,
-            "detail": "Cài VideOCR, hoặc chọn thư mục đã cài trong Thiết lập > Chung & Hệ thống.",
-        },
-        "ffprobe": {
-            "ok": bool(resolve_ffprobe_executable()),
-            "required": False,
-            "detail": "Khuyên dùng; giúp chia video dài và đổi vùng crop OCR chính xác.",
-        },
-        "ffmpeg": {
-            "ok": bool(resolve_ffmpeg_executable()),
-            "required": False,
-            "detail": "Khuyên dùng cho video dài hoặc video ghép bị đổi độ phân giải giữa chừng.",
-        },
-        "translation": {
-            "ok": translation_ok,
-            "required": True,
-            "detail": translation_detail,
-        },
-        "notebook": {
-            "ok": notebook_ok,
-            "required": translation_provider == "notebook",
-            "detail": (
-                "Dán link Gemini Notebook của bạn trong phần Thiết lập."
-                if translation_provider == "notebook"
-                else "Không cần khi đang dịch bằng API."
-            ),
-        },
-        "browser": {
-            "ok": browser_available,
-            "required": translation_provider == "notebook",
-            "connected": check_browser_status(),
-            "label": browser_name,
-            "detail": (
-                redaction.redact_text(
-                    f"{browser_name}: {browser_executable}. Chỉ mở khi dịch bằng Notebook, khi tải video cần "
-                    "trình duyệt hoặc khi bạn bấm mở trang đăng nhập; dùng profile riêng của app.",
-                    redact_paths=True,
-                )
-                if browser_available
-                else missing_browser_message(browser_kind)
-            ),
-        },
-        "douyin_source": {
-            "ok": browser_available,
-            "required": False,
-            "detail": (
-                f"Douyin thử trang chia sẻ qua HTTP trước, rồi mới mở {browser_name} riêng của app; "
-                f"Kuaishou luôn tải qua {browser_name}. Đăng nhập một lần trong Thiết lập để ít gặp "
-                "captcha và tải được video cần tài khoản."
-            ),
-        },
-        "ytdlp": {
-            "ok": bool(ytdlp_version),
-            "required": False,
-            "detail": (
-                f"yt-dlp {ytdlp_version} tải Xiaohongshu, Bilibili, TikTok và YouTube."
-                if ytdlp_version
-                else "Thiếu yt-dlp; link Xiaohongshu, Bilibili, TikTok và YouTube sẽ không tải được."
-            ),
-        },
-        "js_runtime": {
-            "ok": bool(js_runtime) and ytdlp_source.ejs_available(),
-            "required": False,
-            "detail": (
-                f"YouTube dùng {js_runtime_name} để giải thử thách JavaScript."
-                if js_runtime and ytdlp_source.ejs_available()
-                else (
-                    "Thiếu gói yt-dlp-ejs; hãy cài lại VietSub Studio."
-                    if js_runtime
-                    else "YouTube cần Deno 2.3+ hoặc Node 22+ trong PATH; nguồn khác không cần."
-                )
-            ),
-        },
-    }
-    ready_local = all(item["ok"] for item in checks.values() if item["required"])
-    ready_browser = ready_local and browser_available
-    ready_ytdlp = ready_local and bool(ytdlp_version)
-    ready_sources = {"local": ready_local}
-    for source in source_registry.SUPPORTED_SITES:
-        ready_sources[source] = ready_browser if source in BROWSER_SOURCE_TYPES else ready_ytdlp
-    return jsonify({
-        "ready": ready_local,
-        "ready_local": ready_local,
-        "ready_douyin": ready_browser,
-        "ready_web": ready_ytdlp,
-        "ready_sources": ready_sources,
-        "checks": checks,
-    })
-
-
-@app.route('/api/previews', methods=['POST'])
-def prepare_preview():
-    data = request.get_json(silent=True)
-    if not isinstance(data, dict):
-        return jsonify({"error": "JSON body is required"}), 400
-    try:
-        return jsonify(create_video_preview(data.get("url"))), 201
-    except ValueError as error:
-        return api_error(error, 400)
-    except RuntimeError as error:
-        return api_error(error, 409)
-    except (FileNotFoundError, TimeoutError, OSError) as error:
-        return api_error(error, 500)
-
-
-@app.route('/api/previews/local', methods=['POST'])
-def prepare_local_preview():
-    upload = request.files.get("video")
-    if upload is None:
-        return jsonify({"error": "Hãy chọn một file MP4 trên máy."}), 400
-    try:
-        return jsonify(create_local_video_preview(upload)), 201
-    except ValueError as error:
-        return api_error(error, 400)
-    except RuntimeError as error:
-        return api_error(error, 409)
-    except OSError as error:
-        return api_error(f"Không thể lưu video local: {error}", 500)
-
-
-@app.route('/api/previews/<preview_id>/video')
-def stream_preview_video(preview_id):
-    preview = get_video_preview(preview_id)
-    if not preview or not storage.safe_regular(preview.get("source_video", "")):
-        return jsonify({"error": "Preview không còn tồn tại."}), 404
-    source_video = preview["source_video"]
-    mimetype = "video/x-matroska" if source_video.lower().endswith(".mkv") else "video/mp4"
-    return send_file(source_video, conditional=True, mimetype=mimetype)
+# The web routes live in blueprints (vietsub/api/routes_*.py), one per area of the app.
+app.register_blueprint(routes_system.bp)
+app.register_blueprint(routes_settings.bp)
+app.register_blueprint(routes_vietsub.bp)
+update_check_enabled = routes_system.update_check_enabled
 
 
 def project_for_job(job_id):
@@ -7962,771 +4264,14 @@ def project_handoff_payload(job, project, manifest, workspace=None):
     }
 
 
-@app.route('/api/projects/<job_id>')
-def get_project(job_id):
-    try:
-        with operation_admission_lock, queue_state_lock:
-            job, project = project_for_job(job_id)
-            value = project_manifest.snapshot(project, video_id=job.get("video_id") or "",
-                                              source_url=job.get("source_url") or "",
-                                              status=job.get("status") or "error",
-                                              geometry_fallback=project_geometry_fallback(job))
-            asset = request.args.get("workspace")
-            if asset is not None and asset not in {"editor", "uploader"}:
-                raise ValueError("Workspace không hợp lệ.")
-            return jsonify(project_handoff_payload(job, project, value, asset))
-    except KeyError as error:
-        return api_error(error.args[0] if error.args else error, 404)
-    except (RuntimeError, ValueError, OSError) as error:
-        return api_error(error, 409)
-
-
-@app.route('/api/projects/<job_id>/handoff', methods=['POST'])
-def handoff_project(job_id):
-    data = request.get_json(silent=True)
-    if (not isinstance(data, dict) or set(data) != {"workspace"}
-            or not isinstance(data.get("workspace"), str) or data["workspace"] not in {"editor", "uploader"}):
-        return jsonify({"error": "Chỉ nhận workspace editor hoặc uploader; không nhận đường dẫn file."}), 400
-    try:
-        # The same admission lock used by cleanup/retry makes readiness and saving
-        # one atomic operation relative to queue deletion or a new workflow.
-        with operation_admission_lock, queue_state_lock:
-            job, project = project_for_job(job_id)
-            if (job.get("status") != "success" or not job.get("result_ready")
-                    or job_id in {current_job_id, prefetch_job_id}):
-                raise RuntimeError("Chỉ có thể bàn giao job VietSub đã hoàn tất hợp lệ và không còn được xử lý.")
-            with project_manifest.LOCK:
-                value = project_manifest.snapshot(project, video_id=job.get("video_id") or "",
-                                                  source_url=job.get("source_url") or "", status="success",
-                                                  geometry_fallback=project_geometry_fallback(job))
-                payload = project_handoff_payload(job, project, value, data["workspace"])
-                if not payload["ready"]:
-                    raise RuntimeError("Video hoặc sub Việt đã bị dọn / di chuyển. Hãy khôi phục file trước khi chuyển workspace.")
-                validate_project_result(project)
-                # Persist precisely the validated snapshot; other modules' assets
-                # and metadata are retained, never reset by a legacy queue result.
-                value["updated_at"] = int(time.time())
-                project_manifest.write_atomic(payload["manifest_path"], value)
-                log_to_app(f"[Workbench] Đã bàn giao {value['project_name']} sang {data['workspace']}.")
-                return jsonify(payload)
-    except KeyError as error:
-        return api_error(error.args[0] if error.args else error, 404)
-    except (RuntimeError, ValueError, OSError) as error:
-        return api_error(error, 409)
-
-
-@app.route('/api/editor/projects/<job_id>/capcut-draft', methods=['POST'])
-def export_capcut_draft(job_id):
-    """Reserve a desktop draft export in the same cancellable editor queue."""
-    from vietsub import capcut_draft
-    try:
-        data = request.get_json(silent=True)
-        if not isinstance(data, dict) or set(data) != {'options'}:
-            raise ValueError('JSON cần chứa options của Auto Edit.')
-        with operation_admission_lock, queue_state_lock, project_manifest.LOCK:
-            if shutdown_event.is_set():
-                raise RuntimeError('App đang đóng.')
-            if update_install_lock.locked():
-                raise RuntimeError('App đang chuẩn bị cài đặt bản cập nhật; hãy thử lại sau.')
-            _, result, value = editor_api._project(job_id, require_ready=True)
-            options = editor_api._options(value, data['options'])
-            ffmpeg, ffprobe = resolve_ffmpeg_executable(), resolve_ffprobe_executable()
-            if not ffmpeg or not ffprobe:
-                raise RuntimeError('Xuất Draft cần FFmpeg và FFprobe.')
-            config = editor_api.config()
-            project = copy.deepcopy(value)
-            project['project_dir'] = os.path.abspath(result['project_dir'])
-            target = project_manifest.path_for(result)
-            identifier = uuid.uuid4().hex
-            value['editor_options'] = options
-            value['stages']['editor'] = {'status': 'queued', 'action': 'capcut_draft',
-                                        'task_id': identifier, 'updated_at': int(time.time())}
-            def execute(task_id, cancel, update):
-                return capcut_draft.execute(task_id, project, options, ffmpeg=ffmpeg, ffprobe=ffprobe,
-                    fonts_dir=os.path.join(RESOURCE_DIR, 'static', 'fonts'), cancel=cancel, update=update,
-                    runtime_python=config.get('editor_runtime_python'), capcut_config={**config,
-                        'separation_model_dir': config.get('editor_separation_model_dir'),
-                        'separation_model': config.get('editor_separation_model') or 'UVR-MDX-NET-Inst_HQ_3.onnx'})
-            task = editor_api.jobs.submit(job_id, 'capcut_draft', execute, identifier=identifier,
-                prepare=lambda task: project_manifest.write_atomic(target, value),
-                finish=lambda task, state: editor_api._finish(result, target, task, state),
-                protected_paths=[*project['assets'].values(), options.get('watermark_path')])
-            return jsonify(editor_api._signed(task)), 202
-    except KeyError as error:
-        return api_error(error.args[0] if error.args else error, 404)
-    except ValueError as error:
-        return api_error(error, 400)
-    except (RuntimeError, OSError) as error:
-        return api_error(error, 409)
-
-
-@app.route('/api/projects/<job_id>/video')
-def stream_project_video(job_id):
-    try:
-        with queue_state_lock:
-            job, project = project_for_job(job_id)
-            value = project_manifest.snapshot(project, status=job.get("status") or "error")
-            asset = request.args.get("asset", "source")
-            if asset not in {"source", "edited"}:
-                raise KeyError("Video dự án không tồn tại.")
-            video = value["assets"]["edited_video" if asset == "edited" else "video"]
-            expected = project_media_signature(job_id, video)
-            supplied = request.args.get("signature", "").encode("utf-8")
-            if not secrets.compare_digest(supplied, expected.encode("ascii")):
-                return jsonify({"error": "Liên kết video không hợp lệ hoặc phiên ứng dụng đã thay đổi."}), 403
-            if not video or os.path.splitext(video)[1].lower() not in {".mp4", ".mkv"} or not storage.safe_regular(video):
-                raise KeyError("Video dự án không còn tồn tại.")
-            mimetype = "video/x-matroska" if video.lower().endswith(".mkv") else "video/mp4"
-            return send_file(video, conditional=True, mimetype=mimetype)
-    except KeyError as error:
-        return api_error(error.args[0] if error.args else error, 404)
-    except (RuntimeError, ValueError, OSError) as error:
-        return api_error(error, 409)
-
-
-@app.route('/api/queue', methods=['GET', 'POST'])
-def handle_queue():
-    if request.method == 'GET':
-        try:
-            client_revision = int(request.args.get("revision", "-1"))
-        except ValueError:
-            client_revision = -1
-        with queue_state_lock:
-            current_revision = queue_revision
-            active_job_id = current_job_id
-        jobs = None if client_revision == current_revision else queue_snapshot()
-        return jsonify({
-            "jobs": jobs,
-            "revision": current_revision,
-            "running": workflow_lock.locked(),
-            "current_job_id": active_job_id,
-        })
-    data = request.get_json(silent=True)
-    if not isinstance(data, dict):
-        return jsonify({"error": "JSON body is required"}), 400
-    try:
-        job = enqueue_workflow(
-            data.get("url"),
-            data.get("lang", "ch"),
-            data.get("name"),
-            crop_coords=data.get("crop_coords"),
-            video_resolution=data.get("video_resolution"),
-            preview_id=data.get("preview_id", ""),
-            use_saved_crop=not bool(data.get("preview_id")),
-            channel_preset_id=data.get("channel_preset_id"),
-        )
-        return jsonify(job), 201
-    except KeyError as error:
-        return api_error(error.args[0] if error.args else error, 404)
-    except ValueError as error:
-        return api_error(error, 400)
-    except RuntimeError as error:
-        return api_error(error, 409)
-
-
-@app.route('/api/queue/bulk-delete', methods=['POST'])
-def bulk_delete_queue():
-    data = request.get_json(silent=True)
-    if not isinstance(data, dict):
-        return jsonify({"error": "JSON body is required"}), 400
-    try:
-        return jsonify(bulk_delete_jobs(
-            data.get("ids"), delete_files=data.get("delete_files", False),
-            keep_srt=data.get("keep_srt", True), dry_run=data.get("dry_run", False),
-        ))
-    except ValueError as error:
-        return api_error(error, 400)
-    except QueuePersistenceError:
-        raise
-    except (RuntimeError, OSError) as error:
-        return api_error(error, 409)
-
-
-@app.route('/api/queue/start', methods=['POST'])
-def start_queue():
-    try:
-        start_workflow_queue()
-    except RuntimeError as error:
-        return api_error(error, 409)
-    return jsonify({"status": "started"}), 202
-
-
-@app.route('/api/queue/<job_id>', methods=['DELETE'])
-def delete_queue_job(job_id):
-    try:
-        return jsonify(remove_queued_job(job_id))
-    except ValueError as error:
-        return api_error(error, 404)
-    except RuntimeError as error:
-        return api_error(error, 409)
-
-
-@app.route('/api/queue/<job_id>/retry', methods=['POST'])
-def retry_job(job_id):
-    try:
-        return jsonify(retry_queue_job(job_id))
-    except ValueError as error:
-        return api_error(error, 404)
-    except FileNotFoundError as error:
-        return api_error(error, 400)
-    except RuntimeError as error:
-        return api_error(error, 409)
-
-
-@app.route('/api/queue/finished', methods=['DELETE'])
-def clear_queue_finished():
-    try:
-        clear_finished_jobs()
-    except RuntimeError as error:
-        return api_error(error, 409)
-    return jsonify({"ok": True})
-
-def apply_videocr_setting(config, data):
-    if "videocr_path" not in data:
-        return
-    value = data["videocr_path"]
-    # An empty value clears the choice and returns to the automatic search.
-    config["videocr_path"] = "" if value is None or (isinstance(value, str) and not value.strip()) else validate_videocr_path(value)
-
-
-def apply_browser_settings(config, data):
-    """Validate the automation browser choice; the custom kind needs an existing .exe."""
-    if "browser_kind" not in data and "browser_path" not in data:
-        return
-    previous_kind = get_browser_kind(config)
-    if "browser_kind" in data:
-        config["browser_kind"] = browser_source.validate_kind(data["browser_kind"])
-    if "browser_path" in data:
-        value = data["browser_path"]
-        if value is None or (isinstance(value, str) and not value.strip()):
-            config["browser_path"] = ""
-        else:
-            config["browser_path"] = browser_source.validate_custom_executable(value)
-    if get_browser_kind(config) == "custom":
-        browser_source.validate_custom_executable(config.get("browser_path") or "")
-    if get_browser_kind(config) != previous_kind:
-        reset_browser_status_cache()
-
-
-def browser_settings_fields(config):
-    kind = get_browser_kind(config)
-    return {
-        "browser_kind": kind,
-        "browser_path": str(config.get("browser_path") or ""),
-        "browser_label": browser_label(kind),
-        "browser_short_label": browser_label(kind, short=True),
-        "browser_profile_dir": browser_profile_dir(kind),
-        "browser_executable": resolve_browser_executable(config),
-    }
-
-
-def storage_settings_fields(config):
-    return {key: config.get(key) is True for key in (
-        "auto_delete_source_video", "generate_publish_metadata",
-    )}
-
-
-def pipeline_settings_fields(config):
-    auto_edit = config.get("auto_edit_after_translate") is True
-    auto_publish = auto_edit and config.get("auto_queue_publish") is True
-    return {
-        "auto_edit_after_translate": auto_edit,
-        "auto_queue_publish": auto_publish,
-    }
-
-
-def apply_settings_update(data):
-    try:
-        config = load_app_config(strict=True)
-    except OSError as error:
-        return api_error(f"Chưa đọc được file cấu hình hiện tại nên chưa lưu thay đổi: {error}", 503)
-    try:
-        # Bind a pre-v1.5.4 key to its provider before this request changes the provider.
-        migrate_legacy_translation_api_key(config)
-        if "translation_provider" in data:
-            config["translation_provider"] = validate_translation_provider(
-                data["translation_provider"]
-            )
-        translation_provider = validate_translation_provider(
-            config.get("translation_provider")
-        )
-        if "notebook_url" in data:
-            config["notebook_url"] = validate_notebook_url(
-                data["notebook_url"], allow_empty=True
-            )
-        if translation_provider != "notebook":
-            if "translation_api_base_url" in data:
-                config["translation_api_base_url"] = validate_translation_api_base_url(
-                    data["translation_api_base_url"],
-                    translation_provider,
-                )
-            if "translation_api_model" in data:
-                config["translation_api_model"] = validate_translation_api_model(
-                    data["translation_api_model"],
-                    translation_provider,
-                )
-        if "translation_api_key" in data:
-            # Keys are stored per provider and base URL origin (after this request's
-            # provider and URL changes), so switching provider never reuses a key.
-            slot = configured_translation_api_slot(config)
-            saved_keys = config.get("translation_api_keys_protected")
-            keys = dict(saved_keys) if isinstance(saved_keys, dict) else {}
-            if data["translation_api_key"] is None:
-                keys.pop(slot, None)
-            else:
-                api_key = validate_translation_api_key(
-                    data["translation_api_key"],
-                    allow_empty=True,
-                )
-                if api_key:
-                    if not slot:
-                        raise ValueError("Hãy chọn nhà cung cấp API trước khi lưu API key.")
-                    keys[slot] = protect_config_secret(api_key)
-            config["translation_api_keys_protected"] = keys
-        if "translation_instructions" in data:
-            config["translation_instructions"] = validate_translation_instructions(
-                data["translation_instructions"]
-            )
-        if "ocr_lang" in data:
-            config["ocr_lang"] = validate_ocr_lang(data["ocr_lang"])
-        if "ocr_model_mode" in data:
-            config["ocr_model_mode"] = validate_ocr_model_mode(data["ocr_model_mode"])
-        if "ocr_frames_to_skip" in data:
-            config["ocr_frames_to_skip"] = validate_ocr_frames_to_skip(data["ocr_frames_to_skip"])
-        if "output_dir" in data:
-            config["output_dir"] = validate_output_dir(data["output_dir"])
-        if "crop_coords" in data:
-            config["crop_coords"] = validate_crop_coords(data["crop_coords"])
-        if "edge_background" in data:
-            if not isinstance(data["edge_background"], bool):
-                raise ValueError("Tuỳ chọn chạy trình duyệt ẩn không hợp lệ.")
-            config["edge_background"] = data["edge_background"]
-        if "sakuga_vfx_enabled" in data:
-            if type(data["sakuga_vfx_enabled"]) is not bool:
-                raise ValueError("Tuỳ chọn hiệu ứng chuyển động phải là true hoặc false.")
-            config["sakuga_vfx_enabled"] = data["sakuga_vfx_enabled"]
-        if "workbench_layout" in data:
-            config["workbench_layout"] = validate_workbench_layout(data["workbench_layout"])
-        for key in storage_settings_fields(config):
-            if key in data:
-                if type(data[key]) is not bool:
-                    raise ValueError(f"{key} phải là true hoặc false.")
-                config[key] = data[key]
-        for key in ("auto_edit_after_translate", "auto_queue_publish"):
-            if key in data:
-                if type(data[key]) is not bool:
-                    raise ValueError(f"{key} phải là true hoặc false.")
-                config[key] = data[key]
-        if config.get("auto_edit_after_translate") is not True:
-            config["auto_queue_publish"] = False
-        apply_browser_settings(config, data)
-        apply_videocr_setting(config, data)
-        if "source_cookies" in data:
-            apply_source_cookie_updates(config, data["source_cookies"])
-        if "cookies_file" in data:
-            config["cookies_file"] = validate_cookies_file_setting(data["cookies_file"])
-        save_app_config(config)
-    except ValueError as e:
-        return api_error(e, 400)
-    except OSError as e:
-        return api_error(f"Không thể lưu cấu hình: {e}", 503)
-    try:
-        api_key_set = bool(get_translation_api_key(config))
-    except (OSError, UnicodeError, ValueError):
-        api_key_set = False
-    return jsonify({
-        "ok": True,
-        "translation_api_key_set": api_key_set,
-        "source_cookies_set": source_cookies_set(config),
-        "cookies_file": config.get("cookies_file") or "",
-        **workbench_settings_fields(config),
-        **storage_settings_fields(config),
-        **pipeline_settings_fields(config),
-        **browser_settings_fields(config),
-        **videocr_settings_fields(config),
-    })
-
-
-@app.route('/api/settings', methods=['GET', 'POST'])
-def handle_settings():
-    if request.method == 'POST':
-        data = request.get_json(silent=True)
-        if not isinstance(data, dict):
-            return jsonify({"error": "JSON body is required"}), 400
-        # Serialize read-modify-write so concurrent saves cannot drop each other's fields.
-        with config_write_lock:
-            return apply_settings_update(data)
-    else:
-        # GET request
-        config = load_app_config()
-        try:
-            ocr_model_mode = validate_ocr_model_mode(config.get("ocr_model_mode"))
-        except ValueError:
-            ocr_model_mode = "auto"
-        try:
-            ocr_frames_to_skip = validate_ocr_frames_to_skip(config.get("ocr_frames_to_skip"))
-        except ValueError:
-            ocr_frames_to_skip = None
-        try:
-            translation_provider = validate_translation_provider(
-                config.get("translation_provider")
-            )
-        except ValueError:
-            translation_provider = "notebook"
-        preset = TRANSLATION_PROVIDER_PRESETS.get(translation_provider, {})
-        raw_api_base_url = config.get("translation_api_base_url", "")
-        raw_api_model = config.get("translation_api_model", "")
-        if translation_provider == "notebook":
-            translation_api_base_url = raw_api_base_url if isinstance(raw_api_base_url, str) else ""
-            translation_api_model = raw_api_model if isinstance(raw_api_model, str) else ""
-        else:
-            try:
-                translation_api_base_url = validate_translation_api_base_url(
-                    raw_api_base_url,
-                    translation_provider,
-                )
-            except ValueError:
-                translation_api_base_url = preset.get("base_url", "")
-            try:
-                translation_api_model = validate_translation_api_model(
-                    raw_api_model,
-                    translation_provider,
-                )
-            except ValueError:
-                translation_api_model = preset.get("model", "")
-        try:
-            translation_api_key_set = bool(get_translation_api_key(config))
-        except (OSError, UnicodeError, ValueError):
-            translation_api_key_set = False
-        try:
-            translation_instructions = validate_translation_instructions(
-                config.get("translation_instructions")
-            )
-        except ValueError:
-            translation_instructions = TRANSLATION_DEFAULT_INSTRUCTIONS
-        crop = get_saved_crop_coords()
-        try:
-            effective_output_dir = validate_output_dir(config.get("output_dir", ""))
-        except ValueError:
-            effective_output_dir = ""
-        effective_output_dir = effective_output_dir or get_default_output_directory()
-        shortcut_supported = is_packaged_app()
-        shortcut_exists = False
-        if shortcut_supported:
-            try:
-                shortcut_exists = os.path.isfile(desktop_shortcut_path())
-            except (OSError, RuntimeError):
-                pass
-        return jsonify({
-            "crop_coords": crop,
-            "notebook_url": config.get("notebook_url"),
-            "translation_provider": translation_provider,
-            "translation_api_base_url": translation_api_base_url,
-            "translation_api_model": translation_api_model,
-            "translation_api_key_set": translation_api_key_set,
-            "translation_instructions": translation_instructions,
-            "translation_default_instructions": TRANSLATION_DEFAULT_INSTRUCTIONS,
-            "translation_instruction_presets": {
-                key: {"label": value["label"], "instructions": value["instructions"]}
-                for key, value in TRANSLATION_INSTRUCTION_PRESETS.items()
-            },
-            "translation_provider_presets": {
-                key: {
-                    "base_url": value["base_url"],
-                    "model": value["model"],
-                }
-                for key, value in TRANSLATION_PROVIDER_PRESETS.items()
-            },
-            "ocr_lang": config.get("ocr_lang"),
-            "ocr_model_mode": ocr_model_mode,
-            "ocr_frames_to_skip": ocr_frames_to_skip,
-            "output_dir": config.get("output_dir", ""),
-            "default_output_dir": get_default_output_directory(),
-            "output_dir_synced": is_cloud_synced_path(effective_output_dir),
-            **videocr_settings_fields(config),
-            "edge_background": bool(config.get("edge_background", True)),
-            **workbench_settings_fields(config),
-            **storage_settings_fields(config),
-            **pipeline_settings_fields(config),
-            **browser_settings_fields(config),
-            "desktop_shortcut_supported": shortcut_supported,
-            "desktop_shortcut_exists": shortcut_exists,
-            "source_cookies_set": source_cookies_set(config),
-            "source_session_sites": [
-                {"key": site.key, "label": site.label} for site in SESSION_SITES.values()
-            ],
-            "cookies_file": config.get("cookies_file") or "",
-            "download_cache_dir": get_download_cache_dir(config),
-            "ytdlp_version": ytdlp_source.ytdlp_version(),
-        })
-
-
-@app.route('/api/glossaries', methods=['GET', 'POST'])
-def handle_glossaries():
-    if request.method == 'GET':
-        return jsonify(translation_glossary.list_glossaries(CONFIG_DIR))
-    data = request.get_json(silent=True)
-    if not isinstance(data, dict) or set(data) - {"name", "style_note", "entries", "activate"} or "name" not in data:
-        return api_error("JSON tạo bộ từ điển không hợp lệ (cần name; tuỳ chọn style_note, entries, activate).", 400)
-    activate = data.get("activate", False)
-    if type(activate) is not bool:
-        return api_error("Trường activate phải là boolean.", 400)
-    try:
-        profile = translation_glossary.create_glossary(
-            CONFIG_DIR,
-            name=data["name"],
-            style_note=data.get("style_note", ""),
-            entries=data.get("entries", []),
-        )
-        if activate:
-            store = translation_glossary.set_active_glossary(CONFIG_DIR, profile["id"])
-        else:
-            store = translation_glossary.list_glossaries(CONFIG_DIR)
-        return jsonify({"profile": profile, **store}), 201
-    except ValueError as error:
-        return api_error(error, 400)
-    except OSError as error:
-        return api_error(f"Không thể lưu từ điển: {error}", 503)
-
-
-@app.route('/api/glossaries/active', methods=['POST'])
-def set_active_glossary_route():
-    data = request.get_json(silent=True)
-    if not isinstance(data, dict) or set(data) != {"active_id"}:
-        return api_error("JSON cần chứa đúng trường active_id.", 400)
-    try:
-        store = translation_glossary.set_active_glossary(CONFIG_DIR, data["active_id"])
-        return jsonify(store)
-    except KeyError as error:
-        return api_error(error.args[0] if error.args else error, 404)
-    except ValueError as error:
-        return api_error(error, 400)
-    except OSError as error:
-        return api_error(f"Không thể lưu từ điển đang chọn: {error}", 503)
-
-
-@app.route('/api/glossaries/<glossary_id>', methods=['PUT', 'DELETE'])
-def handle_glossary_item(glossary_id):
-    if request.method == 'DELETE':
-        try:
-            store = translation_glossary.delete_glossary(CONFIG_DIR, glossary_id)
-            return jsonify(store)
-        except KeyError as error:
-            return api_error(error.args[0] if error.args else error, 404)
-        except ValueError as error:
-            return api_error(error, 400)
-        except OSError as error:
-            return api_error(f"Không thể xoá bộ từ điển: {error}", 503)
-
-    data = request.get_json(silent=True)
-    if not isinstance(data, dict) or not data or set(data) - {"name", "style_note", "entries"}:
-        return api_error("JSON cập nhật từ điển không hợp lệ (chỉ gồm name, style_note, entries).", 400)
-    try:
-        profile = translation_glossary.update_glossary(
-            CONFIG_DIR,
-            glossary_id,
-            name=data.get("name"),
-            style_note=data.get("style_note"),
-            entries=data.get("entries"),
-        )
-        store = translation_glossary.list_glossaries(CONFIG_DIR)
-        return jsonify({"profile": profile, **store})
-    except KeyError as error:
-        return api_error(error.args[0] if error.args else error, 404)
-    except ValueError as error:
-        return api_error(error, 400)
-    except OSError as error:
-        return api_error(f"Không thể cập nhật từ điển: {error}", 503)
-
-
-def _uploader_profiles_for_presets():
-    uploader = globals().get("uploader_api")
-    if uploader is None:
-        return None
-    try:
-        return uploader.services()[0].list()
-    except Exception:
-        return None
-
-
-def _channel_presets_response(store):
-    uploader_profiles = _uploader_profiles_for_presets()
-    resolved_warnings = {}
-    for preset in store.get("presets", []):
-        resolved = channel_presets.resolve_preset(CONFIG_DIR, preset, uploader_profiles=uploader_profiles)
-        if resolved["warnings"]:
-            resolved_warnings[preset["id"]] = resolved["warnings"]
-    return {**store, "resolved_warnings": resolved_warnings}
-
-
-@app.route('/api/channel-presets', methods=['GET', 'POST'])
-def handle_channel_presets():
-    if request.method == 'GET':
-        return jsonify(_channel_presets_response(channel_presets.list_presets(CONFIG_DIR)))
-    data = request.get_json(silent=True)
-    allowed = {"name", "description", "glossary_id", "editor_options", "publish_defaults", "activate"}
-    if not isinstance(data, dict) or set(data) - allowed or "name" not in data:
-        return api_error("JSON tạo hồ sơ kênh không hợp lệ (cần name; tuỳ chọn description, glossary_id, editor_options, publish_defaults, activate).", 400)
-    try:
-        preset, store = channel_presets.create_preset(
-            CONFIG_DIR,
-            name=data["name"],
-            description=data.get("description", ""),
-            glossary_id=data.get("glossary_id", translation_glossary.DEFAULT_PROFILE_ID),
-            editor_options=data.get("editor_options"),
-            publish_defaults=data.get("publish_defaults"),
-            activate=data.get("activate", False),
-        )
-        return jsonify({"preset": preset, **_channel_presets_response(store)}), 201
-    except ValueError as error:
-        return api_error(error, 400)
-    except OSError as error:
-        return api_error(f"Không thể lưu hồ sơ kênh: {error}", 503)
-
-
-@app.route('/api/channel-presets/active', methods=['POST'])
-def set_active_channel_preset_route():
-    data = request.get_json(silent=True)
-    if not isinstance(data, dict) or set(data) != {"active_id"}:
-        return api_error("JSON cần chứa đúng trường active_id.", 400)
-    try:
-        store = channel_presets.set_active_preset(CONFIG_DIR, data["active_id"])
-        payload = _channel_presets_response(store)
-        active_id = store.get("active_id") or ""
-        if active_id:
-            preset = channel_presets.get_preset(CONFIG_DIR, active_id)
-            if preset:
-                resolved = channel_presets.resolve_preset(
-                    CONFIG_DIR, preset, uploader_profiles=_uploader_profiles_for_presets()
-                )
-                payload["glossary_store"] = translation_glossary.set_active_glossary(
-                    CONFIG_DIR, resolved["glossary_id"]
-                )
-        return jsonify(payload)
-    except KeyError as error:
-        return api_error(error.args[0] if error.args else error, 404)
-    except ValueError as error:
-        return api_error(error, 400)
-    except OSError as error:
-        return api_error(f"Không thể lưu hồ sơ kênh đang chọn: {error}", 503)
-
-
-@app.route('/api/channel-presets/<preset_id>', methods=['PUT', 'DELETE'])
-def handle_channel_preset_item(preset_id):
-    if request.method == 'DELETE':
-        try:
-            store = channel_presets.delete_preset(CONFIG_DIR, preset_id)
-            return jsonify(_channel_presets_response(store))
-        except KeyError as error:
-            return api_error(error.args[0] if error.args else error, 404)
-        except ValueError as error:
-            return api_error(error, 400)
-        except OSError as error:
-            return api_error(f"Không thể xoá hồ sơ kênh: {error}", 503)
-
-    data = request.get_json(silent=True)
-    allowed = {"name", "description", "glossary_id", "editor_options", "publish_defaults"}
-    if not isinstance(data, dict) or not data or set(data) - allowed:
-        return api_error("JSON cập nhật hồ sơ kênh không hợp lệ.", 400)
-    try:
-        preset, store = channel_presets.update_preset(
-            CONFIG_DIR,
-            preset_id,
-            name=data.get("name"),
-            description=data.get("description"),
-            glossary_id=data.get("glossary_id"),
-            editor_options=data.get("editor_options"),
-            publish_defaults=data.get("publish_defaults"),
-        )
-        return jsonify({"preset": preset, **_channel_presets_response(store)})
-    except KeyError as error:
-        return api_error(error.args[0] if error.args else error, 404)
-    except ValueError as error:
-        return api_error(error, 400)
-    except OSError as error:
-        return api_error(f"Không thể cập nhật hồ sơ kênh: {error}", 503)
-
-
-@app.route('/api/channel-presets/<preset_id>/watermark', methods=['POST'], endpoint='channel_preset_watermark')
-def upload_channel_preset_watermark(preset_id):
-    image = request.files.get("image")
-    if image is None:
-        return api_error("Hãy chọn ảnh logo PNG cho hồ sơ kênh.", 400)
-    data = image.stream.read(8 * 1024 * 1024 + 1)
-    try:
-        preset, store = channel_presets.save_preset_watermark(CONFIG_DIR, preset_id, data)
-        return jsonify({"preset": preset, "watermark_path": preset["editor_options"]["watermark_path"], **_channel_presets_response(store)})
-    except KeyError as error:
-        return api_error(error.args[0] if error.args else error, 404)
-    except ValueError as error:
-        return api_error(error, 400)
-    except OSError as error:
-        return api_error(f"Không thể lưu logo PNG cho hồ sơ kênh: {error}", 503)
-
-
-@app.route('/api/channel-presets/<preset_id>/apply', methods=['POST'])
-def apply_channel_preset_route(preset_id):
-    data = request.get_json(silent=True)
-    if data is None:
-        data = {}
-    if not isinstance(data, dict) or set(data) - {"job_id", "activate"}:
-        return api_error("JSON áp dụng hồ sơ kênh chỉ nhận job_id và activate.", 400)
-    activate = data.get("activate", True)
-    if type(activate) is not bool:
-        return api_error("Trường activate phải là boolean.", 400)
-    job_id = data.get("job_id") or ""
-    if job_id and (not isinstance(job_id, str) or len(job_id) > 256):
-        return api_error("job_id không hợp lệ.", 400)
-    try:
-        preset = channel_presets.get_preset(CONFIG_DIR, preset_id)
-        uploader_profiles = _uploader_profiles_for_presets()
-        if job_id:
-            with operation_admission_lock, queue_state_lock, project_manifest.LOCK:
-                if job_id in {current_job_id, prefetch_job_id} or (editor_api and editor_api.jobs.active(job_id)):
-                    raise RuntimeError("Dự án đang chạy VietSub hoặc Auto Edit; không thể áp dụng hồ sơ kênh ngay lúc này.")
-                job, result = project_for_job(job_id)
-                snap = project_manifest.snapshot(result, status=job.get("status") or "error", geometry_fallback=project_geometry_fallback(job))
-                project_dir = result.get("project_dir")
-                inherited_crop = snap.get("crop_box")
-            # Resolve preset (including up to 8 MiB PNG validation/copy) outside global admission/queue/manifest locks.
-            resolved = channel_presets.resolve_preset(
-                CONFIG_DIR,
-                preset,
-                uploader_profiles=uploader_profiles,
-                project_dir=project_dir,
-                inherited_crop=inherited_crop,
-            )
-            if resolved["editor_options"].get("watermark_path"):
-                with operation_admission_lock, queue_state_lock, project_manifest.LOCK:
-                    if job_id in {current_job_id, prefetch_job_id} or (editor_api and editor_api.jobs.active(job_id)):
-                        raise RuntimeError("Dự án đang chạy VietSub hoặc Auto Edit; không thể ghi logo hồ sơ kênh.")
-                    job, result = project_for_job(job_id)
-                    snap = project_manifest.snapshot(result, status=job.get("status") or "error", geometry_fallback=project_geometry_fallback(job))
-                    if not isinstance(snap.get("editor_options"), dict):
-                        snap["editor_options"] = {}
-                    snap["editor_options"]["watermark_path"] = resolved["editor_options"]["watermark_path"]
-                    project_manifest.write_atomic(project_manifest.path_for(result), snap)
-        else:
-            resolved = channel_presets.resolve_preset(
-                CONFIG_DIR,
-                preset,
-                uploader_profiles=uploader_profiles,
-            )
-        # Mutate global active states only after all validations & project manifest writes succeeded.
-        glossary_store = translation_glossary.set_active_glossary(CONFIG_DIR, resolved["glossary_id"])
-        if activate:
-            channel_presets.set_active_preset(CONFIG_DIR, preset_id)
-        return jsonify({
-            **resolved,
-            "glossary_store": glossary_store,
-            "presets_store": _channel_presets_response(channel_presets.list_presets(CONFIG_DIR)),
-        })
-    except KeyError as error:
-        return api_error(error.args[0] if error.args else error, 404)
-    except ValueError as error:
-        return api_error(error, 400)
-    except (RuntimeError, OSError) as error:
-        return api_error(error, 409)
+apply_videocr_setting = routes_settings.apply_videocr_setting
+apply_browser_settings = routes_settings.apply_browser_settings
+browser_settings_fields = routes_settings.browser_settings_fields
+storage_settings_fields = routes_settings.storage_settings_fields
+pipeline_settings_fields = routes_settings.pipeline_settings_fields
+apply_settings_update = routes_settings.apply_settings_update
+_uploader_profiles_for_presets = routes_settings._uploader_profiles_for_presets
+_channel_presets_response = routes_settings._channel_presets_response
 
 
 def get_source_session_status():
@@ -8784,148 +4329,55 @@ def open_source_in_browser(site_key):
     return True
 
 
-@app.route('/api/sources/sessions')
-def source_sessions():
-    return jsonify(get_source_session_status())
+def open_job_store():
+    """The durable job store (jobs.sqlite3 in the config folder), opened on first use.
+
+    The VietSub queue and the Auto Edit task history live in it. Raises OSError,
+    RuntimeError or sqlite3.Error when the database cannot be opened.
+    """
+    global JOB_STORE
+    with job_store_lock:
+        if JOB_STORE is None:
+            JOB_STORE = JobStore(os.path.join(CONFIG_DIR, "jobs.sqlite3"))
+        return JOB_STORE
 
 
-@app.route('/api/sources/<site_key>/open', methods=['POST'])
-def open_source_login(site_key):
-    if site_key not in SESSION_SITES:
-        return jsonify({"error": "Nền tảng này không có phiên đăng nhập trong trình duyệt tự động hoá."}), 404
+def initialize_editor_history():
+    """Keep the Auto Edit task history in the durable job store.
+
+    Called by the run_* entry points only, so a test that uses the editor under a
+    temporary config folder never leaves a database handle open there.
+    """
+    if editor_api is None:
+        return
     try:
-        open_source_in_browser(site_key)
-    except (RuntimeError, OSError) as error:
-        return api_error(error, 400)
-    except Exception as error:
-        return api_error(f"Không mở được {browser_label(short=True)}: {error}", 400)
-    return jsonify({"ok": True})
+        store = open_job_store()
+    except (OSError, RuntimeError, sqlite3.Error) as error:
+        log_to_app(f"Không mở được kho lịch sử tác vụ; app vẫn chạy nhưng lịch sử Auto Edit sẽ không được lưu: {error}", "error")
+        return
+    if editor_api.jobs.store is store:
+        return
+    editor_api.jobs.attach_store(
+        store,
+        on_error=lambda error: log_to_app(f"Ngừng lưu lịch sử Auto Edit vì kho dữ liệu lỗi: {error}", "error"),
+    )
+    interrupted = editor_api.jobs.recover_store()
+    if interrupted:
+        log_to_app(f"[Auto Edit] {len(interrupted)} tác vụ của lần chạy trước bị gián đoạn khi app đóng.", "system")
 
 
-@app.route('/api/translation/test', methods=['POST'])
-def test_translation_connection():
-    try:
-        runtime_config = get_translation_runtime_config(require_ready=True)
-        if runtime_config["provider"] == "notebook":
-            raise ValueError("Chế độ Gemini Notebook không dùng API để kiểm tra.")
-        content = call_openai_compatible_api(
-            runtime_config,
-            [
-                {
-                    "role": "user",
-                    "content": "Chỉ trả lời đúng một từ: OK",
-                }
-            ],
-            max_tokens=16,
-        )
-    except (OSError, RuntimeError, UnicodeError, ValueError) as error:
-        return api_error(error, 400)
-    return jsonify({
-        "ok": True,
-        "provider": runtime_config["label"],
-        "model": runtime_config["model"],
-        "response": content[:100],
-    })
+def close_job_store():
+    global JOB_STORE
+    with job_store_lock:
+        store, JOB_STORE = JOB_STORE, None
+    if editor_api is not None:
+        editor_api.jobs.attach_store(None)
+    if store is not None:
+        store.close()
 
-@app.route('/api/history')
-def get_history():
-    if not os.path.exists(DOUZY_DB):
-        return jsonify([])
-    try:
-        conn = sqlite3.connect(DOUZY_DB, timeout=2)
-        try:
-            cursor = conn.cursor()
-            cursor.execute(
-                "SELECT title, download_time, file_path, aweme_id FROM aweme ORDER BY download_time DESC LIMIT 15"
-            )
-            rows = cursor.fetchall()
-            cursor.close()
-        finally:
-            conn.close()
-
-        history = []
-        for r in rows:
-            history.append({
-                "title": r[0],
-                "download_time": r[1],
-                "file_path": r[2],
-                "aweme_id": r[3]
-            })
-        return jsonify(history)
-    except Exception as e:
-        log_to_app(f"Không đọc được lịch sử Douzy: {e}", "error", durable=False)
-        return jsonify([])
-
-@app.route('/api/process', methods=['POST'])
-def process():
-    data = request.get_json(silent=True)
-    if not isinstance(data, dict):
-        return jsonify({"error": "JSON body is required"}), 400
-    try:
-        queue_workflow(data.get("url"), data.get("lang", "ch"), data.get("name"))
-    except ValueError as e:
-        return api_error(e, 400)
-    except RuntimeError as e:
-        return api_error(e, 409)
-    return jsonify({"status": "started"}), 202
-
-
-@app.route('/api/cancel', methods=['POST'])
-def cancel_process():
-    if not request_workflow_cancel():
-        return jsonify({"error": "Không có quy trình nào đang chạy."}), 409
-    return jsonify({"status": "cancelling"}), 202
-
-@app.route('/api/progress')
-def get_progress():
-    try:
-        after_log_index = int(request.args.get("after", "0"))
-    except ValueError:
-        after_log_index = 0
-    return jsonify(progress_snapshot(after_log_index))
-
-@app.route('/api/open-folder', methods=['POST'])
-def open_folder():
-    data = request.get_json(silent=True)
-    if not isinstance(data, dict) or not isinstance(data.get("path"), str):
-        return jsonify({"error": "Yêu cầu mở thư mục cần JSON có trường path dạng chuỗi."}), 400
-    path = data["path"]
-    results = [progress_snapshot()["result"]]
-    with queue_state_lock:
-        results.extend(dict(job.get("result", {})) for job in workflow_jobs)
-    allowed_paths = {
-        value
-        for result in results
-        for key, value in result.items()
-        if key in {
-            "project_dir", "video", "thumbnail", "raw_srt", "translated_srt",
-            "edited_video", "tts_audio", "extracted_audio",
-        } and value
-    }
-    for result in results:
-        if result.get("project_dir"):
-            try:
-                assets = project_manifest.snapshot(result).get("assets", {})
-                for key in ("edited_video", "tts_audio", "extracted_audio"):
-                    if assets.get(key):
-                        allowed_paths.add(assets[key])
-            except (OSError, ValueError, KeyError):
-                pass
-    if path not in allowed_paths:
-        return jsonify({"error": "Chỉ có thể mở kết quả của quy trình hiện tại."}), 403
-    if path and os.path.exists(path):
-        try:
-            if os.path.isdir(path):
-                subprocess.Popen([EXPLORER_EXE, path])
-            else:
-                subprocess.Popen([EXPLORER_EXE, f"/select,{path}"])
-            return jsonify({"ok": True})
-        except Exception as e:
-            return api_error(e, 500)
-    return jsonify({"error": "Đường dẫn kết quả không còn tồn tại."}), 400
 
 def initialize_uploader_state():
-    adapter = globals().get('uploader_api')
+    adapter = uploader_api
     if adapter:
         try:
             adapter.initialize()
@@ -8936,6 +4388,7 @@ def initialize_uploader_state():
 def run_web_server():
     initialize_queue_state()
     initialize_uploader_state()
+    initialize_editor_history()
     log_to_app("Mở local web server tại http://127.0.0.1:5000...")
     try:
         app.run(host="127.0.0.1", port=5000, debug=False)
@@ -8947,6 +4400,7 @@ def run_browser_app():
     """Serve the UI in the user's browser when embedded WebView2 is unavailable."""
     initialize_queue_state()
     initialize_uploader_state()
+    initialize_editor_history()
     server = make_server("127.0.0.1", 0, app, threaded=True)
     port = server.server_port
     url = f"http://127.0.0.1:{port}"
@@ -8980,6 +4434,10 @@ class DesktopApi:
         # module and window private prevents WebView2 startup from deadlocking.
         self._webview = webview_module
         self._window = None
+
+    def get_api_token(self):
+        """The per-launch token for the page in the native window (see static/api-token.js)."""
+        return API_TOKEN
 
     def select_output_directory(self, initial_directory=""):
         directory = ""
@@ -9059,15 +4517,18 @@ def run_desktop_app():
     ensure_initial_desktop_shortcut()
     initialize_queue_state()
     initialize_uploader_state()
+    initialize_editor_history()
     try:
         import webview
     except ImportError as error:
         raise RuntimeError("Không tìm thấy pywebview. Hãy cài lại ứng dụng.") from error
 
+    global desktop_bridge_token
     server = make_server("127.0.0.1", 0, app, threaded=True)
     port = server.server_port
     Thread(target=server.serve_forever, daemon=True).start()
     try:
+        desktop_bridge_token = True
         desktop_api = DesktopApi(webview)
         window = webview.create_window(
             "VietSub Studio",
@@ -9099,6 +4560,7 @@ def run_desktop_app():
         if native_failed.is_set():
             raise RuntimeError("Native WebView không tải được giao diện trong 20 giây.")
     finally:
+        desktop_bridge_token = False
         request_app_shutdown()
         server.shutdown()
         server.server_close()
@@ -9148,6 +4610,7 @@ def main():
                 shutdown_event.clear()
                 cancel_event.clear()
                 prefetch_cancel_event.clear()
+                EVENTS.reopen()
                 # Desktop fallback reopens the local app session, not a permanently
                 # closed editor queue from the failed embedded window cleanup.
                 from vietsub.editor.jobs import EditorJobs
@@ -9158,11 +4621,37 @@ def main():
     return 0
 
 
+def request_notebook_completion(config, prompt):
+    """Ask the user's Gemini Notebook through this module's browser automation."""
+    return publish.request_notebook(sys.modules[__name__], config, prompt)
+
+
+# The feature APIs see the host only through these pairs (AppContext member, name in this
+# module). Members are resolved on every access, so they follow later changes.
+CONTEXT_MEMBERS = (
+    ("config_dir", "CONFIG_DIR"), ("resource_dir", "RESOURCE_DIR"), ("api_token", "API_TOKEN"), ("flask_app", "app"),
+    ("operation_admission_lock", "operation_admission_lock"), ("queue_state_lock", "queue_state_lock"),
+    ("workflow_lock", "workflow_lock"), ("preview_lock", "preview_lock"), ("config_write_lock", "config_write_lock"),
+    ("update_install_lock", "update_install_lock"), ("shutdown_event", "shutdown_event"), ("cancel_event", "cancel_event"),
+    ("workflow_context", "workflow_context"), ("current_job_id", "current_job_id"), ("prefetch_job_id", "prefetch_job_id"),
+    ("log", "log_to_app"), ("ffmpeg", "resolve_ffmpeg_executable"), ("ffprobe", "resolve_ffprobe_executable"),
+    ("browser_executable", "resolve_browser_executable"), ("browser_automation", "browser_automation"),
+    ("load_config", "load_app_config"), ("save_config", "save_app_config"), ("protect_secret", "protect_text_secret"),
+    ("unprotect_secret", "unprotect_config_secret"), ("project_for_job", "project_for_job"), ("project_handoff_payload", "project_handoff_payload"),
+    ("project_geometry_fallback", "project_geometry_fallback"), ("validate_project_result", "validate_project_result"),
+    ("validate_local_mp4", "validate_local_mp4_file"), ("read_text_file", "read_text_file"), ("translation_runtime_config", "get_translation_runtime_config"),
+    ("call_translation_api", "call_openai_compatible_api"), ("request_translation_completion", "request_translation_completion"),
+    ("request_notebook", "request_notebook_completion"), ("translation_api_error", "TranslationApiError"),
+    ("close_quietly", "close_quietly"), ("close_in_background", "close_in_background"), ("editor_api", "editor_api"),
+    ("uploader_api", "uploader_api"),
+)
+APP_CONTEXT = LateBoundContext(globals(), dict(CONTEXT_MEMBERS))
+
 # Editor is a separate queue/blueprint; the import is stdlib/FFmpeg-only.
 from vietsub.editor.api import register as register_editor_api
-editor_api = register_editor_api(sys.modules[__name__])
+editor_api = register_editor_api(APP_CONTEXT)
 from vietsub.uploader.api import register as register_uploader_api
-uploader_api = register_uploader_api(sys.modules[__name__])
+uploader_api = register_uploader_api(APP_CONTEXT)
 
 
 if __name__ == '__main__':

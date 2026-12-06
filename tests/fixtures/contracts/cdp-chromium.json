@@ -1,0 +1,87 @@
+{
+ "headless": true,
+ "kind": "chromium",
+ "recorded_at": "2026-12-06",
+ "version_endpoint": {
+  "Browser": "Chrome/156.0.8078.4",
+  "File-Path-Style": "windows",
+  "Protocol-Version": "1.3",
+  "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/156.0.0.0 Safari/537.36",
+  "V8-Version": "15.6.75",
+  "WebKit-Version": "537.36 (@f842f52ef39fd97b449eb27cff414bf05a98ddce)",
+  "webSocketDebuggerUrl": "ws://127.0.0.1:{port}/devtools/browser/00000000-0000-0000-0000-000000000000"
+ },
+ "window_visibility": {
+  "hide": {
+   "commands": [
+    {
+     "method": "Browser.getWindowForTarget",
+     "params": null,
+     "result": {
+      "bounds": {
+       "height": 900,
+       "left": 80,
+       "top": 60,
+       "width": 1280,
+       "windowState": "normal"
+      },
+      "windowId": 455652865
+     }
+    },
+    {
+     "method": "Browser.setWindowBounds",
+     "params": {
+      "bounds": {
+       "windowState": "minimized"
+      },
+      "windowId": 455652865
+     },
+     "result": {}
+    }
+   ],
+   "returned": true
+  },
+  "show": {
+   "commands": [
+    {
+     "method": "Browser.getWindowForTarget",
+     "params": null,
+     "result": {
+      "bounds": {
+       "height": 580,
+       "left": 10,
+       "top": 10,
+       "width": 780,
+       "windowState": "normal"
+      },
+      "windowId": 455652865
+     }
+    },
+    {
+     "method": "Browser.setWindowBounds",
+     "params": {
+      "bounds": {
+       "windowState": "normal"
+      },
+      "windowId": 455652865
+     },
+     "result": {}
+    },
+    {
+     "method": "Browser.setWindowBounds",
+     "params": {
+      "bounds": {
+       "height": 900,
+       "left": 80,
+       "top": 60,
+       "width": 1280
+      },
+      "windowId": 455652865
+     },
+     "result": {}
+    }
+   ],
+   "returned": true
+  }
+ }
+}

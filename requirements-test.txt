@@ -1,0 +1,2 @@
+# Test-only tools for the "unit-tests" CI job (kept apart so the app runs against requirements.txt alone).
+coverage==7.17.4

@@ -1,5 +1,5 @@
         const byId = id => document.getElementById(id);
-        const apiToken = document.querySelector('meta[name="api-token"]').content;
+        const apiToken = () => document.querySelector('meta[name="api-token"]').content;
         const appVersion = document.querySelector('meta[name="app-version"]').content;
         const steps = ['resolve', 'download', 'ocr', 'translate', 'done'];
         const statusLabels = { queued: 'Đang chờ', running: 'Đang chạy', success: 'Hoàn tất', error: 'Lỗi', cancelled: 'Đã huỷ' };
@@ -16,6 +16,16 @@
         let dragState = null;
         let queueJobs = [];
         let queueRevision = -1;
+        // The queue is shown one page at a time; the totals describe the whole queue.
+        const QUEUE_PAGE_SIZE = 50;
+        let queuePage = 0;
+        let queueTotal = 0;
+        let queueCounts = {};
+        let queuedSourceTypes = [];
+        // Live updates arrive over /api/events; polling is only the fallback while that stream is down.
+        let eventStreamActive = false;
+        let eventStreamRetryTimer = null;
+        let liveProgress = {jobId: '', percent: null, etaSeconds: null};
         let queueLoadInFlight = false;
         let lastQueueSignature = '';
         const selectedQueueIds = new Set();
@@ -90,7 +100,8 @@
             const method = (fetchOptions.method || 'GET').toUpperCase();
             const timeoutMs = requestedTimeout ?? (method === 'GET' ? 15000 : 60000);
             const headers = new Headers(fetchOptions.headers || {});
-            headers.set('X-VietSub-Token', apiToken);
+            if (window.VietSubToken) await window.VietSubToken.ready;
+            headers.set('X-VietSub-Token', apiToken());
             const nextOptions = {...fetchOptions, headers};
             if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method) && !headers.has('Content-Type') && !(fetchOptions.body instanceof FormData)) {
                 headers.set('Content-Type', 'application/json');
@@ -131,11 +142,20 @@
             try { await action(); } finally { busyActions.delete(key); }
         }
 
-        async function checkForUpdate() {
+        // force: the user's "check now" button, which also works with the automatic check off.
+        async function checkForUpdate(force = false) {
             const pill = byId('version-pill');
+            const help = byId('check-update-help');
             try {
-                const data = await fetchJson('/api/update');
-                if (data.update_available) {
+                const data = await fetchJson(force ? '/api/update?force=1' : '/api/update');
+                if (help) help.textContent = '';
+                if (data.check_disabled || data.check_failed) {
+                    // Not "latest": the app does not know, so it only states its own version.
+                    pill.className = 'status-pill';
+                    pill.querySelector('span').textContent = `v${data.current_version}`;
+                    pill.title = data.check_disabled ? 'Đã tắt tự kiểm tra bản mới (xem Thiết lập).' : 'Chưa kiểm tra được bản mới.';
+                    if (help && force) help.textContent = 'Chưa kiểm tra được: không kết nối được GitHub. Thử lại sau.';
+                } else if (data.update_available) {
                     automaticUpdateSupported = Boolean(data.automatic_update_supported);
                     pill.className = 'status-pill update';
                     pill.querySelector('span').textContent = `Có v${data.latest_version}`;
@@ -146,12 +166,16 @@
                     byId('update-btn').textContent = automaticUpdateSupported ? 'Tải & cài ngay →' : 'Mở trang tải →';
                     byId('update-banner').hidden = false;
                     showToast(`Có bản cập nhật v${data.latest_version}.`);
+                    if (help && force) help.textContent = `Có bản mới v${data.latest_version}.`;
                 } else {
                     pill.className = 'status-pill ready';
                     pill.querySelector('span').textContent = `v${data.current_version} · mới nhất`;
+                    pill.title = '';
+                    if (help && force) help.textContent = `Bạn đang dùng bản mới nhất (v${data.current_version}).`;
                 }
             } catch (_) {
                 pill.querySelector('span').textContent = `v${appVersion}`;
+                if (help && force) help.textContent = 'Chưa kiểm tra được bản mới. Thử lại sau.';
             }
         }
 
@@ -886,11 +910,11 @@
                 if (!queueJobs.some(job => job.id === id && job.status !== 'running')) selectedQueueIds.delete(id);
             }
             refreshBulkEstimate();
-            byId('queue-count').textContent = queueJobs.length;
-            const queuedCount = queueJobs.filter(job => job.status === 'queued').length;
-            const running = queueJobs.some(job => job.status === 'running');
-            const queuedSources = new Set(queueJobs.filter(job => job.status === 'queued').map(job => job.source_type || 'douyin'));
-            const queueReady = [...queuedSources].every(sourceReady);
+            byId('queue-count').textContent = queueTotal;
+            const queuedCount = queueCounts.queued || 0;
+            const running = (queueCounts.running || 0) > 0;
+            const queueReady = queuedSourceTypes.every(sourceReady);
+            renderQueuePager();
             byId('start-queue-btn').disabled = !queuedCount || running || !queueReady || batchImportBusy || bulkDeleteBusy;
             byId('start-queue-btn').textContent = running ? 'Đang chạy tuần tự…' : !queueReady ? 'Thiếu thành phần bắt buộc' : `Chạy hàng đợi${queuedCount ? ` (${queuedCount})` : ''}`;
             const cancelButton = byId('cancel-btn');
@@ -930,14 +954,14 @@
                 const info = document.createElement('div'); info.style.minWidth = '0';
                 const sourceLabel = sourceLabels[job.source_type] || 'Douyin';
                 const sourceMeta = job.source_type === 'local' ? 'VIDEO TRÊN MÁY' : `${sourceLabel.toUpperCase()} · ID ${job.video_id || 'đang chờ giải mã'}`;
-                const queueIndex = document.createElement('div'); queueIndex.className = 'queue-index'; queueIndex.textContent = `JOB ${String(index + 1).padStart(2,'0')}`;
+                const queueIndex = document.createElement('div'); queueIndex.className = 'queue-index'; queueIndex.textContent = `JOB ${String(queuePage * QUEUE_PAGE_SIZE + index + 1).padStart(2,'0')}`;
                 const queueName = document.createElement('div'); queueName.className = 'queue-name'; queueName.textContent = job.project_name || job.video_title || (job.source_type === 'local' ? 'Video trên máy' : `Tên tự động từ ${sourceLabel}`); queueName.title = queueName.textContent;
                 const queueId = document.createElement('div'); queueId.className = 'queue-id'; queueId.textContent = `${sourceMeta} · ${String(job.ocr_lang || '').toUpperCase()}`;
                 info.append(queueIndex, queueName, queueId);
                 const badge = document.createElement('span'); badge.className = `badge ${job.status}`; badge.textContent = statusLabels[job.status] || job.status;
                 top.append(info, badge); row.appendChild(top);
                 const progress = document.createElement('div'); progress.className = 'queue-progress'; progress.setAttribute('role', 'progressbar'); progress.setAttribute('aria-valuemin', '0'); progress.setAttribute('aria-valuemax', '100');
-                const progressValue = progressWidth(job.step, job.status); progress.setAttribute('aria-valuenow', String(progressValue)); const bar = document.createElement('i'); bar.style.width = `${progressValue}%`; progress.appendChild(bar); row.appendChild(progress);
+                const progressValue = jobProgressPercent(job); progress.setAttribute('aria-valuenow', String(progressValue)); const bar = document.createElement('i'); bar.style.width = `${progressValue}%`; progress.appendChild(bar); row.appendChild(progress);
                 if (job.pipeline && job.pipeline.enabled) {
                     const pLabels = {queued: 'chờ', running: 'đang chạy', success: 'xong', error: 'lỗi', cancelled: 'huỷ', pending: 'chờ render', skipped: 'bỏ qua', disabled: 'tắt'};
                     const pipeLine = document.createElement('div');
@@ -969,6 +993,39 @@
             }
         }
 
+        function queuePageCount() { return Math.max(1, Math.ceil(queueTotal / QUEUE_PAGE_SIZE)); }
+
+        function renderQueuePager() {
+            const pages = queuePageCount();
+            byId('queue-pager').hidden = pages <= 1;
+            byId('queue-page-label').textContent = `Trang ${queuePage + 1}/${pages} · ${queueTotal} job`;
+            byId('queue-page-prev').disabled = queuePage <= 0 || bulkDeleteBusy;
+            byId('queue-page-next').disabled = queuePage >= pages - 1 || bulkDeleteBusy;
+        }
+
+        // Jobs on other pages are not shown, so a page change drops the selection: nothing unseen is deleted.
+        async function showQueuePage(page) {
+            const target = Math.min(Math.max(0, page), queuePageCount() - 1);
+            if (target === queuePage) return;
+            queuePage = target; queueRevision = -1; selectedQueueIds.clear();
+            await loadQueue();
+        }
+
+        function jobProgressPercent(job) {
+            if (job.status === 'running' && liveProgress.jobId === job.id && Number.isFinite(liveProgress.percent)) {
+                return Math.max(2, Math.min(99, Math.round(liveProgress.percent)));
+            }
+            return progressWidth(job.step, job.status);
+        }
+
+        function formatEta(seconds) {
+            if (!Number.isFinite(seconds) || seconds < 0) return '';
+            if (seconds < 60) return 'còn dưới 1 phút';
+            const minutes = Math.round(seconds / 60);
+            if (minutes < 60) return `còn khoảng ${minutes} phút`;
+            return `còn khoảng ${Math.floor(minutes / 60)} giờ ${minutes % 60} phút`;
+        }
+
         async function loadQueue() {
             if (queueLoadInFlight) return;
             queueLoadInFlight = true;
@@ -976,19 +1033,31 @@
             byId('queue-list').setAttribute('aria-busy', 'true');
             try {
                 // Handle each response on its own, so a failed progress poll never drops a good queue update.
+                // While the event stream is up, progress arrives there and is not polled.
                 const [queueResult, progressResult] = await Promise.allSettled([
-                    fetchJson(`/api/queue?revision=${queueRevision}`),
-                    pollProgress(),
+                    fetchJson(`/api/queue?revision=${queueRevision}&offset=${queuePage * QUEUE_PAGE_SIZE}&limit=${QUEUE_PAGE_SIZE}`),
+                    eventStreamActive ? Promise.resolve() : pollProgress(),
                 ]);
                 if (queueResult.status === 'fulfilled') {
                     if (epoch !== queueEpoch) return;
                     const data = queueResult.value;
                     queueRevision = Number.isInteger(data.revision) ? data.revision : queueRevision;
+                    const totalsChanged = Number.isInteger(data.total) && (data.total !== queueTotal
+                        || JSON.stringify(data.counts || {}) !== JSON.stringify(queueCounts));
+                    if (Number.isInteger(data.total)) {
+                        queueTotal = data.total; queueCounts = data.counts || {};
+                        queuedSourceTypes = Array.isArray(data.queued_sources) ? data.queued_sources : [];
+                    }
+                    if (queuePage > 0 && queuePage > queuePageCount() - 1) {
+                        // The page emptied (jobs were deleted): show the last page that still has jobs.
+                        queuePage = queuePageCount() - 1; queueRevision = -1; queueLoadInFlight = false;
+                        return await loadQueue();
+                    }
                     if (Array.isArray(data.jobs)) {
                         queueJobs = data.jobs;
                         const signature = JSON.stringify(queueJobs);
-                        if (signature !== lastQueueSignature) { lastQueueSignature = signature; renderQueue(); }
-                    }
+                        if (signature !== lastQueueSignature || totalsChanged) { lastQueueSignature = signature; renderQueue(); }
+                    } else if (totalsChanged) renderQueue();
                 } else {
                     console.warn(queueResult.reason);
                 }
@@ -998,8 +1067,56 @@
         }
 
         function scheduleQueuePolling() {
-            const busy = queueJobs.some(job => job.status === 'running' || job.status === 'queued');
-            setTimeout(async () => { await loadQueue(); scheduleQueuePolling(); }, busy ? 1000 : 4000);
+            const busy = (queueCounts.running || 0) + (queueCounts.queued || 0) > 0;
+            // With the event stream up this is only a slow safety net; without it, the old polling pace.
+            const delay = eventStreamActive ? 30000 : busy ? 1000 : 4000;
+            setTimeout(async () => { await loadQueue(); scheduleQueuePolling(); }, delay);
+        }
+
+        // Server-sent events over fetch (EventSource cannot send the API token header).
+        function parseEventStream(buffer, onEvent) {
+            let rest = buffer.replace(/\r\n/g, '\n');
+            let end;
+            while ((end = rest.indexOf('\n\n')) >= 0) {
+                const frame = rest.slice(0, end); rest = rest.slice(end + 2);
+                let name = 'message', data = '';
+                for (const line of frame.split('\n')) {
+                    if (line.startsWith('event:')) name = line.slice(6).trim();
+                    else if (line.startsWith('data:')) data += line.slice(5).trim();
+                }
+                if (!data) continue;
+                try { onEvent(name, JSON.parse(data)); } catch (error) { console.warn(error); }
+            }
+            return rest;
+        }
+
+        function handleStreamEvent(name, data) {
+            if (name === 'progress') applyProgress(data);
+            else if ((name === 'queue' || name === 'hello') && data.revision !== queueRevision) loadQueue();
+        }
+
+        async function runEventStream() {
+            if (window.VietSubToken) await window.VietSubToken.ready;
+            const response = await fetch(`/api/events?after=${displayedLogCount}&revision=${queueRevision}`,
+                {headers: {'X-VietSub-Token': apiToken(), 'Accept': 'text/event-stream'}});
+            if (!response.ok || !response.body) throw new Error(`HTTP ${response.status}`);
+            eventStreamActive = true; setConnection(true);
+            const reader = response.body.getReader(), decoder = new TextDecoder();
+            let buffer = '';
+            for (;;) {
+                const {value, done} = await reader.read();
+                if (done) break;
+                buffer = parseEventStream(buffer + decoder.decode(value, {stream: true}), handleStreamEvent);
+            }
+        }
+
+        function startEventStream() {
+            clearTimeout(eventStreamRetryTimer);
+            runEventStream().catch(error => console.warn(error)).finally(() => {
+                // The stream ended (server restart, network): poll until it is back.
+                eventStreamActive = false;
+                eventStreamRetryTimer = setTimeout(startEventStream, 3000);
+            });
         }
 
         async function startQueue() {
@@ -1067,19 +1184,48 @@
             byId('console-box').scrollTop = byId('console-box').scrollHeight;
         }
 
+        // Show the real progress of the running job: its bar in the queue and the remaining time.
+        function showLiveProgress(data) {
+            const live = data.status === 'running' && data.progress ? data.progress : null;
+            liveProgress = {jobId: live ? data.job_id || '' : '', percent: live ? live.percent : null, etaSeconds: live ? live.eta_seconds : null};
+            if (!live) return;
+            const caption = byId('process-caption');
+            const base = caption.textContent.split(' · ')[0];
+            caption.textContent = [base, Number.isFinite(live.percent) ? `${Math.round(live.percent)}%` : '', formatEta(live.eta_seconds)].filter(Boolean).join(' · ');
+            const row = [...byId('queue-list').children].find(item => item.dataset?.jobId === liveProgress.jobId);
+            const bar = row?.querySelector('.queue-progress');
+            if (bar?.firstChild) {
+                const value = jobProgressPercent({id: liveProgress.jobId, status: 'running', step: data.step});
+                bar.setAttribute('aria-valuenow', String(value)); bar.firstChild.style.width = `${value}%`;
+            }
+        }
+
+        // One progress snapshot, from the event stream or from a poll. Returns false when the job changed
+        // and the snapshot does not start at that job's first log line (the caller then asks again from 0).
+        function applyProgress(data) {
+            if (data.job_id && data.job_id !== progressJobId) {
+                hideResult(); progressJobId = data.job_id; byId('console-box').replaceChildren();
+                const fromStart = (data.next_log_index ?? 0) - (data.logs || []).length <= (data.log_base_index ?? 0);
+                displayedLogCount = 0;
+                if (!fromStart) return false;
+            }
+            (data.logs || []).forEach(addLog); displayedLogCount = data.next_log_index ?? displayedLogCount;
+            // A preview download has its own panel; otherwise the live download belongs to the job.
+            if (!downloadWatchTimer) renderDownloadProgress(data.download, 'job');
+            if (data.status !== 'idle') updateSteps(data.step, data.status);
+            showLiveProgress(data);
+            if (data.status === 'success' && data.result_ready) showResult(data.result, false, data.job_id || progressJobId);
+            else if (['running', 'error', 'cancelled'].includes(data.status)) hideResult();
+            window.VietSubWorkbench?.progressChanged(data);
+            return true;
+        }
+
         async function pollProgress() {
             const epoch = queueEpoch;
             try {
                 const data = await fetchJson(`/api/progress?after=${displayedLogCount}`);
                 if (epoch !== queueEpoch) return;
-                if (data.job_id && data.job_id !== progressJobId) { hideResult(); progressJobId = data.job_id; displayedLogCount = 0; byId('console-box').replaceChildren(); return pollProgress(); }
-                (data.logs || []).forEach(addLog); displayedLogCount = data.next_log_index ?? displayedLogCount;
-                // A preview download has its own panel; otherwise the live download belongs to the job.
-                if (!downloadWatchTimer) renderDownloadProgress(data.download, 'job');
-                if (data.status !== 'idle') updateSteps(data.step, data.status);
-                if (data.status === 'success' && data.result_ready) showResult(data.result, false, data.job_id || progressJobId);
-                else if (['running', 'error', 'cancelled'].includes(data.status)) hideResult();
-                window.VietSubWorkbench?.progressChanged(data);
+                if (!applyProgress(data)) return pollProgress();
                 pollFailureCount = 0;
             } catch (error) {
                 pollFailureCount += 1;
@@ -1235,6 +1381,7 @@
                 byId('setting-ocr-speed').value = data.ocr_model_mode || 'auto';
                 byId('setting-frames-skip').value = data.ocr_frames_to_skip == null ? '' : String(data.ocr_frames_to_skip);
                 byId('setting-edge-background').checked = data.edge_background !== false;
+                byId('setting-check-updates').checked = data.check_updates_on_start !== false;
                 byId('setting-auto-delete-source-video').checked = data.auto_delete_source_video === true;
                 byId('setting-generate-publish-metadata').checked = data.generate_publish_metadata === true;
                 if (byId('queue-auto-edit')) {
@@ -1256,6 +1403,15 @@
             } catch (error) { showToast(error.message, 'error'); }
         }
 
+        async function exportDiagnostics() {
+            const help = byId('export-diagnostics-help');
+            try {
+                const data = await fetchJson('/api/diagnostics/export', {method: 'POST', body: JSON.stringify({reveal: true})});
+                help.textContent = `Đã tạo: ${data.path}. Hãy xem qua nội dung trước khi gửi cho người khác.`;
+                showToast('Đã tạo gói chẩn đoán.');
+            } catch (error) { showToast(error.message, 'error'); }
+        }
+
         async function createDesktopShortcut() {
             try {
                 await fetchJson('/api/shortcut', {method:'POST'});
@@ -1268,7 +1424,7 @@
         async function saveSettingsNow(options = {}) {
             try {
                 const provider = byId('setting-translation-provider').value;
-                const payload = {translation_provider:provider, translation_instructions:byId('setting-translation-instructions').value.trim(), notebook_url:byId('setting-notebook').value.trim(), output_dir:byId('setting-output').value.trim(), ocr_lang:byId('ocr-lang').value, ocr_model_mode:byId('setting-ocr-speed').value, ocr_frames_to_skip:byId('setting-frames-skip').value === '' ? null : Number(byId('setting-frames-skip').value), edge_background:byId('setting-edge-background').checked};
+                const payload = {translation_provider:provider, translation_instructions:byId('setting-translation-instructions').value.trim(), notebook_url:byId('setting-notebook').value.trim(), output_dir:byId('setting-output').value.trim(), ocr_lang:byId('ocr-lang').value, ocr_model_mode:byId('setting-ocr-speed').value, ocr_frames_to_skip:byId('setting-frames-skip').value === '' ? null : Number(byId('setting-frames-skip').value), edge_background:byId('setting-edge-background').checked, check_updates_on_start:byId('setting-check-updates').checked};
                 payload.auto_delete_source_video = byId('setting-auto-delete-source-video').checked === true;
                 payload.generate_publish_metadata = byId('setting-generate-publish-metadata').checked === true;
                 if (byId('queue-auto-edit')) {
@@ -1441,6 +1597,33 @@
                     showToast(error.message, 'error');
                 }
             });
+        }
+
+        async function exportGlossaries() {
+            const status = byId('setting-glossary-status');
+            try {
+                const data = await fetchJson('/api/glossaries/export', {method: 'POST', body: '{}'});
+                if (status) status.textContent = `Đã xuất ${data.profiles} bộ từ điển: ${data.path}`;
+                showToast('Đã xuất từ điển ra file.');
+            } catch (error) { showToast(error.message, 'error'); }
+        }
+
+        async function importGlossariesFromFile(file) {
+            if (!file) return;
+            const status = byId('setting-glossary-status');
+            try {
+                if (file.size > 1024 * 1024) throw new Error('File quá lớn; bản xuất từ điển không vượt quá 1 MB.');
+                let payload;
+                try { payload = JSON.parse(await file.text()); }
+                catch (_) { throw new Error('File không phải JSON hợp lệ.'); }
+                const data = await fetchJson('/api/glossaries/import', {method: 'POST', body: JSON.stringify(payload)});
+                glossaryLoadSequence += 1;
+                glossariesLoaded = true;
+                renderGlossaryStore(data.glossaries);
+                const names = data.imported.map(item => item.name).join(', ');
+                if (status) status.textContent = `Đã nhập ${data.imported.length} bộ từ điển: ${names}`;
+                showToast(`Đã nhập ${data.imported.length} bộ từ điển.`);
+            } catch (error) { showToast(error.message, 'error'); }
         }
 
         async function createGlossaryProfile() {
@@ -2106,8 +2289,13 @@
         }
 
         function bootApp() {
-            loadSettings(); loadHealth(); loadHistory(); loadQueue(); checkEdge(); checkForUpdate(); loadSourceSessions(); loadChannelPresets();
-            scheduleQueuePolling(); setInterval(checkEdge, 5000);
+            // data-app-ready marks the end of the first loads. Automation waits for it: the page keeps the
+            // /api/events stream open, so the network never goes idle.
+            Promise.allSettled([loadSettings(), loadHealth(), loadHistory(), loadQueue(), checkEdge(), checkForUpdate(), loadSourceSessions(), loadChannelPresets()])
+                .then(() => { if (document.documentElement) document.documentElement.dataset.appReady = '1'; });
+            scheduleQueuePolling(); startEventStream(); setInterval(checkEdge, 5000);
+            byId('queue-page-prev').onclick = () => showQueuePage(queuePage - 1);
+            byId('queue-page-next').onclick = () => showQueuePage(queuePage + 1);
         }
 
         window.addEventListener('load', () => {
@@ -2187,6 +2375,13 @@
                 byId('settings-open-btn')?.addEventListener('click', () => { loadGlossaries(); loadChannelPresets({withProfiles: true}); });
                 byId('setting-glossary-select').addEventListener('change', event => activateGlossary(event.target.value));
                 byId('setting-glossary-new-btn').onclick = createGlossaryProfile;
+                byId('setting-glossary-export-btn').onclick = () => runOnce('glossary-crud', exportGlossaries);
+                byId('setting-glossary-import-btn').onclick = () => byId('setting-glossary-import-file').click();
+                byId('setting-glossary-import-file').addEventListener('change', event => {
+                    const file = event.target.files && event.target.files[0];
+                    event.target.value = '';            // so the same file can be chosen again
+                    runOnce('glossary-crud', () => importGlossariesFromFile(file));
+                });
                 byId('setting-glossary-delete-btn').onclick = deleteCurrentGlossary;
                 byId('setting-glossary-save-btn').onclick = saveCurrentGlossary;
                 byId('setting-glossary-add-entry-btn').onclick = () => {
@@ -2271,6 +2466,9 @@
             byId('setting-browser-path').addEventListener('change', saveSettings);
             byId('choose-browser-path-btn').onclick=chooseBrowserExecutable;
             byId('create-shortcut-btn').onclick=createDesktopShortcut;
+            byId('export-diagnostics-btn').onclick=()=>runOnce('export-diagnostics', exportDiagnostics);
+            byId('setting-check-updates').addEventListener('change', saveSettings);
+            byId('check-update-btn').onclick=()=>runOnce('check-update', () => checkForUpdate(true));
             byId('health-btn').onclick=loadHealth;
             byId('refresh-sessions-btn').onclick=loadSourceSessions;
             byId('setting-source-cookie-site').addEventListener('change', updateSourceCookieHelp);

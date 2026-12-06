@@ -116,7 +116,7 @@ def run(output):
                         else: route.fulfill(status=200, content_type="application/json", body=json.dumps(payload))
                     page.route("**/api/**", fixtures)
                     try:
-                        page.goto(url, wait_until="networkidle")
+                        page.goto(url, wait_until="load"); page.wait_for_selector("html[data-app-ready='1']", state="attached")
                         page.evaluate("document.fonts.ready")
                         page.wait_for_function("() => document.querySelector('#result-editor-btn') && !document.querySelector('#result-editor-btn').disabled")
                         page.locator("#sidebar-resizer").dblclick(); page.locator("#console-resizer").dblclick()

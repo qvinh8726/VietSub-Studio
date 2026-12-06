@@ -101,7 +101,7 @@ def run(output):
                         else:route.continue_()
                     page.route('**/api/**',fixture)
                     try:
-                        page.goto(url,wait_until='networkidle'); page.evaluate('document.fonts.ready')
+                        page.goto(url,wait_until='load'); page.wait_for_selector("html[data-app-ready='1']", state="attached"); page.evaluate('document.fonts.ready')
                         page.locator('[data-job-id="qa"]').get_by_role('button',name='Chuyển sang Auto Edit →',exact=True).click()
                         page.wait_for_function("() => !document.querySelector('#editor-render-btn').disabled",timeout=30000)
                         page.wait_for_function("() => document.querySelector('#editor-video').readyState >= 1")

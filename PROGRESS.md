@@ -73,7 +73,8 @@
 | smptehdbars + nhiễu nhẹ | 1.147 kbps, 0,9942 | ×0,47, 0,9946 | ×0,21, 0,9945 | ×0,08, 0,9943 | ×0,04, 0,9941 |
 
 - Test: 875 test Python đạt (bỏ qua 6), 219 test Node đạt.
-- **[CHƯA KIỂM CHỨNG]** GPU NVIDIA đời khác (ngưỡng kích thước tối thiểu khác nhau), và `-cq 28` trên footage thật; cần soi mắt trước khi phát hành.
+- ~~`-cq 28` trên footage thật.~~ Đã đo ở Giai đoạn 2: `-cq 28` có SSIM thấp hơn libx264 trên cả 6 clip thật và không đạt ngưỡng trên 4 clip, nên `NVENC_CQ` trở về 23 (xem "Hoàn tất Giai đoạn 2"). Bảng trên đo bằng cách ghép khung theo timestamp của container nên các cột gần như bằng nhau; số đo mới ghép khung theo thứ tự.
+- **[CHƯA KIỂM CHỨNG]** GPU NVIDIA đời khác (ngưỡng kích thước tối thiểu khác nhau).
 
 ### Task 4 — Tích hợp PR #24, xử lý PR #23
 
@@ -198,5 +199,329 @@
   2. Dò NVENC trên GPU NVIDIA đời khác; máy ít nhân CPU khi bỏ giới hạn luồng filter (Task 2, 3).
   3. Cửa sổ WebView2 thật: không chớp sáng lúc mở (Task 5), nút "Sao chép mã" (Task 6), hộp thoại chọn thư mục VideOCR (Task 7), CSP không còn `'unsafe-inline'` (Task 9).
   4. Trình duyệt tự động hoá với Chrome và Edge bản ổn định, kể cả cửa sổ đăng nhập, và trường hợp trình duyệt của bản 2.1.0 còn đang chạy trên cổng 9222 lúc nâng cấp (Task 8).
-  5. Workflow GitHub Actions mới và bản build bằng Python 3.12 của CI (Task 11).
+  5. ~~Workflow GitHub Actions mới và bản build bằng Python 3.12 của CI (Task 11).~~ Đã kiểm chứng: cả 5 job của PR #25 đều xanh, gồm `static-checks` và `package-smoke`.
 - Việc để lại cho người bảo trì: tăng `APP_VERSION` lên 2.1.1, ký và phát hành theo `RELEASING.md`.
+
+## Giai đoạn 2 (v2.2 → v2.5) — Rã khối `app.py` và Job Engine thống nhất
+
+Nhánh PR: `upgrade/v3-phase2`, xếp chồng lên `upgrade/v3-phase1`. Nguyên tắc: rút từng mảng ra khỏi `app.py`, giữ shim hoặc bí danh module ở đường dẫn cũ để các test đang patch `app.*` không gãy.
+
+| # | Task | Trạng thái |
+|---|---|---|
+| 1 | `vietsub/core/fsio.py`: một cài đặt duy nhất cho ghi file atomic | Xong |
+| 2 | Hợp nhất 4 bộ parse SRT về `srt_utils` (giữ cờ `allow_empty`) | Xong |
+| 3 | Chuyển `manifest`, `storage`, `redaction`, `srt_utils` vào `vietsub/core/` | Xong |
+| 4 | `AppContext`: `EditorAPI`, `UploaderAPI` không còn nhận module `app`; bỏ `globals().get` | Xong |
+| 5 | `vietsub/desktop/`: `platform_win`, `SecretStore`, token qua `js_api`, updater | Xong |
+| 6 | `vietsub/services/`: tách OCR và dịch khỏi `app.py` | Xong (xem "Hoàn tất Giai đoạn 2") |
+| 7 | Tách các hàm hạng F theo pha; `options.normalize` theo schema khai báo | Xong cho mã ứng dụng; còn 3 hàm `run` của script QA trong `tools/` |
+| 8 | `vietsub/api/`: blueprint theo workspace và kiểm tra schema | Xong |
+| 9 | `JobEngine` SQLite WAL, tự di chuyển dữ liệu JSON cũ, khoá theo nhóm tài nguyên | Hai hàng đợi đã sang SQLite, có migration tự động; **chưa làm**: `ResourceLocks` thay các lock cũ |
+| 10 | Kênh SSE, tiến độ thật và ETA, phân trang hàng đợi, dung lượng đĩa tính lười | Xong |
+| 11 | Chuẩn kiểm thử: ngưỡng coverage, test hợp đồng cho nhánh 0%, ruff + pyright nghiêm ngặt | Xong phần ghi được không cần tài khoản (fixture HTTP/CDP thật + test phát lại) |
+
+### GĐ2 Task 1 — `vietsub/core/fsio.py`
+
+- Mới: gói `vietsub/core/` (logic thuần, không mạng, không Flask) và `vietsub/core/fsio.py` với `write_bytes_atomic`, `write_text_atomic`, `write_json_atomic`. Một công thức duy nhất: file tạm cùng thư mục → flush (mặc định có fsync) → `os.replace` → dọn file tạm. Tham số `guard` chạy trên mọi đường dẫn sắp tạo, thay hoặc xoá; `opener` cho nơi cần chế độ tạo file riêng.
+- 12 hàm ghi atomic ở 9 file nay gọi chung cài đặt này: `app.py` (`save_app_config`, `write_text_atomic`, `write_queue_file`, `write_project_manifest`, `write_merged_videocr_srt`), `vietsub/manifest.py`, `vietsub/srt_utils.py`, `vietsub/editor/tts.py`, `vietsub/editor/subtitles.py`, `vietsub/uploader/queue.py` (2 hàm), `vietsub/uploader/profiles.py`, `vietsub/glossary.py`, `vietsub/channel_presets.py` (2 hàm). Tên hàm và chữ ký cũ giữ nguyên.
+- Giữ nguyên hành vi từng nơi: tiền tố tên file tạm, có hay không fsync, kiểu xuống dòng, kiểm tra symlink/junction của manifest, chế độ tạo file riêng tư của hồ sơ uploader. Đã so từng byte đầu ra của bộ ghi cấu hình/hàng đợi và bộ ghi văn bản với cách ghi của v2.1.0: trùng khớp.
+- Số nơi gọi `os.replace` giảm từ 39 xuống 24 (cộng 1 trong `fsio`). Các nơi còn lại là thao tác chuyển file đã tạo xong vào vị trí (render, cache TTS, tải video, khôi phục `.bak`), không phải ghi nội dung.
+- Ghi chú: ba bộ ghi của `app.py` (cấu hình, văn bản, hàng đợi) vẫn không fsync như ở v2.1.0 để không đổi hành vi trong commit tái cấu trúc; hàng đợi sẽ chuyển sang SQLite ở Task 9.
+- Test: mới `tests/test_core_fsio.py` (9 test). 889 test Python đạt (bỏ qua 6), 224 test Node đạt, cổng lint đạt.
+
+### GĐ2 Task 2 — Một ngữ pháp SRT duy nhất trong `srt_utils`
+
+- `vietsub/srt_utils.py` có thêm `parse_cues()` (ngữ pháp SRT chặt duy nhất), `SrtLimits` (giới hạn sức chứa của từng nơi dùng) và `SrtSyntaxError` (mang mã lỗi để mỗi nơi tự diễn đạt). Ba bộ parse chặt nay dùng chung: `srt_utils.parse_srt_text` (trình sửa SRT), `vietsub/editor/alignment.parse_srt` (TTS) và `vietsub/editor/subtitles._parse_srt` (phụ đề ASS). Chữ ký, kiểu lỗi và câu chữ thông báo của từng nơi giữ nguyên.
+- Bộ parse thứ tư trong `app.py` (đọc khoan dung cho đầu ra của VideOCR và mô hình dịch, trả `[]` thay vì báo lỗi) được chuyển nguyên văn vào `srt_utils` (`parse_blocks`, `validate_blocks`, `block_times`, `format_blocks`, `timecode_ms`, `format_timestamp_clamped`, hai mẫu regex). `app.py` giữ tên cũ dưới dạng bí danh. Không đổi hành vi, nên các kiểm tra bản dịch không bị ảnh hưởng.
+- Thay đổi hành vi do hợp nhất ngữ pháp (có chủ ý):
+  - TTS nay nhận giờ 1 chữ số và số thứ tự tới 12 chữ số như trình sửa SRT. Giới hạn 1.000 câu, 2 giờ, 200.000 ký tự của TTS vẫn còn; đó là sức chứa, sẽ xử lý ở Giai đoạn 3.
+  - TTS nay từ chối ký tự DEL và trường hợp dòng thời gian lọt vào nội dung câu (thiếu dòng trống giữa hai câu), giống trình sửa SRT. Trước đây phần đó bị đọc thành lời.
+  - Bộ ghi ASS nay yêu cầu dấu cách hoặc tab quanh `-->` (không nhận khoảng trắng Unicode) và bỏ khoảng trắng cuối mỗi dòng nội dung.
+  - Khi file vượt số câu tối đa, lỗi "vượt giới hạn" được báo trước mọi lỗi của từng block.
+- Văn bản câu trả về cho TTS giữ nguyên cách chuẩn hoá cũ (bỏ khoảng trắng hai đầu mỗi dòng), và khoá cache TTS vốn gộp khoảng trắng trước khi băm, nên cache không bị ảnh hưởng.
+- Test: mới `tests/test_srt_grammar.py` (7 test) khẳng định ba nơi dùng nhận và từ chối cùng một tập file, chỉ khác sức chứa. 896 test Python đạt (bỏ qua 6), 224 test Node đạt, cổng lint đạt.
+
+### GĐ2 Task 3 — `manifest`, `storage`, `redaction`, `srt_utils` vào `vietsub/core/`
+
+- Bốn module được chuyển vào `vietsub/core/`; lịch sử cũ vẫn xem được bằng `git log --follow -- vietsub/core/manifest.py`. Cả bốn chỉ phụ thuộc thư viện chuẩn và `vietsub.core.fsio`, đúng quy ước của tầng lõi.
+- Đường dẫn cũ (`vietsub.manifest`, `vietsub.storage`, `vietsub.redaction`, `vietsub.srt_utils`) còn nguyên dưới dạng bí danh: file cũ gán `sys.modules[__name__]` thành module mới, nên `from vietsub import manifest` trả về đúng đối tượng module `vietsub.core.manifest`. Nhờ vậy mọi `patch.object(manifest, ...)` và `patch("vietsub.manifest....")` trong test vẫn tác động vào mã thật, không cần sửa test nào.
+- Baseline lint được ghi lại theo đường dẫn mới; số phát hiện không đổi (6 của Ruff, 1 của Bandit chỉ đổi đường dẫn).
+- Test: 896 test Python đạt (bỏ qua 6), 224 test Node đạt, cổng lint đạt.
+- **[CHƯA KIỂM CHỨNG]** bản đóng gói PyInstaller với các bí danh module này (sẽ kiểm ở cuối giai đoạn bằng một lần build thật).
+
+### GĐ2 Task 4 — `AppContext` thay cho việc truyền module `app`
+
+- Mới: `vietsub/core/context.py` với Protocol `AppContext` (39 thành viên: đường dẫn và token, các khoá và sự kiện điều phối, log, bộ dò FFmpeg/FFprobe/trình duyệt, cấu hình và bí mật, truy cập project, backend dịch, hai API bạn) và `LateBoundContext`, lớp tra cứu từng thành viên trong một namespace mỗi lần đọc.
+- `app.py` dựng `APP_CONTEXT` từ danh sách cặp tường minh (thành viên của context, tên trong module). `EditorAPI` và `UploaderAPI` chỉ nhận context này: 126 chỗ `self.app.X` đổi thành `self.ctx.<thành viên>`. Tên ngoài danh sách thì không truy cập được, nên bề mặt phụ thuộc của hai API nay nhìn thấy được ở một chỗ.
+- Tra cứu muộn giữ được hành vi cũ: giá trị bị test patch trên `app` (token, hàm log, bộ dò FFmpeg…) vẫn được hai API nhìn thấy ở lần đọc kế tiếp.
+- Bỏ cả 12 chỗ `globals().get("editor_api" | "uploader_api")`: hai biến này được khai báo sớm bằng `None` và gán ở cuối module.
+- Còn lại: `vietsub/publish.py` (`request_notebook`) vẫn nhận module chủ vì dùng khoảng 15 hàm tự động hoá Gemini của `app.py`. Hai API gọi nó qua một thành viên context (`request_notebook`); phần này sẽ gỡ khi tách dịch vụ dịch ở Task 6. `job engine` và `provider registry` sẽ thêm vào context khi có (Task 9 và Giai đoạn 3).
+- Test: mới `tests/test_core_context.py` (5 test). 901 test Python đạt (bỏ qua 6), 224 test Node đạt, cổng lint đạt.
+
+### GĐ2 Task 5 — Tầng `vietsub/desktop/`
+
+- Mới: gói `vietsub/desktop/` (mọi thứ gắn với hệ điều hành hoặc cách phát hành; không import Flask).
+  - `platform_win.py`: hai hàm DPAPI (`dpapi_protect`, `dpapi_unprotect`) tách khỏi `app.py`. Import được ở mọi hệ điều hành; chỉ chạy được trên Windows.
+  - `secrets.py`: Protocol `SecretStore`, `DpapiSecretStore` (Windows) và `UnavailableSecretStore` (hệ khác). Ngoài Windows app nay **từ chối lưu** bí mật thay vì ghi `plain:`; giá trị `plain:` cũ vẫn đọc được nên không mất dữ liệu. Định dạng `dpapi:` và các thông báo lỗi giữ nguyên, nên cấu hình hiện có trên Windows không đổi.
+  - `updater.py`: chuyển từ `vietsub/updater.py` sang, nội dung không đổi một byte (tên asset, cấu trúc ZIP, khoá công khai Ed25519 giữ nguyên). Đường dẫn cũ là bí danh module như ở Task 3.
+- Token qua cầu nối native: ở cửa sổ desktop, trang chủ được trả về với thẻ meta token rỗng; `static/api-token.js` (mới, nạp đầu tiên) lấy token bằng `window.pywebview.api.get_api_token()` rồi mới cho các hàm gọi API chạy. Chế độ `--server` vẫn nhúng token trong trang như cũ. `SECURITY.md` đã cập nhật mô hình đe doạ.
+- Kiểm chứng bằng WebView2 thật trên máy này (cấu hình cô lập): trang lấy qua HTTP không chứa token; trong cửa sổ, token 43 ký tự đến qua cầu nối; gọi API có token trả 200, không token trả 403; toàn bộ lượt gọi khởi động của giao diện trả 200. Không còn tiến trình nào bị bỏ lại.
+- Sửa thêm một test chập chờn vừa bắt được trong lần chạy thường: `test_capcut_poll...test_running_poll_expires_within_sentence_budget` nay chấp nhận cả hai cách báo hết thời gian (giữa hai lần poll hoặc khi một truy vấn đang chạy) và không còn ngưỡng 0,5 giây theo đồng hồ thật.
+- Test: mới `tests/test_desktop_secrets.py` (6), `tests/test_desktop_token.py` (3), `tests/frontend/api-token.test.mjs` (4). 910 test Python đạt (bỏ qua 7), 228 test Node đạt, cổng lint đạt.
+- Còn lại cho Giai đoạn 4: chuyển các phần Windows khác của `app.py` (bảng TCP, dòng lệnh tiến trình, thu nhỏ cửa sổ, shortcut, thư mục hệ thống) vào `platform_win.py`.
+- **[CHƯA KIỂM CHỨNG]** bản EXE đóng gói ở chế độ cửa sổ với token qua cầu nối (mới thử khi chạy từ mã nguồn).
+
+### GĐ2 Task 6 — `vietsub/services/`: tách phần thuần của dịch và OCR khỏi `app.py`
+
+- Mới: gói `vietsub/services/` (được import `vietsub.core`, không import Flask hay tầng desktop).
+  - `services/translate/validation.py`: các kiểm tra và sửa bản dịch (`validate_translation_language`, `validate_translated_srt`, `normalize_translated_srt`, `extract_api_translated_srt`, `extract_gemini_translated_srt`, `translation_language_stats`) cùng 4 mẫu regex ngôn ngữ.
+  - `services/translate/chunking.py`: `split_srt_for_translation` và 4 hằng số chia đoạn.
+  - `services/translate/prompts.py`: hướng dẫn dịch mặc định, `validate_translation_instructions`, các hàm dựng prompt.
+  - `services/ocr/videocr.py`: kiểm tra tuỳ chọn OCR, tính vùng crop, bộ lọc chuẩn hoá, thời hạn chạy VideOCR.
+- 37 tên (hàm và hằng) được chuyển **nguyên văn** bằng một script kiểm tra trước khi chuyển: hàm phải là hàm thuần (chỉ dùng thư viện, hằng số và các hàm cùng cụm), và không được gọi nội bộ một tên mà test đang patch trên `app`. `app.py` giữ mọi tên cũ dưới dạng bí danh, nên 649 chỗ patch `app.*` và mọi nơi gọi cũ không đổi. Heuristic `validate_translation_language` không bị sửa một dòng.
+- `app.py`: 9.169 → 8.638 dòng (so với 9.348 dòng ở v2.1.0).
+- Chưa tách được ở task này: phần điều phối có trạng thái (`run_videocr`, `execute_videocr_command`, `transcode_videocr_chunk`, `translate_srt_via_api`, `translate_api_chunk`, `translate_srt_via_gemini_edge`, `translate_gemini_chunk`). Chúng gọi `log_to_app`, `check_cancel_requested`, sổ đăng ký tiến trình và các hàm trình duyệt mà test đang patch trên `app`, nên phải chuyển cùng lúc với việc đổi các test đó sang patch qua context. `vietsub/publish.py` vì vậy vẫn nhận module chủ.
+- Test: mới `tests/test_services_layout.py` (3 test, gồm kiểm tra quy tắc phân tầng: `core` không import tầng trên, `services` không import Flask hay desktop). 913 test Python đạt (bỏ qua 7), 228 test Node đạt, cổng lint đạt.
+
+### GĐ2 Task 9 (phần 1) — Lõi Job Engine: `JobStore` (SQLite WAL) và `ResourceLocks`
+
+- Mới: `vietsub/core/jobstore.py`. Một mô hình `Job → Step` cho mọi loại job (`vietsub`, `editor`, `upload`), lưu trên SQLite ở chế độ WAL, an toàn đa luồng, mỗi thao tác là một transaction. Có `canonical_state` ánh xạ trạng thái riêng của từng loại về 5 trạng thái chung, `fail_unfinished` để đánh dấu job dở dang sau khi khởi động lại, bảng `meta` cho mốc di chuyển dữ liệu, và từ chối mở file do phiên bản mới hơn ghi.
+- Mới: `vietsub/core/resources.py`. `ResourceLocks` khoá theo nhóm tài nguyên (`gpu`, `cpu`, `network`) với sức chứa từng nhóm; luôn lấy khoá theo thứ tự tên nên không thể deadlock; hỗ trợ timeout và huỷ.
+- Test: mới `tests/test_core_jobstore.py` (9 test). 922 test Python đạt (bỏ qua 7), 228 test Node đạt, cổng lint đạt.
+- **Chưa làm** (phần 2): nối `EditorJobs` vào `JobStore` để lịch sử Auto Edit không mất khi tắt app; chuyển hàng đợi VietSub và `UploadQueue` từ JSON sang `JobStore` kèm tự di chuyển dữ liệu; dùng `ResourceLocks` thay các lock thủ công. Ba hệ thống job hiện vẫn chạy như cũ.
+
+### GĐ2 Task 9 (phần 2) — Lịch sử Auto Edit bền trong `JobStore`
+
+- `EditorJobs` ghi mỗi tác vụ vào `JobStore` (loại `editor`) khi tạo, khi đổi trạng thái và khi sang pha mới (vài lần ghi mỗi tác vụ; các nhịp tiến độ chỉ nằm trong bộ nhớ). Trường riêng tư (`_protected_paths`…) không được ghi. Lịch sử là phần phụ trợ: nếu kho lỗi, app báo một lần vào log, ngừng ghi, và tác vụ render vẫn chạy bình thường.
+- Host mở `jobs.sqlite3` trong thư mục cấu hình ở ba điểm khởi động (`run_desktop_app`, `run_browser_app`, `run_web_server`) và đóng ở cuối `request_app_shutdown`. Lúc mở, các tác vụ lần chạy trước còn dở được ghi nhận là "bị gián đoạn"; kho giữ tối đa 500 tác vụ đã kết thúc.
+- API mới `GET /api/editor/history?limit=&offset=`: danh sách tác vụ gần đây, mới nhất trước, tác vụ đang chạy hiện tiến độ thực. **Chỉ có siêu dữ liệu, không có đường dẫn file.**
+- Quyết định thiết kế quan trọng: lịch sử **không** được nạp ngược vào danh sách tác vụ đang sống. Bản nháp đầu của tôi có nạp, và tôi đã bỏ vì hai lý do tìm thấy khi đọc `vietsub/editor/api.py`: (1) endpoint tải output ký URL cho bất kỳ tác vụ "success" nào có `output_path` là file thường, nên tin đường dẫn đọc từ SQLite sẽ mở đường cho việc phục vụ file tuỳ ý nếu file kho bị sửa; cơ chế khôi phục sẵn có qua manifest thì kiểm tra đường dẫn nằm trong thư mục project. (2) tác vụ nạp từ kho sẽ che mất tác vụ khôi phục từ manifest của project. Vì vậy những gì project hiển thị sau khi mở lại app vẫn đến từ manifest như ở v2.1.0.
+- Lỗi thật do test bắt được và đã sửa trong `JobStore`: khi `BEGIN` thất bại (kết nối đã đóng, hoặc tiến trình khác giữ khoá ghi quá thời hạn), khoá nội bộ không được nhả, làm mọi lời gọi sau từ luồng khác treo vĩnh viễn. Đã sửa, thêm xử lý `COMMIT` thất bại, và thêm 2 test; đã thử đột biến (bỏ đoạn sửa thì 2 test này hỏng, không treo).
+- Kiểm chứng bằng hai tiến trình thật dùng chung một thư mục cấu hình: tiến trình 1 bị giết giữa lúc render; tiến trình 2 ghi log "1 tác vụ của lần chạy trước bị gián đoạn", API trả đúng 2 tác vụ (1 gián đoạn, 1 thành công), gọi không có token trả 403, và sau khi đóng chỉ còn `jobs.sqlite3` (không còn file `-wal`, `-shm`).
+- Test: mới `tests/test_editor_history.py` (12 test), thêm 3 test vào `tests/test_core_jobstore.py`. 937 test Python đạt (bỏ qua 7), 228 test Node đạt, cổng lint đạt.
+- **Chưa làm** trong Task 9: chuyển hàng đợi VietSub (`workflow_queue.json`) và hàng đợi Publish Hub sang `JobStore`, và dùng `ResourceLocks` thay các lock thủ công. Lý do chưa làm: hai hàng đợi này đang là dữ liệu thật của người dùng, nhiều test đọc thẳng file JSON, và ràng buộc tương thích yêu cầu vẫn hạ cấp được về bản cũ. Hướng an toàn là ghi song song (JSON vẫn là nguồn chính) qua ít nhất một bản phát hành rồi mới chuyển nguồn đọc; việc này cần được kiểm trên dữ liệu thật trước.
+- **[CHƯA KIỂM CHỨNG]** `jobs.sqlite3` khi chạy từ mã nguồn trong thư mục được OneDrive đồng bộ (bản EXE dùng `%APPDATA%` nên không bị ảnh hưởng); giao diện chưa hiển thị lịch sử này.
+
+### GĐ2 Task 11 — Chuẩn kiểm thử cho mã mới
+
+- Ngưỡng coverage: job `unit-tests` của CI nay chạy test dưới `coverage` (có đo nhánh) và `coverage report` làm hỏng job nếu `vietsub/core` + `vietsub/services` xuống dưới 85%. Số đo hiện tại là 89% (1.280 câu lệnh, 440 nhánh). Phạm vi và ngưỡng nằm trong `pyproject.toml`; đã thử đặt ngưỡng 95% để xác nhận cổng thực sự hỏng (mã thoát 2).
+- Kiểm tra kiểu: `pyright` chế độ strict cho 6 module viết mới (`core/context.py`, `core/fsio.py`, `core/jobstore.py`, `core/resources.py`, `desktop/platform_win.py`, `desktop/secrets.py`), chạy trong job `static-checks`. Hiện 0 lỗi (đã sửa 3 phát hiện ban đầu). Các module chuyển nguyên văn từ `app.py` chưa có type hint nên chưa nằm trong danh sách.
+- Ruff: mã mới vốn đã bị giữ ở mức 0 phát hiện, vì baseline không có mục nào cho file mới.
+- Test tích hợp thật cho một nhánh trước đây 0%: `tests/test_videocr_transcode.py` chạy `transcode_videocr_chunk` bằng FFmpeg thật (cắt đoạn, chuẩn hoá H.264 không audio, áp crop OCR, huỷ giữa chừng, FFmpeg lỗi, thiếu FFmpeg). Test bị bỏ qua ở nơi không có FFmpeg.
+- Mới: `requirements-test.txt` (ghim `coverage`), `tests/test_quality_gates.py` (3 test giữ cho cấu hình, danh sách module và bước CI khớp nhau).
+- Test: 945 test Python đạt (bỏ qua 7), 228 test Node đạt, cổng lint đạt, pyright 0 lỗi.
+- **Chưa làm:** test hợp đồng bằng fixture HTTP/CDP ghi lại cho `translate_srt_via_gemini_edge` và `download_via_browser_capture`. Fixture loại này phải được ghi từ phiên thật đã đăng nhập Gemini và nền tảng video trên máy của người bảo trì; tôi không tự tạo dữ liệu "ghi lại" giả.
+- Hai bước CI mới (`coverage report`, `pyright`) đã chạy xanh trên runner GitHub ở PR #26.
+
+### GĐ2 Task 10 (một phần) — Cache dung lượng đĩa cho hàng đợi
+
+- Vấn đề đã đo ở báo cáo phân tích (D5): mỗi lần hàng đợi thay đổi, `queue_snapshot()` kiểm kê file của mọi job (2 lần tính dung lượng mỗi job).
+- Mới: `vietsub/core/cache.py` (`TtlCache`, có kiểm tra kiểu strict) và `job_disk_sizes()` trong `app.py`. Job đã kết thúc dùng lại dung lượng đã tính trong tối đa 30 giây, với khoá cache gồm kích thước và thời điểm sửa của từng file đã ghi nhận cùng thời điểm sửa của thư mục chứa chúng. File bị xoá, bị ghi đè hay có file tạm mới xuất hiện thì được tính lại ngay. Job đang chạy không bao giờ dùng cache. Hai luồng xoá của app (xoá hàng loạt, dọn video nguồn) xoá sạch cache. Thao tác xoá vẫn tính lại từ đĩa, nên con số trong cache chỉ ảnh hưởng phần hiển thị.
+- Đo trên 500 job giả có file thật (cùng dữ liệu, trước và sau): lần chụp tiếp theo từ 487 ms còn 22 ms (trung vị 7 lần, nhanh khoảng 22 lần); lần chụp đầu tiên 467 ms → 526 ms (chậm hơn một chút vì tính thêm khoá cache); tổng dung lượng trả về giống nhau; xoá một video thì con số của job đó đổi ngay.
+- Giới hạn đã biết: thay đổi mà khoá không nhìn thấy (số hard link bị đổi từ bên ngoài, ổ exFAT không cập nhật thời điểm sửa thư mục) được hiển thị chậm tối đa 30 giây.
+- Test: mới `tests/test_core_cache.py` (6) và `tests/test_queue_disk_cache.py` (6). 957 test Python đạt (bỏ qua 7), 228 test Node đạt, cổng lint và pyright đạt.
+- **Chưa làm** trong Task 10: kênh SSE thay polling, tiến độ thật kèm ETA, log JSON có cấu trúc, phân trang hàng đợi. Phân trang và SSE đòi hỏi sửa cả giao diện hàng đợi (`static/app.js`), nên sẽ làm cùng phần giao diện hàng đợi của Giai đoạn 3.
+
+### Tổng kết Giai đoạn 2
+
+Giai đoạn này **chưa hoàn tất toàn bộ** 11 mục của kế hoạch. Phần đã làm là phần nền, đã kiểm chứng; các mục còn lại ghi rõ bên dưới.
+
+| # | Mục | Kết quả |
+|---|---|---|
+| 1 | `core/fsio.py` | Xong |
+| 2 | Một ngữ pháp SRT | Xong |
+| 3 | 4 module lõi vào `vietsub/core/` | Xong |
+| 4 | `AppContext` | Xong (riêng `publish.request_notebook` còn nhận module chủ) |
+| 5 | Tầng `desktop/` (DPAPI, `SecretStore`, token qua cầu nối, updater) | Xong; phần Windows còn lại của `app.py` để Giai đoạn 4 |
+| 6 | Tầng `services/` | Một phần: đã tách phần thuần của dịch và OCR (37 tên); phần điều phối có trạng thái còn trong `app.py` |
+| 7 | Tách hàm hạng F, `options.normalize` khai báo | **Chưa làm** |
+| 8 | `vietsub/api/` blueprint theo workspace | **Chưa làm** (Auto Edit và Publish Hub vốn đã là blueprint; các route VietSub vẫn nằm trong `app.py`) |
+| 9 | Job Engine | Một phần: `JobStore` (SQLite WAL), `ResourceLocks`, lịch sử Auto Edit bền và API lịch sử. Hàng đợi VietSub và Publish Hub **vẫn dùng JSON**; `ResourceLocks` chưa thay các lock cũ |
+| 10 | SSE, ETA, phân trang, dung lượng đĩa | Một phần: cache dung lượng đĩa (487 ms → 22 ms với 500 job). SSE, ETA, phân trang **chưa làm** |
+| 11 | Chuẩn kiểm thử | Một phần: ngưỡng coverage 85% cho `core` + `services` (đang 89%), pyright strict cho 7 module mới, test FFmpeg thật. Fixture HTTP/CDP ghi lại **chưa làm** |
+
+- `app.py`: 9.348 dòng (v2.1.0) → 8.717 dòng. Mục tiêu "rã khối" mới đi được bước đầu; phần lớn route và điều phối vẫn ở đây.
+- Kiểm chứng trên cây cuối của giai đoạn:
+  - 957 test Python đạt (bỏ qua 7), 228 test Node đạt; cổng lint đạt; pyright 0 lỗi; coverage `core` + `services` 89%.
+  - 2 test Playwright trên DOM thật và 5 script QA giao diện đạt (Playwright 1.64.1 + Chromium 156).
+  - Build EXE portable thật bằng PyInstaller 6.22.3: `--self-check-crypto` đạt; chế độ `--server` chạy được với các bí danh module mới, phục vụ `static/api-token.js`, từ chối gọi API không có token (403), mở được `jobs.sqlite3` và trả lịch sử Auto Edit. Ở chế độ cửa sổ, EXE chỉ nghe trên `127.0.0.1` với cổng ngẫu nhiên, trang trả về có thẻ token rỗng, API không token trả 403.
+- Các mục **[CHƯA KIỂM CHỨNG]** của giai đoạn này:
+  1. ~~Trong bản EXE ở chế độ cửa sổ, việc trang nhận token qua cầu nối pywebview.~~ Đã kiểm chứng bằng `tools/exe_window_smoke.py` trên EXE build thật: 15/15 mục đạt.
+  2. ~~Hai bước CI mới (`coverage report`, `pyright`) trên runner GitHub.~~ Đã kiểm chứng: cả 5 job của PR #26 đều xanh.
+  3. ~~Bộ đọc SRT hợp nhất trên file SRT thật và file do công cụ khác xuất ra.~~ Đã kiểm chứng: 9/9 file SRT thật trên máy này được nhận; fixture xuất từ FFmpeg và các dạng của công cụ khác có test (`tests/test_srt_foreign_tools.py`).
+  4. ~~`jobs.sqlite3` khi chạy từ mã nguồn trong thư mục OneDrive.~~ Đã kiểm chứng bằng `tools/sqlite_sync_folder_check.py` ngay trong thư mục này (OneDrive đang chạy): 4 lần, không lỗi, `integrity_check` ok.
+  5. ~~Trên máy không phải Windows, app từ chối lưu bí mật.~~ Đã kiểm chứng trên runner thật của GitHub: job `other-systems` của PR #29 chạy `tests/test_desktop_secrets.py` trên `ubuntu-latest` và `macos-latest`, 7 test đạt (bỏ qua 1 test chỉ dành cho DPAPI), gồm test dùng đúng kho bí mật mà app tự chọn ở đó.
+
+### Hoàn tất Giai đoạn 2 (PR `upgrade/v3-phase2-complete`)
+
+Nhánh dựng từ `main` (đã có #25) gộp với đầu nhánh của #26–#28, rồi làm tiếp phần còn lại của Giai đoạn 2. Không có việc nào của Giai đoạn 3 hay 4.
+
+| Việc | Kết quả |
+|---|---|
+| Route VietSub ra blueprint | `vietsub/api/routes_vietsub.py`, `routes_settings.py`, `routes_system.py`; `app.py` giữ bí danh cho test cũ |
+| Điều phối có trạng thái ra `vietsub/services` | OCR, dịch qua API và Gemini, hàng đợi, worker, pipeline, runner. `app.py` 8.717 → 4.658 dòng |
+| Hàm hạng F | 10 hàm của ứng dụng (độ phức tạp 41–61) tách theo pha, cao nhất còn 40; `options.normalize` chạy theo bảng `SCHEMA`; cổng `tools/complexity_gate.py` trong CI. `options.normalize` và kiểm tra ngôn ngữ bản dịch được so với bản cũ trên 350.000 và 120.000 đầu vào ngẫu nhiên: không lệch |
+| Hàng đợi sang SQLite | VietSub (`kind` "vietsub") và Publish Hub ("upload") lưu trong `jobs.sqlite3`. File JSON cũ được nhập một lần trong một transaction cùng dấu SHA-256, rồi giữ lại dưới tên `*.migrated`; file đọc không được thì để nguyên và nhập ở lần mở sau; file do bản cũ ghi sau khi hạ cấp được gộp mà không kéo job lùi trạng thái |
+| SSE, ETA, phân trang | `GET /api/events`; `/api/progress` có `progress {percent, eta_seconds}` (tiến độ thật từ byte tải, dòng tiến độ của VideOCR, số đoạn đã dịch); `/api/queue?offset=&limit=`; giao diện hiện 50 job mỗi trang |
+| Kiểm tra schema | `vietsub/api/schema.py`: 18 route JSON của ba blueprint khai báo body; sai kiểu trả 400 kèm tên trường; OpenAPI có `requestBody` |
+| Test hợp đồng | `tools/record_contracts.py` ghi từ dịch vụ và trình duyệt thật; `tests/test_contracts.py` phát lại không cần mạng |
+
+Kiểm chứng tự động (đã chạy trên máy này: Windows, RTX 5060, FFmpeg N-124279):
+
+- **EXE thật, cầu nối WebView2.** `tools/exe_window_smoke.py` chạy EXE build bằng PyInstaller 6.22.3 ở chế độ cửa sổ với thư mục cấu hình tạm, gắn vào trang trong WebView2 qua DevTools: HTML phục vụ không có token, trang nhận token 43 ký tự từ cầu nối, Hàng đợi hiện 2 job nhập từ `workflow_queue.json` cũ, Thiết lập tải được (HTTP 200), luồng SSE mở, gọi không token bị 403, đóng cửa sổ thì tiến trình thoát mã 0. 15/15 mục đạt.
+- **Sự cố khi viết bài kiểm này.** Lần chạy đầu tôi ghi sai tên file cấu hình, nên EXE coi là lần chạy đầu và ghi đè `VietSub Studio.lnk` ngoài Desktop, trỏ sang bản build tạm. Tôi đã trả shortcut về `Downloads\VietSub-Studio-Portable-v1.5.3\VietSub Studio.exe` (đích cũ xác định từ UserAssist: shortcut và EXE đó cùng được chạy lúc 2026-12-04 14:21:20). Sửa trong app: có `VIETSUB_STUDIO_CONFIG_DIR` thì không tự tạo shortcut; bài kiểm nay so shortcut trước và sau.
+- **SRT mẫu + render.** `tests/test_render_quality.py` đọc SRT mẫu (do FFmpeg xuất từ WebVTT) bằng bộ đọc hợp nhất, render qua `renderer.execute`, so từng khung với bản render không nén của cùng đồ thị: phụ đề chỉ hiện đúng trong khoảng của từng câu; libx264 SSIM 0,9953, PSNR 44,2 dB; NVENC không được thấp hơn libx264.
+- **`-cq` của NVENC.** `tools/nvenc_quality.py` trên 6 clip thật (5 giây mỗi clip), ngưỡng "không thấp hơn libx264 crf 20 quá 0,002 SSIM, 0,5 dB PSNR, 1 VMAF":
+
+| | libx264 crf 20 | cq 28 | cq 26 | cq 24 | cq 23 |
+|---|---|---|---|---|---|
+| SSIM thấp nhất / cao nhất | 0,9804 / 0,9911 | 0,9730 / 0,9898 | 0,9790 / 0,9917 | 0,9840 / 0,9930 | 0,9860 / 0,9936 |
+| Số clip đạt ngưỡng | — | 2/6 | 4/6 | 6/6 | 6/6 |
+| Bitrate so với libx264 | 1 | 0,6–1,6 | 0,8–2,2 | 1,0–3,0 | 1,2–3,4 |
+
+  `-cq 28` có SSIM thấp hơn libx264 trên cả 6 clip (tệ nhất −0,011 SSIM, −1,9 dB). `-cq 24` đạt trên footage thật nhưng thua 0,8 dB trên clip tổng hợp mandelbrot; `-cq 23` đạt trên cả 9 clip, nên `NVENC_CQ = 23` (như v2.1.0). Giá phải trả: file lớn hơn libx264 1,2–3,4 lần.
+- **SRT của công cụ khác.** `tools/srt_reader_check.py`: 9/9 file SRT thật trên máy được nhận. Fixture: 3 file do FFmpeg xuất (từ ASS, WebVTT, track của MP4) và 5 dạng viết tay theo cách Subtitle Edit, Whisper… ghi (không phải file xuất từ chính các công cụ đó); 6 dạng bị từ chối kèm mã lỗi.
+- **SQLite trong OneDrive.** `tools/sqlite_sync_folder_check.py` trong chính thư mục này: 2.400 transaction từ 4 luồng, 150 lượt mở-ghi-đóng từ tiến trình thứ hai, một tiến trình đọc; 4 lần chạy không lỗi, `integrity_check` ok, transaction chậm nhất đo được 23 ms.
+- **Fixture hợp đồng.** CDP: Chrome 158, Edge 158, Chromium 156 (endpoint `/json/version` và lệnh hiện/ẩn cửa sổ). HTTP: lỗi 401 thật của DeepSeek và OpenRouter với key giả, và `releases/latest` của GitHub (v2.1.0).
+
+Kết quả kiểm tra tại máy:
+
+- Lần chạy đủ bộ gần nhất: 1.061 test Python đạt (bỏ qua 8) ở commit `dc80cd3`. Sau đó thêm 19 test (schema, trang Gemini) và chỉ chạy các module liên quan (221 test đạt); bộ đầy đủ do CI của PR chạy.
+- 233 test Node đạt; cổng lint đạt (702 ruff, 63 bandit trong baseline); pyright 0 lỗi; coverage `core` + `services` 85,7%.
+- 5 script QA giao diện và 2 test Playwright đạt. `workbench_qa` từng chập chờn: bước kéo vùng crop bắt đầu khi lệnh seek chưa xong, dòng metadata cập nhật giữa chừng làm khung video co giãn và kết thúc thao tác kéo. Script nay chờ khung ổn định; 3/3 lần đạt.
+
+Chưa làm, hoặc chưa kiểm được:
+
+1. `ResourceLocks` chưa thay các lock cũ (phần cuối của Task 9).
+2. Ba hàm `run` hạng F của `tools/workbench_qa.py`, `phase1_qa.py`, `system_qa.py` chưa tách; cổng độ phức tạp chỉ phủ `app.py`, `automate.py`, `vietsub/`.
+3. Fixture cho lượt dịch thành công chưa ghi (cần API key thật; công cụ ghi nhận key qua `VIETSUB_RECORD_API_KEY`). Trang NotebookLM chưa ghi được (cần đăng nhập Google); luồng Gemini chỉ có test với trang giả lập.
+4. Bài kiểm cửa sổ WebView2 đạt 15/15 trên máy này nhưng **chưa chạy được trên runner của GitHub** (`windows-2025`): WebView2 không mở cổng DevTools trong 120 giây, nguyên nhân chưa rõ. Trong job `package-smoke` bước này đang ở chế độ không chặn (`continue-on-error`) và in chẩn đoán (mã thoát của app, tiến trình, log của app) để tìm nguyên nhân.
+5. **FFmpeg 9 chưa được hỗ trợ ở phần TTS** (lỗi có sẵn, lộ ra khi job `unit-tests` bắt đầu cài FFmpeg): `vietsub/editor/tts_pipeline.py` dùng `-filter_complex_script`, tuỳ chọn đã bị gỡ ở FFmpeg 9. Với FFmpeg 9.1.0 của Chocolatey, 13 test của `test_tts_parallel` và `test_tts_pitch_scope` lỗi (FFmpeg thoát với "Option not found") và 1 test phổ tần không đạt. CI ghim FFmpeg 8.1.2 cho cả `unit-tests` và `desktop-ui`. Việc cần làm ngoài Giai đoạn 2: chuyển sang `-/filter_complex` (có từ FFmpeg 7) và chạy lại các test đó trên FFmpeg 9.
+6. Chưa soi bằng mắt video NVENC `-cq 23`; kết luận dựa trên SSIM, PSNR và VMAF.
+
+## Giai đoạn 3 — Tính năng nâng cao và giao diện
+
+Nhánh PR: `upgrade/v3-phase3`, xếp chồng lên `upgrade/v3-phase2`. Giai đoạn này rất rộng; tôi làm theo thứ tự các mục kiểm chứng được trên máy này và ghi rõ mục nào chưa làm.
+
+### GĐ3 — Công cụ phụ đề: xuất định dạng khác, kiểm tra dễ đọc, thao tác mốc thời gian
+
+- Mới: `vietsub/core/subtitle_ops.py` (thuần, kiểm tra kiểu strict): `to_webvtt`, `to_bilingual`, `shift`, `split_cue`, `merge_cues`, `reading_speed`, `analyze`, `extend_for_reading_speed`. Không hàm nào sửa dữ liệu đầu vào.
+- Ba route mới trong API Auto Edit:
+  - `POST /api/editor/projects/<job>/srt/export` (`vtt` hoặc `bilingual`): ghi file cạnh file SRT trong thư mục dự án (`clip.vi.vtt`, `clip.vi.bilingual.srt`). Ghi file vào thư mục dự án thay vì tải qua HTTP vì cửa sổ desktop không bật tải file.
+  - `POST .../srt/check`: báo cáo câu khó đọc (đọc quá nhanh, dòng quá dài, quá nhiều dòng, hiện quá ngắn hoặc quá lâu, đè lên câu sau). Ngưỡng mặc định 20 ký tự/giây, 42 ký tự/dòng, 2 dòng, 0,7–7 giây; đổi được qua tham số.
+  - `POST .../srt/transform` (`shift`, `split`, `merge`, `extend`): trả danh sách câu mới, không tự lưu.
+- Giao diện: nút "Công cụ" trong trình sửa SRT mở một bảng nổi gồm Kiểm tra dễ đọc, Giãn câu quá nhanh, Dời tất cả (± ms), Xuất WebVTT, Xuất song ngữ. Bảng nổi không chiếm chiều cao khi đóng và tự đóng khi có thông báo kết quả. (Bản đầu tôi đặt thành một hàng cố định; ảnh chụp ở 1280×720 cho thấy nó đẩy danh sách câu xuống khỏi vùng nhìn thấy, nên tôi đổi sang bảng nổi.)
+- Kiểm chứng bằng trình duyệt thật (Chromium, Flask thật, FFmpeg thật) ở 1280×720: bảng nổi nằm gọn trong thẻ SRT; Kiểm tra dễ đọc báo đúng câu quá nhanh; Giãn câu kéo câu 1 tới cách câu sau 80 ms; Dời +250 ms; Lưu SRT ghi đúng file và tạo `.bak`; hai file xuất có nội dung đúng; không có lỗi CSP hay lỗi console.
+- Test: mới `tests/test_core_subtitle_ops.py` (8), `tests/test_editor_srt_tools.py` (7), thêm 1 test vào `tests/frontend/editor.test.mjs`. 972 test Python đạt (bỏ qua 7), 229 test Node đạt; cổng lint và pyright đạt.
+- **Chưa làm:** nút tách và gộp câu trên từng dòng của giao diện (API đã có), undo/redo, danh sách ảo hoá, xem song ngữ trong trình sửa, xuất ASS độc lập với render.
+- **[CHƯA KIỂM CHỨNG]** bảng nổi "Công cụ" trong cửa sổ WebView2 thật (mới thử trên Chromium).
+
+### GĐ3 — Công tắc kiểm tra cập nhật
+
+- Thiết lập có mục "Cập nhật ứng dụng": công tắc "Tự kiểm tra bản mới khi mở app" (mặc định bật, lưu vào `check_updates_on_start`) và nút "Kiểm tra bản mới ngay".
+- Khi tắt, `GET /api/update` trả `check_disabled` mà không gọi GitHub; `GET /api/update?force=1` (nút bấm) vẫn kiểm tra.
+- Sửa một chỗ sai có từ trước: khi không kiểm tra được (mất mạng), nhãn phiên bản vẫn ghi "mới nhất". Nay nhãn chỉ ghi số phiên bản khi app chưa biết.
+- Kiểm chứng bằng trình duyệt thật: bật mặc định gọi GitHub 1 lần; tắt rồi tải lại trang thì 0 lần gọi và nhãn là `v2.1.0`; bấm nút thì gọi đúng 1 lần và báo kết quả; không có lỗi console.
+- `SECURITY.md` và hướng dẫn sử dụng đã cập nhật câu nói về việc kết nối GitHub.
+- Test: mới `tests/test_update_toggle.py` (4).
+
+### GĐ3 — Gói chẩn đoán
+
+- Mới: `vietsub/services/diagnostics.py` (kiểm tra kiểu strict) và route `POST /api/diagnostics/export`. Gói là file ZIP `vietsub-diagnostics-<ngày-giờ>.zip` trong thư mục `diagnostics` của thư mục cấu hình, gồm `summary.json` (phiên bản app, Python, hệ điều hành, công cụ, kết quả kiểm tra sức khoẻ, số job theo trạng thái, thiết lập), `log.txt` (1 MiB cuối của nhật ký), `editor-history.json` và `README.txt`. Giữ tối đa 5 gói gần nhất.
+- Thiết lập được đưa vào theo danh sách cho phép: 9 khoá ghi nguyên giá trị; 7 khoá có thể lộ danh tính (URL Notebook, URL API, thư mục, đường dẫn…) chỉ ghi "set" hoặc "not set"; bí mật đã mã hoá chỉ ghi tên vị trí. Khoá không có trong danh sách thì không bao giờ được chép. Mọi chuỗi đều đi qua bộ che bí mật của app (kèm che thư mục người dùng) trước khi ghi.
+- Giao diện: Thiết lập có mục "Hỗ trợ khi gặp lỗi" với nút "Xuất gói chẩn đoán", kèm lời nhắc rằng nhật ký có thể nhắc tên video và link đã xử lý.
+- Test: mới `tests/test_diagnostics.py` (6). Test nạp API key (trong header Authorization), cookie, URL Notebook riêng, chuỗi `dpapi:` và đường dẫn thư mục người dùng vào cấu hình và nhật ký, rồi khẳng định không cái nào xuất hiện trong gói.
+- Kiểm chứng bằng trình duyệt thật: bấm nút tạo được gói và hiện đường dẫn; không có lỗi console. Cũng xác nhận lại nhãn phiên bản chỉ ghi `v2.1.0` khi kiểm tra cập nhật thất bại.
+- 982 test Python đạt (bỏ qua 7), 229 test Node đạt; cổng lint và pyright đạt.
+- **[CHƯA KIỂM CHỨNG]** việc mở Explorer trỏ tới file sau khi tạo (trong lần thử tôi thay `explorer.exe` bằng lệnh vô hại để không bật cửa sổ trên máy).
+
+### Tổng kết Giai đoạn 3
+
+Giai đoạn 3 của kế hoạch rất rộng. **Phần lớn chưa làm.** Tôi chỉ làm ba mục kiểm chứng được trọn vẹn trên máy này; bảng dưới ghi đúng thực trạng.
+
+| Mục của kế hoạch | Kết quả |
+|---|---|
+| Protocol và registry cho provider (nguồn, OCR, ASR, dịch, TTS, đăng) | **Chưa làm** |
+| Preset nhà cung cấp dịch thành file dữ liệu | **Chưa làm** |
+| OCR worker thường trú | **Chưa làm** (cần VideOCR thật để thiết kế và thử) |
+| `AsrProvider` cục bộ (kiểu Whisper) | **Chưa làm** |
+| Dịch song song, giới hạn tốc độ, cache, ngữ cảnh, ước tính chi phí | **Chưa làm** |
+| Tham số hoá ngôn ngữ đích | **Chưa làm** |
+| Xuất SRT, VTT, ASS, song ngữ | Một phần: WebVTT và SRT song ngữ. ASS độc lập chưa có |
+| Hậu kỳ: tách, gộp, giãn theo tốc độ đọc, xem diff, áp dụng từng phần | Một phần: tách và gộp (chỉ API), giãn theo tốc độ đọc và dời mốc (API + giao diện). Xem diff và áp dụng từng phần chưa có |
+| TTS tiếng Việt chính thức, chia lô file dài | **Chưa làm** |
+| Publish Hub bền hơn | **Chưa làm** |
+| Hàng đợi có tìm kiếm, lọc; player; xem phóng to | **Chưa làm** |
+| Trình sửa SRT ảo hoá, cảnh báo CPS, undo/redo, dịch từng dòng, song ngữ | Một phần: kiểm tra dễ đọc theo yêu cầu, dời mốc hàng loạt. Phần còn lại chưa có |
+| i18n vi/en, cỡ giao diện, hộp xác nhận chuẩn, toast lỗi giữ lại, phím tắt | **Chưa làm** |
+| Công tắc kiểm tra cập nhật | Xong |
+| Xuất gói chẩn đoán | Xong |
+
+Ghi chú cho người làm tiếp mục tìm kiếm và lọc hàng đợi: phần chọn và xoá hàng loạt (`setQueueSelection`, `updateBulkControls`) hiện tính trên toàn bộ hàng đợi. Khi thêm bộ lọc, việc chọn phải được giới hạn trong các job đang hiển thị, nếu không người dùng có thể xoá job mà họ không nhìn thấy. Tôi không làm mục này vội vì nó đụng tới luồng xoá file.
+
+- Kiểm chứng trên cây cuối của giai đoạn: 982 test Python đạt trên cả Python 3.12 và 3.14 (bỏ qua 7), 229 test Node đạt; cổng lint và pyright đạt; 2 test Playwright trên DOM thật và 5 script QA giao diện đạt. Ba luồng mới (công cụ SRT, công tắc cập nhật, gói chẩn đoán) đều được chạy thật trong Chromium với Flask thật.
+- Các mục **[CHƯA KIỂM CHỨNG]**: bảng nổi "Công cụ" và hai mục Thiết lập mới trong cửa sổ WebView2 thật; mở Explorer sau khi xuất gói chẩn đoán.
+- CI của PR #27: cả 5 job xanh, gồm `package-smoke` (bản EXE của cây này). Job `desktop-ui` hỏng ở lần chạy đầu vì trình duyệt trên runner báo lỗi mạng `net::ERR_NO_BUFFER_SPACE` trong `system_qa`; chạy lại không đổi mã thì đạt. Tôi coi đây là lỗi tạm thời của runner, không sửa test.
+
+## Giai đoạn 4 — Đóng gói, tự động hoá, đa nền tảng
+
+Nhánh PR: `upgrade/v3-phase4`, xếp chồng lên `upgrade/v3-phase3`.
+
+### GĐ4 — Một file spec, tắt UPX
+
+- `VietSub Studio.spec` nay là công thức build duy nhất, chọn kiểu đóng gói bằng biến môi trường `VIETSUB_BUILD_LAYOUT` (`onefile` mặc định, hoặc `onedir`); giá trị khác bị từ chối. `VietSub Studio Portable.spec` đã xoá. `build_portable.bat`, `build_app.bat` và job `package-smoke` của CI dùng file spec chung.
+- Tắt UPX (`USE_UPX = False` cho cả EXE lẫn COLLECT): file nén UPX hay bị phần mềm diệt virus báo nhầm, và với `upx=True` kết quả build phụ thuộc việc máy build có cài UPX hay không. Trên máy này UPX không được cài nên kích thước không đổi (75,9 MB); trên máy có UPX, EXE sẽ lớn hơn trước.
+- Kiểm chứng bằng build thật (PyInstaller 6.22.3): cả hai kiểu build được; cả hai EXE qua `--self-check-crypto`, chạy `--server`, phục vụ tài nguyên tĩnh, từ chối gọi API không token (403), mở `jobs.sqlite3`. Bản onefile đóng gói được bằng `tools/make_release.py` và qua 13 test hợp đồng phát hành.
+- Test: thêm `BuildRecipeTests` vào `tests/test_quality_gates.py`. 983 test Python đạt (bỏ qua 7), 229 test Node đạt; cổng lint đạt.
+- Job `package-smoke` của CI đã chạy xanh với file spec mới ở PR #28.
+- **[CHƯA KIỂM CHỨNG]** kích thước EXE trên máy build có cài UPX.
+
+### GĐ4 — OpenAPI cho API cục bộ
+
+- Mới: gói `vietsub/api/` với `openapi.py` (kiểm tra kiểu strict). `build_document()` sinh tài liệu OpenAPI 3.1 từ bảng route của Flask: 83 đường dẫn, 94 thao tác, tham số đường dẫn, nhãn theo workspace, header `X-VietSub-Token`, `operationId` duy nhất, tóm tắt lấy từ dòng đầu docstring của hàm xử lý.
+- Phục vụ tại `GET /api/openapi.json` (cần token như mọi route khác: không token trả 403). Bản lưu `docs/openapi.json` do `python tools/generate_openapi.py` ghi; `--check` và một test báo lỗi nếu bản lưu lệch với route thật, nên thay đổi API sẽ hiện trong diff của PR. Số phiên bản app không tính vào phép so sánh để không cản việc phát hành.
+- Giới hạn, nói thẳng: tài liệu **không mô tả nội dung request và response**, vì các route kiểm tra dữ liệu bằng tay và không có schema để sinh ra. Phần lớn route chưa có docstring nên tóm tắt của chúng chỉ là tên hàm.
+- Test: mới `tests/test_openapi.py` (5). 988 test Python đạt (bỏ qua 7), 229 test Node đạt; cổng lint và pyright đạt.
+
+### GĐ4 — Xuất và nhập từ điển
+
+- Mới trong `vietsub/glossary.py`: `export_profiles()` (bản chép di động của mọi bộ từ điển có nội dung, không kèm id hay thời điểm) và `import_profiles()` (thêm các bộ trong file thành bộ mới). Nhập theo nguyên tắc được cả hoặc không gì cả: một hồ sơ sai, sai định dạng, hay vượt giới hạn 50 bộ thì không có gì được lưu. Bộ đang có không bao giờ bị sửa; tên trùng (không phân biệt hoa thường) được thêm số, vẫn trong giới hạn 80 ký tự.
+- Route: `POST /api/glossaries/export` ghi file `glossaries-<ngày-giờ>.json` vào thư mục `exports` của thư mục cấu hình; `POST /api/glossaries/import` nhận nội dung file.
+- Giao diện: Thiết lập → "Dịch thuật & Từ điển" có nút "Xuất ra file" và "Nhập từ file…".
+- Kiểm chứng bằng trình duyệt thật: xuất ghi đúng file; nhập lại file đó tạo "Tiên hiệp (2)" và giữ nguyên bộ cũ; chọn file không phải JSON thì báo lỗi và không đổi gì; không có lỗi console.
+- `docs/openapi.json` được sinh lại (85 đường dẫn). Trước khi sinh lại, `--check` báo lệch đúng như thiết kế.
+- Test: mới `tests/test_glossary_transfer.py` (5). 993 test Python đạt (bỏ qua 7), 229 test Node đạt; cổng lint và pyright đạt.
+- **Chưa làm** trong mục "thư viện dùng chung" của kế hoạch: xuất và nhập hồ sơ kênh (có kèm ảnh watermark), selector của uploader, và thư viện theo series.
+
+### Tổng kết Giai đoạn 4
+
+Giai đoạn 4 **mới làm được một phần nhỏ**. Bảng dưới ghi đúng thực trạng.
+
+| Mục của kế hoạch | Kết quả |
+|---|---|
+| Hợp nhất file `.spec` | Xong: một file spec, chọn kiểu bằng `VIETSUB_BUILD_LAYOUT` |
+| Tắt UPX | Xong |
+| Onedir kèm Windows Installer | **Chưa làm**: máy này không có công cụ dựng installer (Inno Setup, NSIS, WiX) nên không kiểm được. Kiểu `onedir` đã build và chạy thử được |
+| Phát hành qua winget | **Chưa làm**: manifest winget cần URL và mã băm của một installer đã phát hành |
+| Cắt gọn hoặc nạp lười font Noto CJK | **Chưa làm**: cắt font sai sẽ làm phụ đề CJK hiện ô vuông; cần khảo sát bộ ký tự trước |
+| Phát hành một lệnh, giữ ký Ed25519 ngoại tuyến | **Chưa làm** (quy trình hiện có trong `RELEASING.md` không đổi; đã kiểm `make_release` trên bản build mới) |
+| Kênh beta | **Chưa làm** |
+| OpenAPI cho route cục bộ | Xong ở mức liệt kê route: chưa mô tả nội dung request và response |
+| Mở rộng `automate.py` cho mọi workspace | **Chưa làm** |
+| MCP server cục bộ | **Chưa làm**: cần quyết định cách cấp token cho tiến trình ngoài mà không làm yếu thay đổi ở Giai đoạn 2 (token không còn nằm trong trang) |
+| Plugin SDK (manifest, quyền) | **Chưa làm** |
+| Xuất và nhập thư viện (từ điển, hồ sơ kênh, selector, series) | Một phần: mới có từ điển |
+| Cô lập mã Windows vào `platform_win.py`, `SecretStore` | Một phần (từ Giai đoạn 2): DPAPI và `SecretStore`. Các phần Windows còn lại của `app.py` phụ thuộc trạng thái của app nên chưa tách được |
+
+- Kiểm chứng trên cây cuối: 993 test Python đạt trên Python 3.12 và 3.14 (bỏ qua 7), 229 test Node đạt; cổng lint đạt; pyright strict 0 lỗi trên 10 module; coverage `core` + `services` 91%; `pip-audit` không báo lỗ hổng; 2 test Playwright trên DOM thật và 5 script QA giao diện đạt; hai kiểu đóng gói đều build và chạy thử được.
+- CI của PR #28: cả 5 job xanh, gồm `package-smoke` chạy bằng file spec mới.
+- Các mục **[CHƯA KIỂM CHỨNG]**: `build_portable.bat` và `build_app.bat` chạy trọn trên máy build của người bảo trì; kích thước EXE trên máy build có cài UPX; hai nút xuất và nhập từ điển trong cửa sổ WebView2 thật (hộp thoại chọn file).
+
+## Tình trạng chung của kế hoạch
+
+- Giai đoạn 1: xong 13/13 task (PR #25).
+- Giai đoạn 2: PR #26 (phần nền) và PR `upgrade/v3-phase2-complete` (phần còn lại). Còn hai việc chưa làm: `ResourceLocks` thay các lock cũ, và tách 3 hàm `run` hạng F của script QA trong `tools/`.
+- Giai đoạn 3: một phần nhỏ (PR #27). Công cụ phụ đề, công tắc cập nhật, gói chẩn đoán.
+- Giai đoạn 4: một phần nhỏ (PR #28). Một file spec, tắt UPX, OpenAPI, xuất và nhập từ điển.
+
+`app.py` còn 4.658 dòng (từ 9.348 ở v2.1.0): route và điều phối đã ra `vietsub/api` và `vietsub/services`. Các hạng mục lớn nhất chưa làm: provider registry, OCR worker thường trú, ASR, dịch song song, TTS chính thức, i18n, trình sửa SRT ảo hoá, tìm kiếm hàng đợi, installer và winget, MCP, Plugin SDK.

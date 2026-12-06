@@ -79,7 +79,7 @@ def run(output):
                             route.continue_()
                     page.route('**/api/**', fixture)
                     try:
-                        page.goto(url, wait_until='networkidle'); page.evaluate('document.fonts.ready')
+                        page.goto(url, wait_until='load'); page.wait_for_selector("html[data-app-ready='1']", state="attached"); page.evaluate('document.fonts.ready')
                         page.locator('#source-local-tab').click()
                         page.locator('#local-video-input').set_input_files(str(source))
                         page.wait_for_function("() => currentPreview && document.querySelector('#preview-player').readyState >= 2", timeout=30000)

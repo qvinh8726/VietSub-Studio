@@ -1,0 +1,38 @@
+Step 1/3: Processing video... Current: 00:00:00 / 00:00:08, Frame: 1
+Step 1/3: Processing video... Current: 00:00:00 / 00:00:08, Frame: 2
+Step 1/3: Processing video... Current: 00:00:01 / 00:00:08, Frame: 31
+Step 1/3: Processing video... Current: 00:00:01 / 00:00:08, Frame: 32
+Step 1/3: Processing video... Current: 00:00:02 / 00:00:08, Frame: 61
+Step 1/3: Processing video... Current: 00:00:02 / 00:00:08, Frame: 62
+Step 1/3: Processing video... Current: 00:00:03 / 00:00:08, Frame: 76
+Step 1/3: Processing video... Current: 00:00:03 / 00:00:08, Frame: 91
+Step 1/3: Processing video... Current: 00:00:03 / 00:00:08, Frame: 92
+Step 1/3: Processing video... Current: 00:00:04 / 00:00:08, Frame: 106
+Step 1/3: Processing video... Current: 00:00:04 / 00:00:08, Frame: 121
+Step 1/3: Processing video... Current: 00:00:06 / 00:00:08, Frame: 151
+Step 1/3: Processing video... Current: 00:00:06 / 00:00:08, Frame: 152
+Step 1/3: Processing video... Current: 00:00:07 / 00:00:08, Frame: 181
+Step 1/3: Processing video... Current: 00:00:07 / 00:00:08, Frame: 200
+Running Text-Detection-Only pass on 20 filtered frame(s) stitched into 1 image grid(s)...
+Starting PaddleOCR...
+Step 2/3: Performing Text-Detection on image 1 of 1
+Analyzing frame 16 of 20
+Analyzing frame 20 of 20
+Filtered out 5 redundant frame(s) via Text-Detection and tight-box SSIM analysis.
+Starting PaddleOCR...
+Step 3/3: Performing OCR on image 1 of 15
+Step 3/3: Performing OCR on image 2 of 15
+Step 3/3: Performing OCR on image 3 of 15
+Step 3/3: Performing OCR on image 4 of 15
+Step 3/3: Performing OCR on image 5 of 15
+Step 3/3: Performing OCR on image 6 of 15
+Step 3/3: Performing OCR on image 7 of 15
+Step 3/3: Performing OCR on image 8 of 15
+Step 3/3: Performing OCR on image 9 of 15
+Step 3/3: Performing OCR on image 10 of 15
+Step 3/3: Performing OCR on image 11 of 15
+Step 3/3: Performing OCR on image 12 of 15
+Step 3/3: Performing OCR on image 13 of 15
+Step 3/3: Performing OCR on image 14 of 15
+Step 3/3: Performing OCR on image 15 of 15
+Generating subtitles...

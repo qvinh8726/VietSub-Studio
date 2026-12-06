@@ -1,0 +1,2369 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "VietSub Studio local API",
+    "version": "2.1.0",
+    "description": "Local control plane of the VietSub Studio desktop app. It listens on loopback only. Every request needs the per-launch token in the X-VietSub-Token header; requests that change state must send a JSON body. Request bodies are described where a route declares their shape; response bodies are not described here."
+  },
+  "servers": [
+    {
+      "url": "http://127.0.0.1:5000",
+      "description": "--server mode. The desktop window serves the same API on a random loopback port."
+    }
+  ],
+  "security": [
+    {
+      "apiToken": []
+    }
+  ],
+  "components": {
+    "securitySchemes": {
+      "apiToken": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-VietSub-Token"
+      }
+    }
+  },
+  "tags": [
+    {
+      "name": "VietSub"
+    },
+    {
+      "name": "Auto Edit"
+    },
+    {
+      "name": "Publish Hub"
+    }
+  ],
+  "paths": {
+    "/api/cancel": {
+      "post": {
+        "operationId": "vietsub_cancel_process_post",
+        "summary": "Cancel process",
+        "tags": [
+          "VietSub"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        }
+      }
+    },
+    "/api/channel-presets": {
+      "get": {
+        "operationId": "settings_handle_channel_presets_get",
+        "summary": "Handle channel presets",
+        "tags": [
+          "VietSub"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        }
+      },
+      "post": {
+        "operationId": "settings_handle_channel_presets_post",
+        "summary": "Handle channel presets",
+        "tags": [
+          "VietSub"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "description": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "glossary_id": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "editor_options": {
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  },
+                  "publish_defaults": {
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  },
+                  "activate": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/channel-presets/active": {
+      "post": {
+        "operationId": "settings_set_active_channel_preset_route_post",
+        "summary": "Set active channel preset route",
+        "tags": [
+          "VietSub"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "active_id": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "active_id"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/channel-presets/{preset_id}": {
+      "delete": {
+        "operationId": "settings_handle_channel_preset_item_delete",
+        "summary": "Handle channel preset item",
+        "tags": [
+          "VietSub"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "parameters": [
+          {
+            "name": "preset_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "put": {
+        "operationId": "settings_handle_channel_preset_item_put",
+        "summary": "Handle channel preset item",
+        "tags": [
+          "VietSub"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "parameters": [
+          {
+            "name": "preset_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "description": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "glossary_id": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "editor_options": {
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  },
+                  "publish_defaults": {
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  },
+                  "activate": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/channel-presets/{preset_id}/apply": {
+      "post": {
+        "operationId": "settings_apply_channel_preset_route_post",
+        "summary": "Apply channel preset route",
+        "tags": [
+          "VietSub"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "parameters": [
+          {
+            "name": "preset_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "job_id": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "activate": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/channel-presets/{preset_id}/watermark": {
+      "post": {
+        "operationId": "settings_channel_preset_watermark_post",
+        "summary": "Channel preset watermark",
+        "tags": [
+          "VietSub"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "parameters": [
+          {
+            "name": "preset_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/check-edge": {
+      "get": {
+        "operationId": "system_check_edge_get",
+        "summary": "Check edge",
+        "tags": [
+          "VietSub"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        }
+      }
+    },
+    "/api/diagnostics/export": {
+      "post": {
+        "operationId": "system_export_diagnostics_post",
+        "summary": "Write a support bundle (versions, non-sensitive settings, redacted log tail) into the config folder",
+        "tags": [
+          "VietSub"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "reveal": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/edge/show": {
+      "post": {
+        "operationId": "system_show_edge_post",
+        "summary": "Show edge",
+        "tags": [
+          "VietSub"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        }
+      }
+    },
+    "/api/editor/capabilities": {
+      "get": {
+        "operationId": "editor_capabilities_get",
+        "summary": "Capabilities",
+        "tags": [
+          "Auto Edit"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        }
+      }
+    },
+    "/api/editor/history": {
+      "get": {
+        "operationId": "editor_task_history_get",
+        "summary": "Recent Auto Edit tasks across projects, newest first; survives restarts. No file paths",
+        "tags": [
+          "Auto Edit"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        }
+      }
+    },
+    "/api/editor/jobs": {
+      "post": {
+        "operationId": "editor_start_task_api_editor_jobs_post",
+        "summary": "Start task",
+        "tags": [
+          "Auto Edit"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        }
+      }
+    },
+    "/api/editor/jobs/{identifier}": {
+      "get": {
+        "operationId": "editor_task_status_get",
+        "summary": "Task status",
+        "tags": [
+          "Auto Edit"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "parameters": [
+          {
+            "name": "identifier",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/editor/jobs/{identifier}/cancel": {
+      "post": {
+        "operationId": "editor_cancel_task_post",
+        "summary": "Cancel task",
+        "tags": [
+          "Auto Edit"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "parameters": [
+          {
+            "name": "identifier",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/editor/jobs/{identifier}/output": {
+      "get": {
+        "operationId": "editor_stream_output_get",
+        "summary": "Stream output",
+        "tags": [
+          "Auto Edit"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "parameters": [
+          {
+            "name": "identifier",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/editor/projects/{job_id}": {
+      "get": {
+        "operationId": "editor_project_options_get",
+        "summary": "Project options",
+        "tags": [
+          "Auto Edit"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "editor_project_options_post",
+        "summary": "Project options",
+        "tags": [
+          "Auto Edit"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/editor/projects/{job_id}/audio-preview": {
+      "post": {
+        "operationId": "editor_start_task_api_editor_projects_job_id_audio_preview_post",
+        "summary": "Start task",
+        "tags": [
+          "Auto Edit"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/editor/projects/{job_id}/capcut-draft": {
+      "post": {
+        "operationId": "vietsub_export_capcut_draft_post",
+        "summary": "Reserve a desktop draft export in the same cancellable editor queue",
+        "tags": [
+          "Auto Edit"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "options": {
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "options"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/editor/projects/{job_id}/srt": {
+      "get": {
+        "operationId": "editor_project_srt_get",
+        "summary": "Project srt",
+        "tags": [
+          "Auto Edit"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "put": {
+        "operationId": "editor_project_srt_put",
+        "summary": "Project srt",
+        "tags": [
+          "Auto Edit"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/editor/projects/{job_id}/srt/apply-glossary": {
+      "post": {
+        "operationId": "editor_apply_glossary_srt_post",
+        "summary": "Apply glossary srt",
+        "tags": [
+          "Auto Edit"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/editor/projects/{job_id}/srt/check": {
+      "post": {
+        "operationId": "editor_check_project_srt_post",
+        "summary": "Readability report: cues that are too fast, too long or badly timed",
+        "tags": [
+          "Auto Edit"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/editor/projects/{job_id}/srt/export": {
+      "post": {
+        "operationId": "editor_export_project_srt_post",
+        "summary": "Write the saved subtitles in another format next to the Vietnamese SRT",
+        "tags": [
+          "Auto Edit"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/editor/projects/{job_id}/srt/restore-backup": {
+      "post": {
+        "operationId": "editor_restore_srt_backup_route_post",
+        "summary": "Restore srt backup route",
+        "tags": [
+          "Auto Edit"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/editor/projects/{job_id}/srt/transform": {
+      "post": {
+        "operationId": "editor_transform_project_srt_post",
+        "summary": "Apply one editing operation and return the new cues. Nothing is saved: the editor decides",
+        "tags": [
+          "Auto Edit"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/editor/projects/{job_id}/suggest-hooks": {
+      "post": {
+        "operationId": "editor_suggest_hooks_post",
+        "summary": "Suggest hooks",
+        "tags": [
+          "Auto Edit"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/editor/projects/{job_id}/watermark": {
+      "post": {
+        "operationId": "editor_upload_watermark_post",
+        "summary": "Upload watermark",
+        "tags": [
+          "Auto Edit"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/editor/runtime": {
+      "post": {
+        "operationId": "editor_configure_runtime_post",
+        "summary": "Configure runtime",
+        "tags": [
+          "Auto Edit"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        }
+      }
+    },
+    "/api/editor/tts/preview": {
+      "post": {
+        "operationId": "editor_preview_tts_post",
+        "summary": "Preview tts",
+        "tags": [
+          "Auto Edit"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        }
+      }
+    },
+    "/api/editor/voices": {
+      "get": {
+        "operationId": "editor_voices_get",
+        "summary": "Voices",
+        "tags": [
+          "Auto Edit"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        }
+      }
+    },
+    "/api/events": {
+      "get": {
+        "operationId": "vietsub_stream_events_get",
+        "summary": "Server-sent events: queue changes and the live progress of the running job",
+        "tags": [
+          "VietSub"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        }
+      }
+    },
+    "/api/glossaries": {
+      "get": {
+        "operationId": "settings_handle_glossaries_get",
+        "summary": "Handle glossaries",
+        "tags": [
+          "VietSub"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        }
+      },
+      "post": {
+        "operationId": "settings_handle_glossaries_post",
+        "summary": "Handle glossaries",
+        "tags": [
+          "VietSub"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "entries": {
+                    "type": "array"
+                  },
+                  "style_note": {
+                    "type": "string"
+                  },
+                  "activate": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/glossaries/active": {
+      "post": {
+        "operationId": "settings_set_active_glossary_route_post",
+        "summary": "Set active glossary route",
+        "tags": [
+          "VietSub"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "active_id": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "active_id"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/glossaries/export": {
+      "post": {
+        "operationId": "settings_export_glossaries_route_post",
+        "summary": "Write every glossary that has content into one JSON file in the config folder",
+        "tags": [
+          "VietSub"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/glossaries/import": {
+      "post": {
+        "operationId": "settings_import_glossaries_route_post",
+        "summary": "Add the glossaries of an exported file as new profiles; existing ones are never changed",
+        "tags": [
+          "VietSub"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/glossaries/{glossary_id}": {
+      "delete": {
+        "operationId": "settings_handle_glossary_item_delete",
+        "summary": "Handle glossary item",
+        "tags": [
+          "VietSub"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "parameters": [
+          {
+            "name": "glossary_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "put": {
+        "operationId": "settings_handle_glossary_item_put",
+        "summary": "Handle glossary item",
+        "tags": [
+          "VietSub"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "parameters": [
+          {
+            "name": "glossary_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "entries": {
+                    "type": "array"
+                  },
+                  "style_note": {
+                    "type": "string"
+                  },
+                  "activate": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/health": {
+      "get": {
+        "operationId": "system_health_get",
+        "summary": "Health",
+        "tags": [
+          "VietSub"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        }
+      }
+    },
+    "/api/history": {
+      "get": {
+        "operationId": "vietsub_get_history_get",
+        "summary": "Get history",
+        "tags": [
+          "VietSub"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        }
+      }
+    },
+    "/api/open-folder": {
+      "post": {
+        "operationId": "system_open_folder_post",
+        "summary": "Open folder",
+        "tags": [
+          "VietSub"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "path": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "path"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/openapi.json": {
+      "get": {
+        "operationId": "system_openapi_document_get",
+        "summary": "OpenAPI description of this local API, generated from the route table",
+        "tags": [
+          "VietSub"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        }
+      }
+    },
+    "/api/previews": {
+      "post": {
+        "operationId": "vietsub_prepare_preview_post",
+        "summary": "Prepare preview",
+        "tags": [
+          "VietSub"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "url": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/previews/local": {
+      "post": {
+        "operationId": "vietsub_prepare_local_preview_post",
+        "summary": "Prepare local preview",
+        "tags": [
+          "VietSub"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        }
+      }
+    },
+    "/api/previews/{preview_id}/video": {
+      "get": {
+        "operationId": "vietsub_stream_preview_video_get",
+        "summary": "Stream preview video",
+        "tags": [
+          "VietSub"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "parameters": [
+          {
+            "name": "preview_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/process": {
+      "post": {
+        "operationId": "vietsub_process_post",
+        "summary": "Process",
+        "tags": [
+          "VietSub"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "url": {
+                    "type": "string"
+                  },
+                  "lang": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/progress": {
+      "get": {
+        "operationId": "vietsub_get_progress_get",
+        "summary": "Get progress",
+        "tags": [
+          "VietSub"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        }
+      }
+    },
+    "/api/projects/{job_id}": {
+      "get": {
+        "operationId": "vietsub_get_project_get",
+        "summary": "Get project",
+        "tags": [
+          "VietSub"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/projects/{job_id}/handoff": {
+      "post": {
+        "operationId": "vietsub_handoff_project_post",
+        "summary": "Handoff project",
+        "tags": [
+          "VietSub"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "workspace": {
+                    "type": "string",
+                    "enum": [
+                      "editor",
+                      "uploader"
+                    ]
+                  }
+                },
+                "required": [
+                  "workspace"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/projects/{job_id}/video": {
+      "get": {
+        "operationId": "vietsub_stream_project_video_get",
+        "summary": "Stream project video",
+        "tags": [
+          "VietSub"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/queue": {
+      "get": {
+        "operationId": "vietsub_handle_queue_get",
+        "summary": "Handle queue",
+        "tags": [
+          "VietSub"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        }
+      },
+      "post": {
+        "operationId": "vietsub_handle_queue_post",
+        "summary": "Handle queue",
+        "tags": [
+          "VietSub"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "url": {
+                    "type": "string"
+                  },
+                  "lang": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "crop_coords": {},
+                  "video_resolution": {},
+                  "preview_id": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "channel_preset_id": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/queue/bulk-delete": {
+      "post": {
+        "operationId": "vietsub_bulk_delete_queue_post",
+        "summary": "Bulk delete queue",
+        "tags": [
+          "VietSub"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "delete_files": {
+                    "type": "boolean"
+                  },
+                  "keep_srt": {
+                    "type": "boolean"
+                  },
+                  "dry_run": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "ids"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/queue/finished": {
+      "delete": {
+        "operationId": "vietsub_clear_queue_finished_delete",
+        "summary": "Clear queue finished",
+        "tags": [
+          "VietSub"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        }
+      }
+    },
+    "/api/queue/start": {
+      "post": {
+        "operationId": "vietsub_start_queue_post",
+        "summary": "Start queue",
+        "tags": [
+          "VietSub"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        }
+      }
+    },
+    "/api/queue/{job_id}": {
+      "delete": {
+        "operationId": "vietsub_delete_queue_job_delete",
+        "summary": "Delete queue job",
+        "tags": [
+          "VietSub"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/queue/{job_id}/retry": {
+      "post": {
+        "operationId": "vietsub_retry_job_post",
+        "summary": "Retry job",
+        "tags": [
+          "VietSub"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/settings": {
+      "get": {
+        "operationId": "settings_handle_settings_get",
+        "summary": "Handle settings",
+        "tags": [
+          "VietSub"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        }
+      },
+      "post": {
+        "operationId": "settings_handle_settings_post",
+        "summary": "Handle settings",
+        "tags": [
+          "VietSub"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "translation_provider": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "notebook_url": {
+                    "type": "string"
+                  },
+                  "translation_api_base_url": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "translation_api_model": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "translation_api_key": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "translation_instructions": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "ocr_lang": {
+                    "type": "string"
+                  },
+                  "ocr_model_mode": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "ocr_frames_to_skip": {},
+                  "output_dir": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "crop_coords": {
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  },
+                  "edge_background": {
+                    "type": "boolean"
+                  },
+                  "sakuga_vfx_enabled": {
+                    "type": "boolean"
+                  },
+                  "workbench_layout": {
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  },
+                  "cookies_file": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "source_cookies": {
+                    "type": "object"
+                  },
+                  "check_updates_on_start": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/shortcut": {
+      "post": {
+        "operationId": "system_create_shortcut_post",
+        "summary": "Create shortcut",
+        "tags": [
+          "VietSub"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        }
+      }
+    },
+    "/api/sources/sessions": {
+      "get": {
+        "operationId": "settings_source_sessions_get",
+        "summary": "Source sessions",
+        "tags": [
+          "VietSub"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        }
+      }
+    },
+    "/api/sources/{site_key}/open": {
+      "post": {
+        "operationId": "settings_open_source_login_post",
+        "summary": "Open source login",
+        "tags": [
+          "VietSub"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "parameters": [
+          {
+            "name": "site_key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/translation/test": {
+      "post": {
+        "operationId": "settings_test_translation_connection_post",
+        "summary": "Test translation connection",
+        "tags": [
+          "VietSub"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        }
+      }
+    },
+    "/api/update": {
+      "get": {
+        "operationId": "system_check_update_get",
+        "summary": "Check update",
+        "tags": [
+          "VietSub"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        }
+      }
+    },
+    "/api/update/install": {
+      "post": {
+        "operationId": "system_install_update_post",
+        "summary": "Install update",
+        "tags": [
+          "VietSub"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        }
+      }
+    },
+    "/api/update/open": {
+      "post": {
+        "operationId": "system_open_update_post",
+        "summary": "Open update",
+        "tags": [
+          "VietSub"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        }
+      }
+    },
+    "/api/uploader/capabilities": {
+      "get": {
+        "operationId": "uploader_capabilities_get",
+        "summary": "Capabilities",
+        "tags": [
+          "Publish Hub"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        }
+      }
+    },
+    "/api/uploader/media": {
+      "post": {
+        "operationId": "uploader_upload_media_post",
+        "summary": "Upload media",
+        "tags": [
+          "Publish Hub"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        }
+      }
+    },
+    "/api/uploader/media/{identifier}/video": {
+      "get": {
+        "operationId": "uploader_media_video_get",
+        "summary": "Media video",
+        "tags": [
+          "Publish Hub"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "parameters": [
+          {
+            "name": "identifier",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/uploader/metadata/{identifier}": {
+      "get": {
+        "operationId": "uploader_metadata_status_get",
+        "summary": "Metadata status",
+        "tags": [
+          "Publish Hub"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "parameters": [
+          {
+            "name": "identifier",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/uploader/profiles": {
+      "get": {
+        "operationId": "uploader_profiles_get",
+        "summary": "Profiles",
+        "tags": [
+          "Publish Hub"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        }
+      },
+      "post": {
+        "operationId": "uploader_profiles_post",
+        "summary": "Profiles",
+        "tags": [
+          "Publish Hub"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        }
+      }
+    },
+    "/api/uploader/profiles/{profile_id}": {
+      "delete": {
+        "operationId": "uploader_delete_profile_delete",
+        "summary": "Delete profile",
+        "tags": [
+          "Publish Hub"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "parameters": [
+          {
+            "name": "profile_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/uploader/profiles/{profile_id}/check": {
+      "post": {
+        "operationId": "uploader_check_post",
+        "summary": "Check",
+        "tags": [
+          "Publish Hub"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "parameters": [
+          {
+            "name": "profile_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/uploader/profiles/{profile_id}/config": {
+      "post": {
+        "operationId": "uploader_update_profile_config_post",
+        "summary": "Update profile config",
+        "tags": [
+          "Publish Hub"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "parameters": [
+          {
+            "name": "profile_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/uploader/profiles/{profile_id}/login": {
+      "post": {
+        "operationId": "uploader_login_post",
+        "summary": "Login",
+        "tags": [
+          "Publish Hub"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "parameters": [
+          {
+            "name": "profile_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/uploader/profiles/{profile_id}/youtube-oauth/config": {
+      "post": {
+        "operationId": "uploader_youtube_oauth_config_post",
+        "summary": "Youtube oauth config",
+        "tags": [
+          "Publish Hub"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "parameters": [
+          {
+            "name": "profile_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/uploader/profiles/{profile_id}/youtube-oauth/disconnect": {
+      "post": {
+        "operationId": "uploader_youtube_oauth_disconnect_post",
+        "summary": "Youtube oauth disconnect",
+        "tags": [
+          "Publish Hub"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "parameters": [
+          {
+            "name": "profile_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/uploader/profiles/{profile_id}/youtube-oauth/start": {
+      "post": {
+        "operationId": "uploader_youtube_oauth_start_post",
+        "summary": "Youtube oauth start",
+        "tags": [
+          "Publish Hub"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "parameters": [
+          {
+            "name": "profile_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/uploader/projects/{job_id}": {
+      "get": {
+        "operationId": "uploader_project_get",
+        "summary": "Project",
+        "tags": [
+          "Publish Hub"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "uploader_project_post",
+        "summary": "Project",
+        "tags": [
+          "Publish Hub"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/uploader/projects/{job_id}/metadata": {
+      "post": {
+        "operationId": "uploader_ai_metadata_post",
+        "summary": "Ai metadata",
+        "tags": [
+          "Publish Hub"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/uploader/queue": {
+      "get": {
+        "operationId": "uploader_queue_get",
+        "summary": "Queue",
+        "tags": [
+          "Publish Hub"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        }
+      },
+      "post": {
+        "operationId": "uploader_queue_post",
+        "summary": "Queue",
+        "tags": [
+          "Publish Hub"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        }
+      }
+    },
+    "/api/uploader/queue/finished": {
+      "delete": {
+        "operationId": "uploader_clear_finished_queue_delete",
+        "summary": "Clear finished queue",
+        "tags": [
+          "Publish Hub"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        }
+      }
+    },
+    "/api/uploader/queue/{identifier}/cancel": {
+      "post": {
+        "operationId": "uploader_cancel_upload_post",
+        "summary": "Cancel upload",
+        "tags": [
+          "Publish Hub"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "parameters": [
+          {
+            "name": "identifier",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/uploader/queue/{identifier}/confirm-submitted": {
+      "post": {
+        "operationId": "uploader_confirm_submitted_post",
+        "summary": "Confirm submitted",
+        "tags": [
+          "Publish Hub"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "parameters": [
+          {
+            "name": "identifier",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/uploader/queue/{identifier}/retry": {
+      "post": {
+        "operationId": "uploader_retry_upload_post",
+        "summary": "Retry upload",
+        "tags": [
+          "Publish Hub"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "parameters": [
+          {
+            "name": "identifier",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/uploader/queue/{identifier}/screenshot": {
+      "get": {
+        "operationId": "uploader_screenshot_get",
+        "summary": "Screenshot",
+        "tags": [
+          "Publish Hub"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "parameters": [
+          {
+            "name": "identifier",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/uploader/queue/{identifier}/trace": {
+      "get": {
+        "operationId": "uploader_trace_get",
+        "summary": "Trace",
+        "tags": [
+          "Publish Hub"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "parameters": [
+          {
+            "name": "identifier",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/uploader/sessions/{identifier}": {
+      "get": {
+        "operationId": "uploader_session_status_get",
+        "summary": "Session status",
+        "tags": [
+          "Publish Hub"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "parameters": [
+          {
+            "name": "identifier",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/uploader/sessions/{identifier}/cancel": {
+      "post": {
+        "operationId": "uploader_cancel_login_post",
+        "summary": "Cancel login",
+        "tags": [
+          "Publish Hub"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "parameters": [
+          {
+            "name": "identifier",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/uploader/sessions/{identifier}/finish": {
+      "post": {
+        "operationId": "uploader_finish_login_post",
+        "summary": "Finish login",
+        "tags": [
+          "Publish Hub"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "parameters": [
+          {
+            "name": "identifier",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/uploader/sessions/{identifier}/screenshot": {
+      "get": {
+        "operationId": "uploader_session_screenshot_get",
+        "summary": "Session screenshot",
+        "tags": [
+          "Publish Hub"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "parameters": [
+          {
+            "name": "identifier",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    }
+  }
+}

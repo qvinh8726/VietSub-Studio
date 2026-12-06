@@ -4,8 +4,53 @@ All notable changes to VietSub Studio are documented here.
 
 ## [Unreleased]
 
+### Hàng đợi
+
+- Hàng đợi VietSub và hàng đợi Publish Hub nay lưu trong `jobs.sqlite3` thay cho hai file JSON. Lần mở đầu tiên, `workflow_queue.json` và `upload_queue.json` được nhập tự động rồi giữ lại dưới tên `*.migrated`; không job nào bị mất.
+- Hàng đợi hiện theo trang 50 job. Job đang chạy có thanh tiến độ thật và thời gian còn lại ước tính ("còn khoảng 3 phút").
+- Giao diện nhận thay đổi qua luồng sự kiện `/api/events` thay vì hỏi máy chủ mỗi giây; mất luồng thì tự quay về cách cũ rồi nối lại.
+
+### Sửa lỗi
+
+- Bản EXE chạy với `VIETSUB_STUDIO_CONFIG_DIR` (bản chạy thử, bản đặt cạnh nhau) không còn tự tạo shortcut ngoài Desktop, vốn ghi đè shortcut đang có.
+
+### Từ điển
+
+- Thiết lập → Dịch thuật & Từ điển có hai nút "Xuất ra file" và "Nhập từ file…" để chép các bộ từ điển sang máy khác. Nhập chỉ thêm bộ mới (tên trùng được đánh số), không bao giờ sửa bộ đang có; file sai thì không có gì được lưu.
+
+### Tự động hoá
+
+- Thêm mô tả OpenAPI của API cục bộ, sinh từ bảng route: `GET /api/openapi.json` và bản lưu `docs/openapi.json` (83 đường dẫn, 94 thao tác). Tài liệu liệt kê đường dẫn, phương thức, tham số và header token; chưa mô tả nội dung request và response.
+
+### Đóng gói
+
+- Chỉ còn một file spec (`VietSub Studio.spec`) cho cả hai kiểu đóng gói, chọn bằng `VIETSUB_BUILD_LAYOUT=onefile` hoặc `onedir`. Tắt nén UPX để giảm cảnh báo nhầm của phần mềm diệt virus và để kết quả build không phụ thuộc việc máy build có cài UPX hay không.
+
+### Thiết lập
+
+- Thêm nút "Xuất gói chẩn đoán": tạo file ZIP trong thư mục cấu hình gồm phiên bản app và công cụ, thiết lập không nhạy cảm và phần cuối nhật ký đã che bí mật, để gửi kèm khi báo lỗi.
+- Thêm công tắc "Tự kiểm tra bản mới khi mở app" và nút "Kiểm tra bản mới ngay". Khi tắt, app không kết nối GitHub lúc mở. Nhãn phiên bản không còn ghi "mới nhất" khi app chưa kiểm tra được.
+
+### Phụ đề (công cụ mới)
+
+- Trình sửa SRT có menu "Công cụ": kiểm tra câu khó đọc, giãn câu đọc quá nhanh, dời toàn bộ mốc thời gian, xuất WebVTT và SRT song ngữ vào thư mục dự án.
+
+### Hiệu năng
+
+- Hàng đợi VietSub không còn kiểm kê lại file của mọi job mỗi lần thay đổi: dung lượng của job đã kết thúc được dùng lại khi file không đổi. Với 500 job, mỗi lần chụp hàng đợi giảm từ khoảng 0,49 giây xuống 0,02 giây.
+
+### Auto Edit
+
+- Lịch sử tác vụ Auto Edit được ghi bền vào `jobs.sqlite3` trong thư mục cấu hình. Tác vụ đang chạy lúc app bị đóng được ghi nhận là "bị gián đoạn" ở lần mở sau. API mới `GET /api/editor/history` trả danh sách tác vụ gần đây (không kèm đường dẫn file); giao diện cho danh sách này sẽ có ở bản sau.
+
+### Phụ đề
+
+- Trình sửa SRT, lồng tiếng TTS và bộ ghi phụ đề ASS dùng chung một bộ đọc SRT. File mà trình sửa nhận (ví dụ mốc giờ 1 chữ số) nay cũng được TTS và render nhận; file hỏng (thiếu dòng trống giữa hai câu, ký tự điều khiển) bị cả ba từ chối với cùng một quy tắc.
+
 ### Bảo mật
 
+- Trong cửa sổ desktop, token API không còn nằm trong trang HTML: trang nhận token qua cầu nối native của pywebview, nên chương trình khác tải trang qua loopback không đọc được token. Chế độ `--server` giữ nguyên cách cũ.
+- Ngoài Windows, app từ chối lưu API key, cookie và token thay vì ghi dạng văn bản thường (`plain:`); giá trị `plain:` đã lưu trước đây vẫn đọc được.
 - Trình duyệt tự động hoá không còn mở cổng DevTools cố định `9222` kèm `--remote-allow-origins=*`: trình duyệt tự chọn một cổng loopback ngẫu nhiên, app đọc lại cổng đó từ profile riêng, và lớp kiểm tra Origin của Chrome được giữ nguyên.
 - CSP không còn `'unsafe-inline'` cho style: hai thuộc tính `style` nội tuyến cuối cùng trong giao diện đã chuyển thành class CSS.
 
@@ -37,7 +82,7 @@ All notable changes to VietSub Studio are documented here.
 
 - **Render khung dọc:** nền mờ của chế độ reframe 9:16 được tính trên bản thu nhỏ (1/4 hoặc 1/2 tuỳ độ mờ) rồi phóng lại đúng canvas, thay cho boxblur ở độ phân giải đầy đủ. Đo trên clip tổng hợp: nhanh hơn 2,1–2,8 lần, SSIM từ 0,992 trở lên so với kết quả cũ.
 - **Luồng filter khi render:** lệnh render video không còn ép `-filter_complex_threads 1`. Đầu ra filter trùng khớp từng bit với trước đây; thời gian render giảm 1,4–1,9 lần tuỳ kịch bản trên máy đo. Pipeline ghép audio TTS giữ nguyên cờ vì đo không thấy lợi.
-- **NVENC:** lệnh dò encoder dùng khung 256×256 thay cho 128×128, vốn bị GPU NVIDIA đời mới từ chối nên chế độ Tự động lặng lẽ rơi về CPU. Ô tiến độ Auto Edit hiện rõ đang mã hoá bằng `GPU NVENC` hay `CPU x264`. Mức chất lượng NVENC đổi từ `-cq 23` sang `-cq 28` để dung lượng file tương đương `libx264 -crf 20` ở cùng SSIM.
+- **NVENC:** lệnh dò encoder dùng khung 256×256 thay cho 128×128, vốn bị GPU NVIDIA đời mới từ chối nên chế độ Tự động lặng lẽ rơi về CPU. Ô tiến độ Auto Edit hiện rõ đang mã hoá bằng `GPU NVENC` hay `CPU x264`. Mức chất lượng NVENC giữ `-cq 23` như v2.1.0: đo trên footage thật, `-cq 28` cho SSIM thấp hơn `libx264 -crf 20`.
 
 ## [2.1.0] - 2026-11-25
 

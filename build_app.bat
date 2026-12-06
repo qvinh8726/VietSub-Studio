@@ -10,6 +10,7 @@ python -m pip install -r requirements-build.txt
 if errorlevel 1 goto :error
 
 echo Building VietSub Studio...
+set VIETSUB_BUILD_LAYOUT=onedir
 python -m PyInstaller --noconfirm --clean "VietSub Studio.spec"
 if errorlevel 1 goto :error
 

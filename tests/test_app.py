@@ -1510,21 +1510,27 @@ class QueuePersistenceTests(unittest.TestCase):
             self.assertEqual(queue_path.read_bytes(), original_bytes)
 
     def test_desktop_queue_keeps_persisting_after_it_was_loaded(self):
+        # The queue is saved in jobs.sqlite3; the v2.1 JSON file is imported once at the first start.
         with tempfile.TemporaryDirectory() as temporary_dir:
             queue_path = Path(temporary_dir) / "workflow_queue.json"
             app.write_queue_file(str(queue_path), [self.make_job()])
             with (
+                patch.object(app, "CONFIG_DIR", temporary_dir),
+                patch.object(app, "JOB_STORE", None),
                 patch.object(app, "QUEUE_PATH", str(queue_path)),
                 patch.object(app, "LOCAL_VIDEO_DIR", str(Path(temporary_dir) / "local_videos")),
                 patch.object(app, "queue_state_initialized", False),
                 patch.object(app, "queue_persistence_enabled", False, create=True),
                 patch.object(app, "workflow_jobs", []),
             ):
-                app.initialize_queue_state()
-                app.enqueue_workflow("https://www.douyin.com/video/456", "ch")
-                restored = app.load_queue_file(str(queue_path))
+                try:
+                    app.initialize_queue_state()
+                    app.enqueue_workflow("https://www.douyin.com/video/456", "ch")
+                    restored = app.JOB_STORE.list_jobs("vietsub", by_insertion=True)
+                finally:
+                    app.close_job_store()
 
-        self.assertEqual([job["id"] for job in restored][0], "job-1")
+        self.assertEqual(restored[0].id, "job-1")
         self.assertEqual(len(restored), 2)
 
     def test_unreadable_queue_file_is_kept_and_never_overwritten(self):
@@ -1534,6 +1540,8 @@ class QueuePersistenceTests(unittest.TestCase):
             original_bytes = queue_path.read_bytes()
             locked = PermissionError(13, "The process cannot access the file")
             with (
+                patch.object(app, "CONFIG_DIR", temporary_dir),
+                patch.object(app, "JOB_STORE", None),
                 patch.object(app, "QUEUE_PATH", str(queue_path)),
                 patch.object(app, "LOCAL_VIDEO_DIR", str(Path(temporary_dir) / "local_videos")),
                 patch.object(app, "queue_state_initialized", False),
@@ -1544,8 +1552,11 @@ class QueuePersistenceTests(unittest.TestCase):
             ):
                 with self.assertRaises(OSError):
                     app.load_queue_file(str(queue_path))
-                app.initialize_queue_state()
-                app.enqueue_workflow("https://www.douyin.com/video/789", "ch")
+                try:
+                    app.initialize_queue_state()
+                    app.enqueue_workflow("https://www.douyin.com/video/789", "ch")
+                finally:
+                    app.close_job_store()
 
             self.assertEqual(queue_path.read_bytes(), original_bytes)
             self.assertEqual(list(Path(temporary_dir).glob("*.corrupt-*")), [])
@@ -1859,6 +1870,7 @@ class DesktopShortcutTests(unittest.TestCase):
             config_path = str(Path(temporary_dir) / "app_config.json")
             with (
                 patch.object(app, "CONFIG_PATH", config_path),
+                patch.object(app, "CONFIG_DIR_OVERRIDE", ""),
                 patch.object(app, "is_packaged_app", return_value=True),
                 patch.object(
                     app,
@@ -1873,6 +1885,21 @@ class DesktopShortcutTests(unittest.TestCase):
 
         create_shortcut.assert_called_once_with()
         self.assertTrue(config["desktop_shortcut_initialized"])
+
+    def test_an_instance_with_its_own_config_folder_never_repoints_the_desktop_shortcut(self):
+        # A packaged build started with VIETSUB_STUDIO_CONFIG_DIR (a smoke test, CI, a side-by-side copy)
+        # has a fresh config, so "first run" would overwrite the user's shortcut with its own path.
+        with tempfile.TemporaryDirectory() as temporary_dir:
+            config_path = str(Path(temporary_dir) / "app_config.json")
+            with (
+                patch.object(app, "CONFIG_PATH", config_path),
+                patch.object(app, "CONFIG_DIR_OVERRIDE", temporary_dir),
+                patch.object(app, "is_packaged_app", return_value=True),
+                patch.object(app, "create_desktop_shortcut") as create_shortcut,
+            ):
+                self.assertEqual(app.ensure_initial_desktop_shortcut(), "")
+                self.assertFalse(app.load_app_config()["desktop_shortcut_initialized"])
+        create_shortcut.assert_not_called()
 
 
 class AutomaticUpdateTests(unittest.TestCase):

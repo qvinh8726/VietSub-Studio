@@ -27,17 +27,26 @@ jobs:
           architecture: x64
           cache: pip
       - name: Install dependencies
-        run: python -m pip install -r requirements.txt
+        run: python -m pip install -r requirements.txt -r requirements-test.txt
       - name: Validate dependencies
         run: python -m pip check
       - name: Compile
         run: |
-          python -m py_compile app.py automate.py tools/make_release.py tools/sign_release.py tools/workbench_qa.py tools/phase1_qa.py tools/phase2_qa.py tools/phase3_qa.py tools/system_qa.py tools/editor_live_smoke.py tools/editor_portable_smoke.py tools/lint_baseline.py
+          python -m py_compile app.py automate.py tools/make_release.py tools/sign_release.py tools/workbench_qa.py tools/phase1_qa.py tools/phase2_qa.py tools/phase3_qa.py tools/system_qa.py tools/editor_live_smoke.py tools/editor_portable_smoke.py tools/lint_baseline.py tools/complexity_gate.py tools/nvenc_quality.py tools/srt_reader_check.py tools/exe_window_smoke.py tools/sqlite_sync_folder_check.py tools/record_contracts.py
           python -m compileall -q vietsub
+      # The render, TTS-mix and OCR-transcode tests run real FFmpeg; without it they are skipped.
+      # Pinned to the last 8.x: FFmpeg 9 removed -filter_complex_script, which the TTS pipeline still uses
+      # (13 TTS tests fail on 9.1.0). Lift the pin together with that fix; desktop-ui uses the same version.
+      - name: Install FFmpeg for the media tests
+        run: if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) { choco install ffmpeg --version=8.1.2 --yes --no-progress }
       - name: Run unit tests
-        run: python -m unittest discover -s tests -v
+        run: python -m coverage run -m unittest discover -s tests -v
+      # Scope and floor are set in pyproject.toml ([tool.coverage.*]): vietsub/core and vietsub/services.
+      - name: Coverage floor for the core and services layers
+        run: python -m coverage report
       - name: Check frontend syntax
         run: |
+          node --check static/api-token.js
           node --check static/app.js
           node --check static/workbench.js
           node --check static/editor.js
@@ -64,9 +73,37 @@ jobs:
         env:
           PYTHONUTF8: "1"
         run: python tools/lint_baseline.py
+      # Strict typing for the modules listed under [tool.pyright] in pyproject.toml.
+      - name: Type-check the new layers
+        env:
+          PYRIGHT_PYTHON_IGNORE_WARNINGS: "1"
+        run: python -m pyright
+      # No function of app.py, automate.py or vietsub/ may be rank F (cyclomatic complexity above 40).
+      - name: Complexity gate
+        run: python tools/complexity_gate.py
       # requirements-build.txt includes requirements.txt, so this covers the shipped set.
       - name: Audit pinned dependencies for known vulnerabilities
         run: python -m pip_audit -r requirements-build.txt
+
+  # Without a supported secret store (anything but Windows DPAPI) the app refuses to save API keys,
+  # cookies and tokens. Checked on the real systems, with the store the app picks there.
+  other-systems:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt -r requirements-test.txt
+      - name: Secrets are refused without a supported secret store
+        run: python -m unittest tests.test_desktop_secrets -v
 
   desktop-ui:
     needs: unit-tests
@@ -86,7 +123,7 @@ jobs:
         run: |
           python -m pip install -r requirements.txt
           python -m playwright install chromium
-          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) { choco install ffmpeg --yes --no-progress }
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) { choco install ffmpeg --version=8.1.2 --yes --no-progress }
       - name: Exercise desktop layouts, crop and keyboard interaction
         run: python tools/workbench_qa.py --output workbench-qa
       - name: Exercise Creator Workbench handoff and cleanup
@@ -154,7 +191,9 @@ jobs:
       - name: Install build dependencies
         run: python -m pip install -r requirements-build.txt
       - name: Build portable executable
-        run: python -m PyInstaller --noconfirm --clean --distpath dist_portable --workpath build_portable "VietSub Studio Portable.spec"
+        env:
+          VIETSUB_BUILD_LAYOUT: onefile
+        run: python -m PyInstaller --noconfirm --clean --distpath dist_portable --workpath build_portable "VietSub Studio.spec"
       - name: Generate build manifest and dependency inventory
         shell: pwsh
         run: |
@@ -209,7 +248,7 @@ jobs:
             if (-not $ready) {
               throw "Packaged app did not become ready within 60 seconds."
             }
-            foreach ($asset in @("avatar.jpg", "static/app.js", "static/editor.js", "static/uploader.js", "static/editor-THIRD-PARTY.txt", "static/uploader-THIRD-PARTY.txt", "static/style.css", "static/motion.css", "static/workbench.js", "static/sakuga-vfx.js", "static/fonts.css", "static/sakuga-LICENSE.txt", "static/fonts/be-vietnam-pro-regular.ttf", "static/fonts/be-vietnam-pro-medium.ttf", "static/fonts/be-vietnam-pro-semibold.ttf", "static/fonts/be-vietnam-pro-bold.ttf", "static/fonts/noto-sans-sc.ttf", "static/fonts/jetbrains-mono.ttf", "static/fonts/be-vietnam-pro-OFL.txt", "static/fonts/noto-sans-sc-OFL.txt", "static/fonts/jetbrains-mono-OFL.txt")) {
+            foreach ($asset in @("avatar.jpg", "static/api-token.js", "static/app.js", "static/editor.js", "static/uploader.js", "static/editor-THIRD-PARTY.txt", "static/uploader-THIRD-PARTY.txt", "static/style.css", "static/motion.css", "static/workbench.js", "static/sakuga-vfx.js", "static/fonts.css", "static/sakuga-LICENSE.txt", "static/fonts/be-vietnam-pro-regular.ttf", "static/fonts/be-vietnam-pro-medium.ttf", "static/fonts/be-vietnam-pro-semibold.ttf", "static/fonts/be-vietnam-pro-bold.ttf", "static/fonts/noto-sans-sc.ttf", "static/fonts/jetbrains-mono.ttf", "static/fonts/be-vietnam-pro-OFL.txt", "static/fonts/noto-sans-sc-OFL.txt", "static/fonts/jetbrains-mono-OFL.txt")) {
               $assetResponse = Invoke-WebRequest -UseBasicParsing -Uri "http://127.0.0.1:5000/$asset" -TimeoutSec 5
               if ($assetResponse.StatusCode -ne 200) {
                 throw "Packaged asset $asset was not served correctly."
@@ -294,6 +333,17 @@ jobs:
             }
             if (Test-Path $smokeConfigDir) { Remove-Item -Recurse -Force $smokeConfigDir -ErrorAction SilentlyContinue }
           }
+      # Window mode: the page is served without the API token and gets it from the pywebview bridge
+      # inside WebView2. The script attaches to that page and checks that Queue and Settings loaded.
+      # Passes on a desktop machine (15 of 15 checks). On the hosted runner WebView2 has not opened its
+      # DevTools port so far, so the step reports and prints diagnostics but does not fail the job yet.
+      - name: Smoke-test the packaged window through WebView2 (informational on hosted runners)
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $runtime = "HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
+          if (-not (Test-Path $runtime)) { choco install webview2-runtime --yes --no-progress }
+          python tools/exe_window_smoke.py --exe "dist_portable\VietSub Studio.exe" --timeout 180
       - name: Package release assets in the updater format
         id: release
         shell: pwsh

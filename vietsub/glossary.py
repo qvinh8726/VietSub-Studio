@@ -12,11 +12,11 @@ import json
 import os
 from pathlib import Path
 import re
-import tempfile
 import threading
 import uuid
 
 from vietsub import manifest, storage
+from vietsub.core import fsio
 
 __all__ = [
     "GLOSSARY_LOCK",
@@ -246,28 +246,7 @@ def save_store(config_dir, store: dict) -> dict:
             raise ValueError("Đường dẫn glossaries.json không an toàn (symlink/junction); không ghi đè.")
         manifest._safe_path(str(path))
         path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = None
-        try:
-            with tempfile.NamedTemporaryFile(
-                mode="wb",
-                delete=False,
-                prefix=".glossaries.",
-                suffix=".tmp",
-                dir=str(path.parent),
-            ) as handle:
-                temporary = Path(handle.name)
-                handle.write(encoded)
-                handle.flush()
-                os.fsync(handle.fileno())
-            manifest._safe_path(str(path))
-            os.replace(temporary, path)
-            temporary = None
-        finally:
-            if temporary is not None:
-                try:
-                    temporary.unlink(missing_ok=True)
-                except OSError:
-                    pass
+        fsio.write_bytes_atomic(path, encoded, prefix=".glossaries.", guard=manifest._safe_path)
     return copy.deepcopy(clean)
 
 
@@ -510,3 +489,61 @@ def apply_glossary_to_cues(cues: list[dict], profile: dict | None) -> tuple[list
             stats["changed_cues"] += 1
             stats["replacements"] += cue_hits
     return result, stats
+
+
+# ---------------------------------------------------------------------------
+# Moving glossaries between machines
+# ---------------------------------------------------------------------------
+EXPORT_FORMAT = "vietsub-glossaries"
+EXPORT_VERSION = 1
+
+
+def export_profiles(config_dir) -> dict:
+    """A portable copy of every glossary that has content: no ids, no timestamps."""
+    store = load_store(config_dir)
+    return {
+        "format": EXPORT_FORMAT,
+        "version": EXPORT_VERSION,
+        "profiles": [
+            {"name": profile["name"], "style_note": profile["style_note"], "entries": copy.deepcopy(profile["entries"])}
+            for profile in store["profiles"] if profile["entries"] or profile["style_note"]
+        ],
+    }
+
+
+def _free_name(name: str, taken: set[str]) -> str:
+    """``name``, or ``name (2)``, ``name (3)``... when it is already used; never longer than 80 characters."""
+    candidate, number = name, 2
+    while candidate.casefold() in taken:
+        suffix = f" ({number})"
+        candidate = name[:80 - len(suffix)].rstrip() + suffix
+        number += 1
+    return candidate
+
+
+def import_profiles(config_dir, payload) -> list[dict]:
+    """Add every glossary of an exported file as a new profile and return the new profiles.
+
+    All or nothing: if one profile is invalid or they do not all fit, nothing is saved.
+    Existing glossaries are never changed; a name that is already taken gets a number.
+    """
+    if (not isinstance(payload, dict) or payload.get("format") != EXPORT_FORMAT or payload.get("version") != EXPORT_VERSION
+            or not isinstance(payload.get("profiles"), list) or not payload["profiles"]):
+        raise ValueError("File này không phải bản xuất từ điển của VietSub Studio.")
+    with GLOSSARY_LOCK:
+        store = load_store(config_dir, strict=True)
+        if len(store["profiles"]) + len(payload["profiles"]) > MAX_PROFILES:
+            raise ValueError(f"Không đủ chỗ: tối đa {MAX_PROFILES} bộ từ điển, hiện có {len(store['profiles'])}, "
+                             f"file chứa {len(payload['profiles'])}.")
+        taken = {profile["name"].casefold() for profile in store["profiles"]}
+        created = []
+        for record in payload["profiles"]:
+            if not isinstance(record, dict) or set(record) - {"name", "style_note", "entries"}:
+                raise ValueError("Bản xuất từ điển chứa hồ sơ không hợp lệ.")
+            profile = _validate_profile({"id": uuid.uuid4().hex[:16], "updated_at": _now_iso(), **record})
+            profile["name"] = _free_name(profile["name"], taken)
+            taken.add(profile["name"].casefold())
+            created.append(profile)
+        store["profiles"].extend(created)
+        save_store(config_dir, store)
+        return copy.deepcopy(created)

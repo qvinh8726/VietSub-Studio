@@ -113,7 +113,7 @@ class RenderIntegrationTests(unittest.TestCase):
         self.assertEqual((encoder, warnings), ('libx264', ['NVENC không khả dụng; chuyển sang libx264.']))
         with self.assertRaisesRegex(RuntimeError, 'encoder H.264'):
             renderer.choose_encoder('auto', {'libx264': False, 'h264_nvenc': False}, 1080, 1920)
-        self.assertEqual(renderer._encoder_args('h264_nvenc'), ['-c:v', 'h264_nvenc', '-preset', 'p4', '-cq', '28'])
+        self.assertEqual(renderer._encoder_args('h264_nvenc'), ['-c:v', 'h264_nvenc', '-preset', 'p4', '-cq', '23'])
         self.assertEqual(renderer._encoder_args('libx264'), ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20'])
 
     def test_nvenc_runtime_failure_falls_back_not_lists_only(self):

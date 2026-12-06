@@ -76,7 +76,7 @@ def run(output):
                         else:route.continue_()
                     page.route('**/api/**',fixture)
                     try:
-                        page.goto(url,wait_until='networkidle');page.evaluate('document.fonts.ready')
+                        page.goto(url,wait_until='load');page.wait_for_selector("html[data-app-ready='1']", state="attached");page.evaluate('document.fonts.ready')
                         page.locator('[data-job-id="publish-qa"]').get_by_role('button',name='Đẩy sang Đăng đa nền tảng →',exact=True).click()
                         page.wait_for_function("() => !document.querySelector('#uploader-content-fields').disabled")
                         assert not page.evaluate(OVERFLOW)

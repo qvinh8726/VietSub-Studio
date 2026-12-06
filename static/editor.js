@@ -257,6 +257,7 @@
     async function request(url, options = {}) {
         const {timeoutMs = 20000, ...rest} = options, method = (rest.method || 'GET').toUpperCase();
         const headers = new Headers(rest.headers || {});
+        if (window.VietSubToken) await window.VietSubToken.ready;
         headers.set('X-VietSub-Token', document.querySelector('meta[name="api-token"]')?.content || '');
         const multipart = rest.body instanceof FormData;
         if (method !== 'GET' && !multipart) headers.set('Content-Type', 'application/json');
@@ -688,6 +689,9 @@
         if (!el) return;
         el.textContent = message;
         el.dataset.state = state;
+        // The tools menu floats over this line; close it so the message can be read.
+        const tools = $('editor-srt-tools');
+        if (tools && message) tools.open = false;
     }
     function refreshSrtControls() {
         if (!initialized) return;
@@ -711,6 +715,12 @@
         $('editor-srt-restore-btn').disabled = !editable || !record.srtHasBackup;
         $('editor-srt-replace-all-btn').disabled = !editable || !($('editor-srt-search')?.value || '').trim();
         $('editor-srt-apply-glossary-btn').disabled = !editable;
+        for (const id of ['editor-srt-check-btn', 'editor-srt-extend-btn', 'editor-srt-shift-btn']) {
+            if ($(id)) $(id).disabled = !editable;
+        }
+        for (const id of ['editor-srt-export-vtt-btn', 'editor-srt-export-bilingual-btn']) {
+            if ($(id)) $(id).disabled = !record || !hasCues || Boolean(record.srtSaving);
+        }
         const rowLocked = Boolean(record?.srtLocked || running(record) || record?.srtSaving);
         if (record && hasCues && record._lastRowLocked !== rowLocked) {
             record._lastRowLocked = rowLocked;
@@ -1126,6 +1136,99 @@
         } finally {
             record.srtSaving = false;
             if (current === record) refreshSrtControls();
+        }
+    }
+    // -- SRT tools: readability check, timing operations, export -------------------
+    const SRT_ISSUE_LABELS = {
+        cps: 'đọc quá nhanh', line_length: 'dòng quá dài', line_count: 'quá nhiều dòng',
+        too_short: 'hiện quá ngắn', too_long: 'hiện quá lâu', overlap: 'đè lên câu sau',
+    };
+    function srtToolPayload(record) {
+        return record.srtCues.map((cue, idx) => ({index: idx + 1, start_ms: cue.start_ms, end_ms: cue.end_ms, text: cue.text}));
+    }
+    function srtToolReady(record) {
+        if (!record || !record.srtCues?.length || record.srtSaving || record.srtLocked || running(record)) return false;
+        const localError = record.srtInvalidCount > 0 ? 'Có mốc thời gian SRT không hợp lệ. Hãy sửa trước.' : validateLocalSrt(record.srtCues);
+        if (localError) { setSrtStatus(localError, 'error', record); return false; }
+        return true;
+    }
+    async function checkSrtReadability() {
+        const record = current;
+        if (!srtToolReady(record)) return;
+        try {
+            const data = await request(`/api/editor/projects/${encodeURIComponent(record.jobId)}/srt/check`, {
+                method: 'POST', body: JSON.stringify({cues: srtToolPayload(record)}),
+            });
+            const issues = Array.isArray(data.issues) ? data.issues : [];
+            if (!issues.length) { setSrtStatus(`Cả ${data.cues} câu đều dễ đọc.`, '', record); return; }
+            const shown = issues.slice(0, 5).map(item =>
+                `câu ${item.position + 1} (${item.issues.map(code => SRT_ISSUE_LABELS[code] || code).join(', ')}; ${item.cps} ký tự/giây)`);
+            const rest = issues.length > shown.length ? ` và ${issues.length - shown.length} câu khác` : '';
+            setSrtStatus(`${issues.length}/${data.cues} câu khó đọc: ${shown.join('; ')}${rest}.`, 'error', record);
+        } catch (error) {
+            setSrtStatus(error.message, 'error', record);
+        }
+    }
+    async function transformSrt(operation, parameters, describe) {
+        const record = current;
+        if (!srtToolReady(record)) return;
+        const revision = record.srtRevision || 0;
+        record.srtSaving = true;
+        refreshSrtControls();
+        try {
+            const data = await request(`/api/editor/projects/${encodeURIComponent(record.jobId)}/srt/transform`, {
+                method: 'POST', body: JSON.stringify({operation, cues: srtToolPayload(record), ...parameters}),
+            });
+            if ((record.srtRevision || 0) !== revision || !Array.isArray(data.cues)) return;
+            const changed = Number(data.changed_cues) || 0;
+            if (changed > 0) {
+                const rawTexts = record.srtCues.map(cue => cue.raw_text || '');
+                const sameCount = data.cues.length === record.srtCues.length;
+                record.srtCues = data.cues.map((cue, idx) => ({
+                    index: idx + 1, start_ms: Number(cue.start_ms) || 0, end_ms: Number(cue.end_ms) || 1000,
+                    text: String(cue.text || ''), raw_text: sameCount ? rawTexts[idx] : '',
+                }));
+                record.srtDirty = true;
+                record.srtRevision = revision + 1;
+                record.lastLiveSubtitleKey = '';
+            }
+            setSrtStatus(describe(changed), '', record);
+            if (current === record && changed > 0) {
+                renderSrtList();
+                renderLiveSubtitle();
+            }
+        } catch (error) {
+            setSrtStatus(error.message, 'error', record);
+        } finally {
+            record.srtSaving = false;
+            if (current === record) refreshSrtControls();
+        }
+    }
+    function extendFastSrtCues() {
+        return transformSrt('extend', {}, changed => changed
+            ? `Đã kéo dài ${changed} câu đọc quá nhanh vào khoảng lặng phía sau. Bấm “Lưu SRT” để ghi xuống đĩa.`
+            : 'Không có câu nào cần kéo dài, hoặc không còn khoảng lặng để kéo.');
+    }
+    function shiftAllSrtCues() {
+        const offset = Number($('editor-srt-shift-ms')?.value);
+        if (!Number.isInteger(offset) || offset === 0) {
+            setSrtStatus('Nhập số mili-giây khác 0 để dời (số âm là dời sớm hơn).', 'error', current);
+            return undefined;
+        }
+        return transformSrt('shift', {offset_ms: offset}, changed =>
+            `Đã dời ${changed} câu ${offset > 0 ? 'trễ' : 'sớm'} ${Math.abs(offset)} ms. Bấm “Lưu SRT” để ghi xuống đĩa.`);
+    }
+    async function exportSrt(format) {
+        const record = current;
+        if (!record || !record.srtCues?.length || record.srtSaving) return;
+        if (record.srtDirty) { setSrtStatus('Hãy bấm “Lưu SRT” trước khi xuất, vì bản xuất lấy từ file đã lưu.', 'error', record); return; }
+        try {
+            const data = await request(`/api/editor/projects/${encodeURIComponent(record.jobId)}/srt/export`, {
+                method: 'POST', body: JSON.stringify({format}),
+            });
+            setSrtStatus(`Đã xuất ${data.cues} câu: ${data.path}`, '', record);
+        } catch (error) {
+            setSrtStatus(error.message, 'error', record);
         }
     }
     async function restoreSrtBackup() {
@@ -1688,6 +1791,11 @@
         $('editor-srt-restore-btn')?.addEventListener('click', restoreSrtBackup);
         $('editor-srt-replace-all-btn')?.addEventListener('click', replaceAllInSrt);
         $('editor-srt-apply-glossary-btn')?.addEventListener('click', applyGlossaryToSrt);
+        $('editor-srt-check-btn')?.addEventListener('click', checkSrtReadability);
+        $('editor-srt-extend-btn')?.addEventListener('click', extendFastSrtCues);
+        $('editor-srt-shift-btn')?.addEventListener('click', shiftAllSrtCues);
+        $('editor-srt-export-vtt-btn')?.addEventListener('click', () => exportSrt('vtt'));
+        $('editor-srt-export-bilingual-btn')?.addEventListener('click', () => exportSrt('bilingual'));
         $('editor-srt-search')?.addEventListener('input', event => {
             if (!current) return;
             current.srtSearch = event.target.value || '';

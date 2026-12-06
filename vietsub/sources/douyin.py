@@ -574,6 +574,147 @@ class CaptureResult:
     captcha_seen: bool = False
 
 
+class _PageCapture:
+    """The state of one capture: what the page delivered and how long to keep waiting."""
+
+    def __init__(self, page, aweme_id, *, is_cancelled, on_captcha, allow_captcha_wait, load_timeout,
+                 captcha_timeout, clock):
+        self.page, self.aweme_id = page, aweme_id
+        self.is_cancelled, self.on_captcha, self.allow_captcha_wait = is_cancelled, on_captcha, allow_captcha_wait
+        self.load_timeout, self.captcha_timeout, self.clock = load_timeout, captcha_timeout, clock
+        self.result = CaptureResult()
+        self.detail_responses = []
+        self.captcha_active = False
+        self.login_seen_at = None
+        self.deadline = 0.0
+        self.next_ssr_check = 0.0
+        self.reloaded_after_captcha = False
+
+    def on_response(self, response):
+        try:
+            response_url = response.url
+        except Exception:
+            return
+        if DETAIL_API_MARKER in response_url:
+            self.detail_responses.append(response)
+
+    def find_detail(self):
+        """Look for the video's data in the API responses seen so far, then in the page's own data."""
+        result = self.result
+        while self.detail_responses:
+            response = self.detail_responses.pop(0)
+            try:
+                payload = response.json()
+            except Exception:
+                continue
+            detail = find_aweme_detail(payload, self.aweme_id)
+            if detail:
+                result.detail = detail
+                break
+        if result.detail is None and self.clock() >= self.next_ssr_check:
+            self.next_ssr_check = self.clock() + 2
+            try:
+                detail = find_aweme_detail(parse_render_data(self.page.evaluate(RENDER_DATA_SCRIPT)), self.aweme_id)
+            except Exception:
+                detail = None
+            if detail:
+                result.detail = detail
+        return result.detail is not None
+
+    def captcha_shown(self):
+        self.result.captcha_seen = True
+        if not self.allow_captcha_wait:
+            raise SourceError("Douyin yêu cầu kéo captcha; bỏ qua lượt tải chạy ngầm.")
+        if not self.captcha_active:
+            self.captcha_active = True
+            self.deadline = self.clock() + self.captcha_timeout
+            if self.on_captcha:
+                self.on_captcha(True, self.page)
+
+    def captcha_cleared(self):
+        self.captcha_active = False
+        if self.on_captcha:
+            self.on_captcha(False, self.page)
+        self.deadline = max(self.deadline, self.clock() + 20)
+        if not self.reloaded_after_captcha:
+            # The page usually reloads itself after the captcha; reload once if not.
+            self.reloaded_after_captcha = True
+            try:
+                self.page.reload(wait_until="domcontentloaded", timeout=int(self.load_timeout * 1000))
+            except Exception:
+                pass
+
+    def check_still_on_video(self, probe):
+        """Stop at once when the page left the video or keeps showing the login popup."""
+        try:
+            current_url = str(getattr(self.page, "url", "") or "")
+        except Exception:
+            current_url = ""
+        if not page_shows_video(current_url, self.aweme_id):
+            raise LoginRequiredError("redirect")
+        if is_login_probe(probe):
+            self.login_seen_at = self.clock() if self.login_seen_at is None else self.login_seen_at
+            if self.clock() - self.login_seen_at >= LOGIN_GRACE_SECONDS:
+                raise LoginRequiredError("login")
+        else:
+            self.login_seen_at = None
+
+    def poll(self, poll_interval_ms):
+        """Wait until the data arrives or the deadline passes; a captcha extends the deadline."""
+        while True:
+            if self.is_cancelled():
+                raise DownloadCancelledError("Đã huỷ tải video Douyin.")
+            if self.find_detail():
+                break
+            try:
+                probe = self.page.evaluate(CAPTCHA_PROBE_SCRIPT)
+            except Exception:
+                probe = None
+            if is_captcha_probe(probe):
+                self.captcha_shown()
+            else:
+                if self.captcha_active:
+                    self.captcha_cleared()
+                self.check_still_on_video(probe)
+            if self.clock() >= self.deadline:
+                break
+            self.page.wait_for_timeout(poll_interval_ms)
+
+    def read_page_fallbacks(self):
+        """The <video> URLs of the page (when no data came), its user agent and its title."""
+        result, page = self.result, self.page
+        if result.detail is None:
+            try:
+                result.dom_urls = [
+                    url for url in (normalize_media_url(item) for item in page.evaluate(DOM_VIDEO_SCRIPT) or [])
+                    if url
+                ]
+            except Exception:
+                result.dom_urls = []
+        try:
+            result.user_agent = str(page.evaluate("() => navigator.userAgent") or "")
+        except Exception:
+            result.user_agent = ""
+        try:
+            result.page_title = str(page.title() or "")
+        except Exception:
+            result.page_title = ""
+
+    def require_data(self):
+        result = self.result
+        if result.detail is not None or result.dom_urls:
+            return
+        if result.captcha_seen:
+            raise SourceError(
+                f"Hết {int(self.captcha_timeout // 60)} phút chờ giải captcha Douyin; hãy kéo captcha trong "
+                "trình duyệt của app rồi chạy lại."
+            )
+        raise SourceError(
+            "Không đọc được dữ liệu video từ trang Douyin. Video có thể ở chế độ riêng tư, bị giới hạn "
+            "vùng, hoặc Douyin vừa đổi giao diện."
+        )
+
+
 def capture_video_from_page(
     context,
     aweme_id,
@@ -600,19 +741,10 @@ def capture_video_from_page(
     """
     target_url = url or jingxuan_url(aweme_id)
     page = reuse_page(context, target_url)
-    detail_responses = []
-
-    def on_response(response):
-        try:
-            response_url = response.url
-        except Exception:
-            return
-        if DETAIL_API_MARKER in response_url:
-            detail_responses.append(response)
-
-    result = CaptureResult()
-    captcha_active = False
-    login_seen_at = None
+    capture = _PageCapture(page, aweme_id, is_cancelled=is_cancelled, on_captcha=on_captcha,
+                           allow_captcha_wait=allow_captcha_wait, load_timeout=load_timeout,
+                           captcha_timeout=captcha_timeout, clock=clock)
+    on_response = capture.on_response
     try:
         try:
             page.add_init_script(MUTE_MEDIA_SCRIPT)
@@ -624,102 +756,13 @@ def capture_video_from_page(
         except Exception:
             # A slow page still delivers the API response; keep polling until the deadline.
             pass
-        deadline = clock() + load_timeout
-        next_ssr_check = 0.0
-        reloaded_after_captcha = False
-        while True:
-            if is_cancelled():
-                raise DownloadCancelledError("Đã huỷ tải video Douyin.")
-            while detail_responses:
-                response = detail_responses.pop(0)
-                try:
-                    payload = response.json()
-                except Exception:
-                    continue
-                detail = find_aweme_detail(payload, aweme_id)
-                if detail:
-                    result.detail = detail
-                    break
-            if result.detail is None and clock() >= next_ssr_check:
-                next_ssr_check = clock() + 2
-                try:
-                    detail = find_aweme_detail(parse_render_data(page.evaluate(RENDER_DATA_SCRIPT)), aweme_id)
-                except Exception:
-                    detail = None
-                if detail:
-                    result.detail = detail
-            if result.detail is not None:
-                break
-            try:
-                probe = page.evaluate(CAPTCHA_PROBE_SCRIPT)
-            except Exception:
-                probe = None
-            if is_captcha_probe(probe):
-                result.captcha_seen = True
-                if not allow_captcha_wait:
-                    raise SourceError("Douyin yêu cầu kéo captcha; bỏ qua lượt tải chạy ngầm.")
-                if not captcha_active:
-                    captcha_active = True
-                    deadline = clock() + captcha_timeout
-                    if on_captcha:
-                        on_captcha(True, page)
-            else:
-                if captcha_active:
-                    captcha_active = False
-                    if on_captcha:
-                        on_captcha(False, page)
-                    deadline = max(deadline, clock() + 20)
-                    if not reloaded_after_captcha:
-                        # The page usually reloads itself after the captcha; reload once if not.
-                        reloaded_after_captcha = True
-                        try:
-                            page.reload(wait_until="domcontentloaded", timeout=int(load_timeout * 1000))
-                        except Exception:
-                            pass
-                try:
-                    current_url = str(getattr(page, "url", "") or "")
-                except Exception:
-                    current_url = ""
-                if not page_shows_video(current_url, aweme_id):
-                    raise LoginRequiredError("redirect")
-                if is_login_probe(probe):
-                    login_seen_at = clock() if login_seen_at is None else login_seen_at
-                    if clock() - login_seen_at >= LOGIN_GRACE_SECONDS:
-                        raise LoginRequiredError("login")
-                else:
-                    login_seen_at = None
-            if clock() >= deadline:
-                break
-            page.wait_for_timeout(poll_interval_ms)
-        if result.detail is None:
-            try:
-                result.dom_urls = [
-                    url for url in (normalize_media_url(item) for item in page.evaluate(DOM_VIDEO_SCRIPT) or [])
-                    if url
-                ]
-            except Exception:
-                result.dom_urls = []
-        try:
-            result.user_agent = str(page.evaluate("() => navigator.userAgent") or "")
-        except Exception:
-            result.user_agent = ""
-        try:
-            result.page_title = str(page.title() or "")
-        except Exception:
-            result.page_title = ""
-        if result.detail is None and not result.dom_urls:
-            if result.captcha_seen:
-                raise SourceError(
-                    f"Hết {int(captcha_timeout // 60)} phút chờ giải captcha Douyin; hãy kéo captcha trong "
-                    "trình duyệt của app rồi chạy lại."
-                )
-            raise SourceError(
-                "Không đọc được dữ liệu video từ trang Douyin. Video có thể ở chế độ riêng tư, bị giới hạn "
-                "vùng, hoặc Douyin vừa đổi giao diện."
-            )
-        return result
+        capture.deadline = clock() + load_timeout
+        capture.poll(poll_interval_ms)
+        capture.read_page_fallbacks()
+        capture.require_data()
+        return capture.result
     finally:
-        if captcha_active and on_captcha:
+        if capture.captcha_active and on_captcha:
             # Clear the "drag the captcha" prompt even when the capture failed or was cancelled.
             try:
                 on_captcha(False, page)

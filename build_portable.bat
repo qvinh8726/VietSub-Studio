@@ -10,7 +10,8 @@ python -m pip install -r requirements-build.txt
 if errorlevel 1 goto :error
 
 echo Building portable VietSub Studio...
-python -m PyInstaller --noconfirm --clean --distpath dist_portable --workpath build_portable "VietSub Studio Portable.spec"
+set VIETSUB_BUILD_LAYOUT=onefile
+python -m PyInstaller --noconfirm --clean --distpath dist_portable --workpath build_portable "VietSub Studio.spec"
 if errorlevel 1 goto :error
 
 echo Packaging release assets in the updater format...

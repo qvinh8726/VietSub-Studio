@@ -359,7 +359,7 @@ class WaveA2RealDomPlaywrightTests(unittest.TestCase):
                     })();"""
                 )
                 page.route("**/api/**", route_api)
-                page.goto(url, wait_until="networkidle")
+                page.goto(url, wait_until="load"); page.wait_for_selector("html[data-app-ready='1']", state="attached")
                 page.wait_for_function(
                     "() => typeof VietSubWorkbench !== 'undefined' && typeof VietSubEditor !== 'undefined' && typeof VietSubUploader !== 'undefined'"
                 )

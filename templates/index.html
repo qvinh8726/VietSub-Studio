@@ -224,6 +224,11 @@
                         </div>
                         <div id="queue-bulk-status" class="batch-import-status" role="status" aria-live="polite"></div>
                     </div>
+                    <nav id="queue-pager" class="queue-pager" aria-label="Trang của hàng đợi" hidden>
+                        <button id="queue-page-prev" class="btn-ghost" type="button" disabled>‹ Trang trước</button>
+                        <span id="queue-page-label" class="queue-page-label" role="status" aria-live="polite">Trang 1/1</span>
+                        <button id="queue-page-next" class="btn-ghost" type="button" disabled>Trang sau ›</button>
+                    </nav>
                     <div id="queue-list" class="queue-list" role="feed" aria-live="polite" aria-busy="false">
                         <div class="queue-empty"><span class="queue-empty-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="5" y="4" width="14" height="16" rx="2"/><path d="M9 9h6m-6 4h6m-6 4h3"/></svg></span><strong>Hàng đợi đang trống</strong><span>Chuẩn bị preview đầu tiên để bắt đầu.</span></div>
                     </div>
@@ -260,7 +265,7 @@
 </div>
 <div class="editor-srt-toolbar">
 <div class="editor-srt-find-row"><input aria-label="Tìm trong phụ đề SRT" class="text-input" id="editor-srt-search" placeholder="Tìm kiếm phụ đề…" type="search"/><input aria-label="Thay thế bằng" class="text-input" id="editor-srt-replace" placeholder="Thay thế bằng…" type="text"/><button class="btn-ghost" disabled id="editor-srt-replace-all-btn" type="button">Thay tất cả</button></div>
-<div class="editor-srt-glossary-row"><select aria-label="Chọn bộ từ điển áp dụng cho SRT" class="select-input" id="editor-srt-glossary-select"><option value="default">Mặc định</option></select><button class="btn-ghost" disabled id="editor-srt-apply-glossary-btn" type="button">Áp dụng Từ điển</button></div>
+<div class="editor-srt-glossary-row"><select aria-label="Chọn bộ từ điển áp dụng cho SRT" class="select-input" id="editor-srt-glossary-select"><option value="default">Mặc định</option></select><button class="btn-ghost" disabled id="editor-srt-apply-glossary-btn" type="button">Áp dụng Từ điển</button><details class="editor-srt-tools" id="editor-srt-tools"><summary title="Kiểm tra dễ đọc, dời mốc thời gian, xuất sang định dạng khác">Công cụ</summary><div aria-label="Công cụ phụ đề" class="editor-srt-tools-menu" role="group"><button class="btn-ghost" disabled id="editor-srt-check-btn" title="Tìm câu đọc quá nhanh, dòng quá dài hoặc hiện quá ngắn" type="button">Kiểm tra dễ đọc</button><button class="btn-ghost" disabled id="editor-srt-extend-btn" title="Kéo dài câu đọc quá nhanh vào khoảng lặng trước câu sau" type="button">Giãn câu quá nhanh</button><input aria-label="Dời toàn bộ mốc thời gian, tính bằng mili-giây (số âm là sớm hơn)" class="text-input" id="editor-srt-shift-ms" placeholder="± ms" step="50" type="number"/><button class="btn-ghost" disabled id="editor-srt-shift-btn" type="button">Dời tất cả</button><button class="btn-ghost" disabled id="editor-srt-export-vtt-btn" title="Ghi file .vtt cạnh file SRT trong thư mục dự án" type="button">Xuất WebVTT</button><button class="btn-ghost" disabled id="editor-srt-export-bilingual-btn" title="Ghi file SRT gồm cả bản dịch và câu gốc" type="button">Xuất song ngữ</button></div></details></div>
 </div>
 <p aria-live="polite" class="field-help editor-srt-status" id="editor-srt-status" role="status"></p>
 <div aria-label="Danh sách câu phụ đề SRT" class="editor-srt-list" id="editor-srt-list" role="list"></div>
@@ -564,6 +569,20 @@
                         <small>Định dạng Netscape, dùng cho các nguồn tải bằng yt-dlp. Khi có file này, yt-dlp dùng nó thay cho cookie xuất tạm từ trình duyệt riêng của app.</small>
                     </div>
                     <div class="setting-field">
+                        <span class="setting-group-label">Cập nhật ứng dụng</span>
+                        <label class="toggle-setting" for="setting-check-updates">
+                            <input id="setting-check-updates" type="checkbox" checked>
+                            <span><strong>Tự kiểm tra bản mới khi mở app</strong><small>Mỗi lần mở, app hỏi GitHub xem có bản mới không. Tắt đi thì app không kết nối GitHub cho tới khi bạn bấm nút bên dưới.</small></span>
+                        </label>
+                        <button id="check-update-btn" class="btn-secondary" type="button">Kiểm tra bản mới ngay</button>
+                        <small id="check-update-help" aria-live="polite"></small>
+                    </div>
+                    <div class="setting-field">
+                        <span class="setting-group-label">Hỗ trợ khi gặp lỗi</span>
+                        <button id="export-diagnostics-btn" class="btn-secondary" type="button">Xuất gói chẩn đoán</button>
+                        <small id="export-diagnostics-help" aria-live="polite">Tạo một file ZIP gồm phiên bản app và công cụ, thiết lập không nhạy cảm và phần cuối nhật ký (đã che API key, cookie, token). Không gồm video, phụ đề hay cookie. Nhật ký có thể nhắc tên video và link bạn đã xử lý, nên hãy xem qua trước khi gửi cho người khác.</small>
+                    </div>
+                    <div class="setting-field">
                         <span class="setting-group-label">Shortcut mở nhanh</span>
                         <button id="create-shortcut-btn" class="btn-secondary" type="button">Tạo shortcut ngoài Desktop</button>
                         <small id="shortcut-help">Bản EXE sẽ tự tạo shortcut ở lần mở đầu tiên; có thể bấm đây để tạo lại.</small>
@@ -636,6 +655,11 @@
                             <select id="setting-glossary-select" class="select-input" aria-label="Chọn bộ từ điển đang hoạt động"><option value="default">Mặc định</option></select>
                             <button id="setting-glossary-new-btn" class="btn-ghost" type="button">+ Bộ mới</button>
                             <button id="setting-glossary-delete-btn" class="btn-ghost" type="button" disabled>Xoá bộ</button>
+                        </div>
+                        <div class="glossary-transfer-row">
+                            <button id="setting-glossary-export-btn" class="btn-ghost" type="button" title="Ghi mọi bộ từ điển có nội dung vào một file JSON để chép sang máy khác">Xuất ra file</button>
+                            <button id="setting-glossary-import-btn" class="btn-ghost" type="button" title="Thêm các bộ từ điển trong file đã xuất; bộ đang có không bị thay đổi">Nhập từ file…</button>
+                            <input id="setting-glossary-import-file" type="file" accept="application/json,.json" hidden>
                         </div>
                         <label class="glossary-sublabel" for="setting-glossary-name">Tên bộ từ điển<input id="setting-glossary-name" class="text-input" maxlength="80" placeholder="Ví dụ: Tiên Hiệp, Game, Mặc định"></label>
                         <label class="glossary-sublabel" for="setting-glossary-style">Ghi chú văn phong / xưng hô<textarea id="setting-glossary-style" class="glossary-style-input" rows="2" maxlength="600" placeholder="Ví dụ: xưng hô ta–ngươi, giữ nguyên tên chiêu thức Hán-Việt"></textarea></label>
@@ -724,6 +748,7 @@
 
     <meta name="api-token" content="{{ api_token }}">
     <meta name="app-version" content="{{ app_version }}">
+    <script src="/static/api-token.js" defer></script>
     <script src="/static/sakuga-vfx.js" defer></script>
     <script src="/static/workbench.js" defer></script>
     <script src="/static/editor.js" defer></script>

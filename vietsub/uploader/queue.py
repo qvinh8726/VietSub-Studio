@@ -8,14 +8,20 @@ import os
 from pathlib import Path
 import re
 import shutil
+import sqlite3
 import tempfile
 from threading import Event, RLock, Thread
 import time
 import uuid
 
 from vietsub import manifest, redaction, storage
+from vietsub.core import fsio, jobstore
 
 MAX_QUEUE_BYTES = 8 * 1024 * 1024
+#: The kind of the upload jobs in the job store, and the meta key with the SHA-256 of the
+#: last upload_queue.json that was imported.
+STORE_KIND = 'upload'
+LEGACY_MARKER = 'upload.legacy_queue_sha256'
 TERMINAL = {'success', 'error', 'needs_verification', 'cancelled', 'uncertain'}
 ACTIVE = {'queued', 'scheduled', 'running', 'awaiting_user_submit'}
 UPLOAD_MODES = {'auto', 'assisted'}
@@ -55,35 +61,43 @@ def schedule_time(value, now=None):
 
 
 def atomic_json(path,value):
-    path=Path(path); manifest._safe_path(str(path)); path.parent.mkdir(parents=True,exist_ok=True)
-    temporary=path.with_name(path.name+'.'+uuid.uuid4().hex+'.tmp')
-    try:
-        with temporary.open('x',encoding='utf-8') as stream:
-            json.dump(value,stream,ensure_ascii=False,indent=2,allow_nan=False);stream.flush();os.fsync(stream.fileno())
-        manifest._safe_path(str(path));os.replace(temporary,path)
-    finally:
-        if temporary.exists():temporary.unlink()
+    path=Path(path)
+    # newline=None keeps the platform line endings of the previous text-mode writer.
+    fsio.write_json_atomic(path,value,newline=None,prefix=path.name+'.',guard=manifest._safe_path)
 
 
 class UploadQueue:
-    def __init__(self,path,executor,*,on_finish=None,clock=time.time):
+    """The queue of one uploader root, saved in the job store (kind "upload").
+
+    ``path`` is where v2.1 kept the queue as JSON: such a file is imported once and kept
+    as a backup. ``store_path`` is the job database; by default it sits beside ``path``.
+    The database is opened for each load or save and closed again, so the queue never
+    holds a file handle between operations.
+    """
+
+    def __init__(self,path,executor,*,on_finish=None,clock=time.time,store_path=None):
         self.path=Path(path); self.executor=executor; self.on_finish=on_finish; self.clock=clock
         self.lock=RLock(); self.wake=Event();self.stop=Event();self.worker=None;self.events={};self.confirm_events={}
         self._last_persist_at=0.0
+        self.store_path=Path(store_path) if store_path is not None else self.path.with_suffix('.sqlite3')
         self.jobs=[];self._load();self._cleanup_orphan_snapshots()
 
-    def _load(self):
-        manifest._safe_path(str(self.path))
-        if not self.path.exists():return
+    def _read_legacy_file(self):
+        """(raw bytes, jobs) of the v2.1 JSON queue; a file that cannot be trusted raises and stays as it is."""
         if self.path.stat().st_size>8*1024*1024:raise ValueError('Upload queue quá lớn; giữ nguyên để khôi phục.')
-        try: value=json.loads(self.path.read_text(encoding='utf-8-sig'))
+        raw=self.path.read_bytes()
+        try: value=json.loads(raw.decode('utf-8-sig'))
         except (ValueError,UnicodeError,RecursionError):raise ValueError('Upload queue JSON hỏng; không ghi đè.') from None
         if not isinstance(value,dict) or type(value.get('version')) is not int or value['version']!=1 or not isinstance(value.get('jobs'),list):
             raise ValueError('Upload queue schema không hỗ trợ; không ghi đè.')
-        if len(value['jobs'])>500:raise ValueError('Upload queue vượt500 bản ghi.')
+        return raw,value['jobs']
+
+    @staticmethod
+    def _checked(jobs):
+        """Records that pass the checks every saved queue must pass, with defaults for newer fields."""
+        if len(jobs)>500:raise ValueError('Upload queue vượt500 bản ghi.')
         seen=set()
-        interrupted=False
-        for job in value['jobs']:
+        for job in jobs:
             if (not isinstance(job,dict) or not isinstance(job.get('id'),str) or not re.fullmatch('[0-9a-f]{32}',job['id'])
                     or job['id'] in seen or job.get('status') not in TERMINAL|ACTIVE):
                 raise ValueError('Upload queue record không hợp lệ; giữ nguyên dữ liệu.')
@@ -99,19 +113,56 @@ class UploadQueue:
             job.setdefault('failed_step','')
             job.setdefault('trace_path','')
             job.setdefault('awaiting_deadline',None)
-            if job['status'] in {'running','awaiting_user_submit'}:
-                interrupted=True
-                was_awaiting=job['status']=='awaiting_user_submit'
-                uncertain=bool(job.get('commit_attempted') or was_awaiting)
-                job.update(
-                    status='uncertain' if uncertain else 'error',
-                    phase='interrupted',
-                    commit_attempted=uncertain,
-                    awaiting_deadline=None,
-                    error='App đã đóng khi đang chờ bấm Đăng thủ công. Kiểm tra nền tảng trước khi thử lại; không tự đăng lại.'
-                    if was_awaiting else 'App đã đóng khi upload. Kiểm tra nền tảng trước khi thử lại; không tự đăng lại.',
-                )
-            self.jobs.append(job)
+        return jobs
+
+    @staticmethod
+    def _records(jobs):
+        """Jobs as (id, status, payload, creation time) for the job store."""
+        for job in jobs:
+            created=job.get('created_at')
+            yield job['id'],job['status'],job,created if type(created) in (int,float) and math.isfinite(created) else None
+
+    def _import_legacy_file(self,store):
+        """Move a v2.1 upload_queue.json into the store once, then keep it under another name."""
+        if not self.path.exists():return
+        raw,legacy=self._read_legacy_file()
+        digest=hashlib.sha256(raw).hexdigest()
+        if store.get_meta(LEGACY_MARKER)!=digest:
+            stored=store.list_jobs(STORE_KIND,by_insertion=True)
+            merged=jobstore.merge_legacy_jobs(stored,self._records(self._checked(legacy)))
+            if len(merged)>500:raise ValueError('Upload queue vượt500 bản ghi.')
+            store.replace_jobs(STORE_KIND,merged,meta={LEGACY_MARKER:digest})
+        backup=self.path.with_name(self.path.name+'.migrated')
+        if backup.exists():
+            backup=self.path.with_name(f'{self.path.name}.migrated-{int(time.time())}-{uuid.uuid4().hex[:8]}')
+        try:os.replace(self.path,backup)
+        except OSError:pass  # the marker stored with the jobs keeps this file from being imported again
+
+    @staticmethod
+    def _mark_interrupted(job):
+        """A job that was running when the app closed is never run again on its own."""
+        was_awaiting=job['status']=='awaiting_user_submit'
+        uncertain=bool(job.get('commit_attempted') or was_awaiting)
+        job.update(
+            status='uncertain' if uncertain else 'error',
+            phase='interrupted',
+            commit_attempted=uncertain,
+            awaiting_deadline=None,
+            error='App đã đóng khi đang chờ bấm Đăng thủ công. Kiểm tra nền tảng trước khi thử lại; không tự đăng lại.'
+            if was_awaiting else 'App đã đóng khi upload. Kiểm tra nền tảng trước khi thử lại; không tự đăng lại.',
+        )
+
+    def _load(self):
+        manifest._safe_path(str(self.path));manifest._safe_path(str(self.store_path))
+        try:store=jobstore.JobStore(self.store_path)
+        except (sqlite3.Error,RuntimeError) as error:
+            raise RuntimeError(f'Không mở được kho tác vụ Publish Hub ({self.store_path.name}): {error}') from None
+        with store:
+            self._import_legacy_file(store)
+            jobs=self._checked([record.payload for record in store.list_jobs(STORE_KIND,by_insertion=True)])
+        interrupted=[job for job in jobs if job['status'] in {'running','awaiting_user_submit'}]
+        for job in interrupted:self._mark_interrupted(job)
+        self.jobs=jobs
         self.events={job['id']:Event() for job in self.jobs}
         self.confirm_events={job['id']:Event() for job in self.jobs}
         if interrupted:
@@ -142,18 +193,17 @@ class UploadQueue:
                 pass
 
     def _persist(self,jobs):
+        """Save the whole queue in one transaction; only records that changed are written."""
         payload={'version':1,'jobs':jobs}
         raw=json.dumps(payload,ensure_ascii=False,indent=2,allow_nan=False).encode('utf-8')
         if len(raw) > MAX_QUEUE_BYTES:
             raise ValueError('Upload queue vượt giới hạn8MiB; không nhận thêm dữ liệu để giữ khả năng mở lại.')
-        manifest._safe_path(str(self.path)); self.path.parent.mkdir(parents=True,exist_ok=True)
-        temporary=self.path.with_name(self.path.name+'.'+uuid.uuid4().hex+'.tmp')
         try:
-            with temporary.open('xb') as stream:
-                stream.write(raw);stream.flush();os.fsync(stream.fileno())
-            manifest._safe_path(str(self.path));os.replace(temporary,self.path)
-        finally:
-            if temporary.exists():temporary.unlink()
+            with jobstore.JobStore(self.store_path) as store:
+                store.replace_jobs(STORE_KIND,self._records(jobs))
+        except (sqlite3.Error,RuntimeError) as error:
+            # Callers treat a failed save like a failed file write: nothing may be published after it.
+            raise OSError(f'Không ghi được kho tác vụ Publish Hub: {error}') from error
         self._last_persist_at=time.monotonic()
 
     def _remove_job_artifacts(self, job_ids):
