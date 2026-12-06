@@ -124,6 +124,25 @@ def stop(process, executable):
         return False
 
 
+def describe_failure(process, config, debug_port):
+    """Print what the app did when its page could not be reached, before the folder is removed."""
+    print(f"--- diagnostics: app exit code so far: {process.poll()}", flush=True)
+    with socket.socket() as probe:
+        probe.settimeout(1)
+        print(f"--- diagnostics: DevTools port {debug_port} accepts connections: "
+              f"{probe.connect_ex(('127.0.0.1', debug_port)) == 0}")
+    tasklist = Path(os.environ.get("SystemRoot", "C:/Windows")) / "System32" / "tasklist.exe"
+    running = subprocess.run([str(tasklist), "/FO", "CSV", "/NH"], capture_output=True, text=True, check=False).stdout
+    for name in ("VietSub Studio.exe", "msedgewebview2.exe", "msedge.exe", "chrome.exe"):
+        print(f"--- diagnostics: {name} processes: {running.count(chr(34) + name + chr(34))}")
+    print(f"--- diagnostics: config folder: {sorted(path.name for path in config.iterdir())}")
+    log = config / "vietsub-studio.log"
+    if log.is_file():
+        print("--- diagnostics: last lines of the app log")
+        for line in log.read_text(encoding="utf-8", errors="replace").splitlines()[-40:]:
+            print("    " + line.encode("ascii", "backslashreplace").decode("ascii"))
+
+
 def inspect_page(debug_port, timeout):
     """The state of the app's page inside WebView2, read over the DevTools protocol."""
     from playwright.sync_api import sync_playwright
@@ -207,9 +226,13 @@ def main(argv=None):
         environment = {**os.environ, "VIETSUB_STUDIO_CONFIG_DIR": str(config),
                        "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS": f"--remote-debugging-port={debug_port}"}
         process = subprocess.Popen([str(executable)], env=environment)
+        from playwright.sync_api import Error as PlaywrightError
         try:
             url, state = inspect_page(debug_port, arguments.timeout)
             results = check(url, state)
+        except (RuntimeError, OSError, PlaywrightError) as error:
+            results = [("the window loaded and its page could be inspected", False, f"{type(error).__name__}: {error}")]
+            describe_failure(process, config, debug_port)
         finally:
             exited = stop(process, executable)
         results.append(("closing the window ends the process", exited, f"exit code {process.returncode}"))

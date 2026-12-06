@@ -395,7 +395,7 @@ Chưa làm, hoặc chưa kiểm được:
 1. `ResourceLocks` chưa thay các lock cũ (phần cuối của Task 9).
 2. Ba hàm `run` hạng F của `tools/workbench_qa.py`, `phase1_qa.py`, `system_qa.py` chưa tách; cổng độ phức tạp chỉ phủ `app.py`, `automate.py`, `vietsub/`.
 3. Fixture cho lượt dịch thành công chưa ghi (cần API key thật; công cụ ghi nhận key qua `VIETSUB_RECORD_API_KEY`). Trang NotebookLM chưa ghi được (cần đăng nhập Google); luồng Gemini chỉ có test với trang giả lập.
-4. Bài kiểm cửa sổ WebView2 mới chạy trên máy này; trên runner của GitHub nó là một bước của job `package-smoke`, kết quả xem ở CI của PR #29.
+4. Bài kiểm cửa sổ WebView2 đạt 15/15 trên máy này nhưng **chưa chạy được trên runner của GitHub** (`windows-2025`): WebView2 không mở cổng DevTools trong 120 giây, nguyên nhân chưa rõ. Trong job `package-smoke` bước này đang ở chế độ không chặn (`continue-on-error`) và in chẩn đoán (mã thoát của app, tiến trình, log của app) để tìm nguyên nhân.
 5. **FFmpeg 9 chưa được hỗ trợ ở phần TTS** (lỗi có sẵn, lộ ra khi job `unit-tests` bắt đầu cài FFmpeg): `vietsub/editor/tts_pipeline.py` dùng `-filter_complex_script`, tuỳ chọn đã bị gỡ ở FFmpeg 9. Với FFmpeg 9.1.0 của Chocolatey, 13 test của `test_tts_parallel` và `test_tts_pitch_scope` lỗi (FFmpeg thoát với "Option not found") và 1 test phổ tần không đạt. CI ghim FFmpeg 8.1.2 cho cả `unit-tests` và `desktop-ui`. Việc cần làm ngoài Giai đoạn 2: chuyển sang `-/filter_complex` (có từ FFmpeg 7) và chạy lại các test đó trên FFmpeg 9.
 6. Chưa soi bằng mắt video NVENC `-cq 23`; kết luận dựa trên SSIM, PSNR và VMAF.
 
