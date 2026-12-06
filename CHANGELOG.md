@@ -4,6 +4,16 @@ All notable changes to VietSub Studio are documented here.
 
 ## [Unreleased]
 
+### Hàng đợi
+
+- Hàng đợi VietSub và hàng đợi Publish Hub nay lưu trong `jobs.sqlite3` thay cho hai file JSON. Lần mở đầu tiên, `workflow_queue.json` và `upload_queue.json` được nhập tự động rồi giữ lại dưới tên `*.migrated`; không job nào bị mất.
+- Hàng đợi hiện theo trang 50 job. Job đang chạy có thanh tiến độ thật và thời gian còn lại ước tính ("còn khoảng 3 phút").
+- Giao diện nhận thay đổi qua luồng sự kiện `/api/events` thay vì hỏi máy chủ mỗi giây; mất luồng thì tự quay về cách cũ rồi nối lại.
+
+### Sửa lỗi
+
+- Bản EXE chạy với `VIETSUB_STUDIO_CONFIG_DIR` (bản chạy thử, bản đặt cạnh nhau) không còn tự tạo shortcut ngoài Desktop, vốn ghi đè shortcut đang có.
+
 ### Từ điển
 
 - Thiết lập → Dịch thuật & Từ điển có hai nút "Xuất ra file" và "Nhập từ file…" để chép các bộ từ điển sang máy khác. Nhập chỉ thêm bộ mới (tên trùng được đánh số), không bao giờ sửa bộ đang có; file sai thì không có gì được lưu.
@@ -72,7 +82,7 @@ All notable changes to VietSub Studio are documented here.
 
 - **Render khung dọc:** nền mờ của chế độ reframe 9:16 được tính trên bản thu nhỏ (1/4 hoặc 1/2 tuỳ độ mờ) rồi phóng lại đúng canvas, thay cho boxblur ở độ phân giải đầy đủ. Đo trên clip tổng hợp: nhanh hơn 2,1–2,8 lần, SSIM từ 0,992 trở lên so với kết quả cũ.
 - **Luồng filter khi render:** lệnh render video không còn ép `-filter_complex_threads 1`. Đầu ra filter trùng khớp từng bit với trước đây; thời gian render giảm 1,4–1,9 lần tuỳ kịch bản trên máy đo. Pipeline ghép audio TTS giữ nguyên cờ vì đo không thấy lợi.
-- **NVENC:** lệnh dò encoder dùng khung 256×256 thay cho 128×128, vốn bị GPU NVIDIA đời mới từ chối nên chế độ Tự động lặng lẽ rơi về CPU. Ô tiến độ Auto Edit hiện rõ đang mã hoá bằng `GPU NVENC` hay `CPU x264`. Mức chất lượng NVENC đổi từ `-cq 23` sang `-cq 28` để dung lượng file tương đương `libx264 -crf 20` ở cùng SSIM.
+- **NVENC:** lệnh dò encoder dùng khung 256×256 thay cho 128×128, vốn bị GPU NVIDIA đời mới từ chối nên chế độ Tự động lặng lẽ rơi về CPU. Ô tiến độ Auto Edit hiện rõ đang mã hoá bằng `GPU NVENC` hay `CPU x264`. Mức chất lượng NVENC giữ `-cq 23` như v2.1.0: đo trên footage thật, `-cq 28` cho SSIM thấp hơn `libx264 -crf 20`.
 
 ## [2.1.0] - 2026-11-25
 

@@ -3,4 +3,5 @@ ruff==0.17.6
 bandit==1.9.4
 pip-audit==2.10.1
 pyright==1.1.409
+radon==6.0.1
 -r requirements-test.txt

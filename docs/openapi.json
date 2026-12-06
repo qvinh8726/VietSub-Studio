@@ -3,7 +3,7 @@
   "info": {
     "title": "VietSub Studio local API",
     "version": "2.1.0",
-    "description": "Local control plane of the VietSub Studio desktop app. It listens on loopback only. Every request needs the per-launch token in the X-VietSub-Token header; requests that change state must send a JSON body. Request and response bodies are not described here."
+    "description": "Local control plane of the VietSub Studio desktop app. It listens on loopback only. Every request needs the per-launch token in the X-VietSub-Token header; requests that change state must send a JSON body. Request bodies are described where a route declares their shape; response bodies are not described here."
   },
   "servers": [
     {
@@ -74,6 +74,48 @@
           "default": {
             "description": "JSON result, or a JSON object with an \"error\" message."
           }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "description": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "glossary_id": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "editor_options": {
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  },
+                  "publish_defaults": {
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  },
+                  "activate": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
         }
       }
     },
@@ -87,6 +129,28 @@
         "responses": {
           "default": {
             "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "active_id": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "active_id"
+                ],
+                "additionalProperties": false
+              }
+            }
           }
         }
       }
@@ -134,7 +198,49 @@
               "type": "string"
             }
           }
-        ]
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "description": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "glossary_id": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "editor_options": {
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  },
+                  "publish_defaults": {
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  },
+                  "activate": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/channel-presets/{preset_id}/apply": {
@@ -158,7 +264,28 @@
               "type": "string"
             }
           }
-        ]
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "job_id": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "activate": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/channel-presets/{preset_id}/watermark": {
@@ -209,6 +336,21 @@
         "responses": {
           "default": {
             "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "reveal": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
           }
         }
       }
@@ -432,7 +574,26 @@
               "type": "string"
             }
           }
-        ]
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "options": {
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "options"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
       }
     },
     "/api/editor/projects/{job_id}/srt": {
@@ -728,6 +889,30 @@
           "default": {
             "description": "JSON result, or a JSON object with an \"error\" message."
           }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "entries": {
+                    "type": "array"
+                  },
+                  "style_note": {
+                    "type": "string"
+                  },
+                  "activate": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
         }
       }
     },
@@ -741,6 +926,28 @@
         "responses": {
           "default": {
             "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "active_id": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "active_id"
+                ],
+                "additionalProperties": false
+              }
+            }
           }
         }
       }
@@ -756,6 +963,17 @@
           "default": {
             "description": "JSON result, or a JSON object with an \"error\" message."
           }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {}
+              }
+            }
+          }
         }
       }
     },
@@ -769,6 +987,17 @@
         "responses": {
           "default": {
             "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {}
+              }
+            }
           }
         }
       }
@@ -816,7 +1045,31 @@
               "type": "string"
             }
           }
-        ]
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "entries": {
+                    "type": "array"
+                  },
+                  "style_note": {
+                    "type": "string"
+                  },
+                  "activate": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/health": {
@@ -858,6 +1111,24 @@
           "default": {
             "description": "JSON result, or a JSON object with an \"error\" message."
           }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "path": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "path"
+                ]
+              }
+            }
+          }
         }
       }
     },
@@ -885,6 +1156,21 @@
         "responses": {
           "default": {
             "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "url": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
           }
         }
       }
@@ -937,6 +1223,30 @@
         "responses": {
           "default": {
             "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "url": {
+                    "type": "string"
+                  },
+                  "lang": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                }
+              }
+            }
           }
         }
       }
@@ -1000,7 +1310,30 @@
               "type": "string"
             }
           }
-        ]
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "workspace": {
+                    "type": "string",
+                    "enum": [
+                      "editor",
+                      "uploader"
+                    ]
+                  }
+                },
+                "required": [
+                  "workspace"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
       }
     },
     "/api/projects/{job_id}/video": {
@@ -1050,6 +1383,44 @@
           "default": {
             "description": "JSON result, or a JSON object with an \"error\" message."
           }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "url": {
+                    "type": "string"
+                  },
+                  "lang": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "crop_coords": {},
+                  "video_resolution": {},
+                  "preview_id": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "channel_preset_id": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                }
+              }
+            }
+          }
         }
       }
     },
@@ -1063,6 +1434,36 @@
         "responses": {
           "default": {
             "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "delete_files": {
+                    "type": "boolean"
+                  },
+                  "keep_srt": {
+                    "type": "boolean"
+                  },
+                  "dry_run": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "ids"
+                ]
+              }
+            }
           }
         }
       }
@@ -1165,6 +1566,97 @@
         "responses": {
           "default": {
             "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "translation_provider": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "notebook_url": {
+                    "type": "string"
+                  },
+                  "translation_api_base_url": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "translation_api_model": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "translation_api_key": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "translation_instructions": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "ocr_lang": {
+                    "type": "string"
+                  },
+                  "ocr_model_mode": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "ocr_frames_to_skip": {},
+                  "output_dir": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "crop_coords": {
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  },
+                  "edge_background": {
+                    "type": "boolean"
+                  },
+                  "sakuga_vfx_enabled": {
+                    "type": "boolean"
+                  },
+                  "workbench_layout": {
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  },
+                  "cookies_file": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "source_cookies": {
+                    "type": "object"
+                  },
+                  "check_updates_on_start": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
           }
         }
       }

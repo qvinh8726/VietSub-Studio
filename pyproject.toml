@@ -34,6 +34,7 @@ show_missing = true
 # verbatim from app.py are added here as they gain type hints.
 include = [
     "vietsub/api/openapi.py",
+    "vietsub/api/schema.py",
     "vietsub/core/cache.py",
     "vietsub/core/context.py",
     "vietsub/core/fsio.py",

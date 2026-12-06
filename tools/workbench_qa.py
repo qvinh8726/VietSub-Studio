@@ -94,6 +94,20 @@ def check_layout(page, label, records):
     assert not failures, f"{label}: {failures}"
 
 
+STAGE_SETTLED = """() => new Promise(resolve => {
+    const player = document.querySelector('#preview-player'), stage = document.querySelector('#video-stage');
+    let last = '', same = 0;
+    const tick = () => {
+        const rect = stage.getBoundingClientRect();
+        const now = [rect.width, rect.height, document.querySelector('#video-metadata').textContent].join('|');
+        same = !player.seeking && now === last ? same + 1 : 0;
+        last = now;
+        if (same >= 12) resolve(true); else requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+})"""
+
+
 def crop_check(page, label, records):
     data = page.evaluate(CROP)
     assert data["error"] <= 1, f"{label}: crop overlay differs {data}"
@@ -224,6 +238,9 @@ def run(output: Path, quick: bool):
                         # Actual frame seek and a pointer crop move, not just setting styles.
                         page.locator("#frame-forward-btn").click()
                         page.wait_for_function("() => Math.abs(document.querySelector('#preview-player').currentTime - .04) < .002")
+                        # currentTime changes at once, the seek finishes later and then updates the metadata line,
+                        # which re-fits the stage and ends a crop drag in progress. Drag only once that has settled.
+                        page.evaluate(STAGE_SETTLED)
                         before = page.evaluate("({...crop})")
                         box = page.locator("#crop-box").bounding_box()
                         stage = page.locator("#video-stage").bounding_box()

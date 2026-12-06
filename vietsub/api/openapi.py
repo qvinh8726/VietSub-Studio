@@ -1,13 +1,15 @@
 """An OpenAPI description of the local API, generated from the Flask route table.
 
 The document lists every ``/api/`` path with its methods, path parameters and the
-token header. Request and response bodies are not described: the routes validate
-them by hand and no schema exists to generate from.
+token header. A request body is described where the route declares one
+(``vietsub.api.schema.accepts``); response bodies are not described.
 """
 from __future__ import annotations
 
 import re
 from typing import Any, Protocol
+
+from vietsub.api.schema import body_of
 
 AUTH_HEADER = "X-VietSub-Token"
 _PARAMETER = re.compile(r"<(?:(?P<converter>[^:<>]+):)?(?P<name>[^<>]+)>")
@@ -16,7 +18,8 @@ _IGNORED_METHODS = frozenset({"HEAD", "OPTIONS"})
 _DESCRIPTION = (
     "Local control plane of the VietSub Studio desktop app. It listens on loopback only. "
     f"Every request needs the per-launch token in the {AUTH_HEADER} header; requests that change "
-    "state must send a JSON body. Request and response bodies are not described here."
+    "state must send a JSON body. Request bodies are described where a route declares their shape; "
+    "response bodies are not described here."
 )
 
 
@@ -71,6 +74,10 @@ def build_document(flask_app: _FlaskApp, version: str) -> dict[str, Any]:
             }
             if parameters:
                 operation["parameters"] = parameters
+            body = body_of(view, method)
+            if body is not None:
+                operation["requestBody"] = {"required": True,
+                                            "content": {"application/json": {"schema": body.json_schema()}}}
             paths.setdefault(path, {})[method.lower()] = operation
     return {
         "openapi": "3.1.0",

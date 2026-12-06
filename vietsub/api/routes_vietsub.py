@@ -10,12 +10,29 @@ from flask import Blueprint, Response, jsonify, request, send_file
 
 from vietsub import manifest as project_manifest
 from vietsub import storage
+from vietsub.api.schema import Body, Field, accepts
 from vietsub.core.context import HOST as host
 
 bp = Blueprint("vietsub", __name__)
 
+# Shapes of the JSON bodies; see vietsub/api/schema.py. Rules that need the app's state stay in the routes.
+PREVIEW_BODY = Body({"url": Field("string")})
+HANDOFF_BODY = Body({"workspace": Field("string", required=True, choices=("editor", "uploader"))}, closed=True,
+                    message="Chỉ nhận workspace editor hoặc uploader; không nhận đường dẫn file.")
+CAPCUT_DRAFT_BODY = Body({"options": Field("object", required=True)}, closed=True,
+                         message="JSON cần chứa options của Auto Edit.")
+QUEUE_BODY = Body({
+    "url": Field("string"), "lang": Field("string"), "name": Field("string", nullable=True),
+    "crop_coords": Field("any"), "video_resolution": Field("any"), "preview_id": Field("string", nullable=True),
+    "channel_preset_id": Field("string", nullable=True),
+})
+BULK_DELETE_BODY = Body({"ids": Field("array", required=True, items="string"), "delete_files": Field("boolean"),
+                         "keep_srt": Field("boolean"), "dry_run": Field("boolean")})
+PROCESS_BODY = Body({"url": Field("string"), "lang": Field("string"), "name": Field("string", nullable=True)})
+
 
 @bp.route('/api/previews', methods=['POST'])
+@accepts(PREVIEW_BODY)
 def prepare_preview():
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
@@ -75,6 +92,7 @@ def get_project(job_id):
 
 
 @bp.route('/api/projects/<job_id>/handoff', methods=['POST'])
+@accepts(HANDOFF_BODY)
 def handoff_project(job_id):
     data = request.get_json(silent=True)
     if (not isinstance(data, dict) or set(data) != {"workspace"}
@@ -109,6 +127,7 @@ def handoff_project(job_id):
 
 
 @bp.route('/api/editor/projects/<job_id>/capcut-draft', methods=['POST'])
+@accepts(CAPCUT_DRAFT_BODY)
 def export_capcut_draft(job_id):
     """Reserve a desktop draft export in the same cancellable editor queue."""
     from vietsub import capcut_draft
@@ -178,6 +197,7 @@ def stream_project_video(job_id):
 
 
 @bp.route('/api/queue', methods=['GET', 'POST'])
+@accepts(QUEUE_BODY)
 def handle_queue():
     if request.method == 'GET':
         try:
@@ -245,6 +265,7 @@ def stream_events():
 
 
 @bp.route('/api/queue/bulk-delete', methods=['POST'])
+@accepts(BULK_DELETE_BODY)
 def bulk_delete_queue():
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
@@ -333,6 +354,7 @@ def get_history():
 
 
 @bp.route('/api/process', methods=['POST'])
+@accepts(PROCESS_BODY)
 def process():
     data = request.get_json(silent=True)
     if not isinstance(data, dict):

@@ -32,8 +32,11 @@ jobs:
         run: python -m pip check
       - name: Compile
         run: |
-          python -m py_compile app.py automate.py tools/make_release.py tools/sign_release.py tools/workbench_qa.py tools/phase1_qa.py tools/phase2_qa.py tools/phase3_qa.py tools/system_qa.py tools/editor_live_smoke.py tools/editor_portable_smoke.py tools/lint_baseline.py
+          python -m py_compile app.py automate.py tools/make_release.py tools/sign_release.py tools/workbench_qa.py tools/phase1_qa.py tools/phase2_qa.py tools/phase3_qa.py tools/system_qa.py tools/editor_live_smoke.py tools/editor_portable_smoke.py tools/lint_baseline.py tools/complexity_gate.py tools/nvenc_quality.py tools/srt_reader_check.py tools/exe_window_smoke.py tools/sqlite_sync_folder_check.py tools/record_contracts.py
           python -m compileall -q vietsub
+      # The render, TTS-mix and OCR-transcode tests run real FFmpeg; without it they are skipped.
+      - name: Install FFmpeg for the media tests
+        run: if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) { choco install ffmpeg --yes --no-progress }
       - name: Run unit tests
         run: python -m coverage run -m unittest discover -s tests -v
       # Scope and floor are set in pyproject.toml ([tool.coverage.*]): vietsub/core and vietsub/services.
@@ -73,9 +76,32 @@ jobs:
         env:
           PYRIGHT_PYTHON_IGNORE_WARNINGS: "1"
         run: python -m pyright
+      # No function of app.py, automate.py or vietsub/ may be rank F (cyclomatic complexity above 40).
+      - name: Complexity gate
+        run: python tools/complexity_gate.py
       # requirements-build.txt includes requirements.txt, so this covers the shipped set.
       - name: Audit pinned dependencies for known vulnerabilities
         run: python -m pip_audit -r requirements-build.txt
+
+  # Without a supported secret store (anything but Windows DPAPI) the app refuses to save API keys,
+  # cookies and tokens. Checked on the real systems, with the store the app picks there.
+  other-systems:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt -r requirements-test.txt
+      - name: Secrets are refused without a supported secret store
+        run: python -m unittest tests.test_desktop_secrets -v
 
   desktop-ui:
     needs: unit-tests
@@ -305,6 +331,14 @@ jobs:
             }
             if (Test-Path $smokeConfigDir) { Remove-Item -Recurse -Force $smokeConfigDir -ErrorAction SilentlyContinue }
           }
+      # Window mode: the page is served without the API token and gets it from the pywebview bridge
+      # inside WebView2. The script attaches to that page and checks that Queue and Settings loaded.
+      - name: Smoke-test the packaged window through WebView2
+        shell: pwsh
+        run: |
+          $runtime = "HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
+          if (-not (Test-Path $runtime)) { choco install webview2-runtime --yes --no-progress }
+          python tools/exe_window_smoke.py --exe "dist_portable\VietSub Studio.exe"
       - name: Package release assets in the updater format
         id: release
         shell: pwsh

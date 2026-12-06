@@ -89,9 +89,10 @@ def _probe_media(path, ffprobe):
 ENCODER_PROBE_SIZE = 256
 # Chosen by measurement (tools/nvenc_quality.py; SSIM, PSNR and VMAF against a lossless copy,
 # frames paired by index): 23 is the highest value that is not below libx264 veryfast crf 20
-# on every clip measured, six pieces of real footage and three synthetic ones. cq 28 scored
-# lower on five of the six real clips (up to -0.011 SSIM, -1.9 dB PSNR); cq 24 matches on
-# real footage but loses 0.8 dB on a synthetic fractal. The price is size: 1.2-3.4x the
+# on every clip measured, six pieces of real footage and three synthetic ones. cq 28 had a
+# lower SSIM than libx264 on all six real clips and missed the tolerance on four (worst
+# clip -0.011 SSIM, -1.9 dB PSNR); cq 24 matches on real footage but loses 0.8 dB on a
+# synthetic fractal. The price is size: 1.2-3.4x the
 # libx264 bitrate on the real clips. tests/test_render_quality.py keeps the setting honest.
 NVENC_CQ = 23
 

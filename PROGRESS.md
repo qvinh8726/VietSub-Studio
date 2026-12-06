@@ -73,7 +73,8 @@
 | smptehdbars + nhiễu nhẹ | 1.147 kbps, 0,9942 | ×0,47, 0,9946 | ×0,21, 0,9945 | ×0,08, 0,9943 | ×0,04, 0,9941 |
 
 - Test: 875 test Python đạt (bỏ qua 6), 219 test Node đạt.
-- **[CHƯA KIỂM CHỨNG]** GPU NVIDIA đời khác (ngưỡng kích thước tối thiểu khác nhau), và `-cq 28` trên footage thật; cần soi mắt trước khi phát hành.
+- ~~`-cq 28` trên footage thật.~~ Đã đo ở Giai đoạn 2: `-cq 28` có SSIM thấp hơn libx264 trên cả 6 clip thật và không đạt ngưỡng trên 4 clip, nên `NVENC_CQ` trở về 23 (xem "Hoàn tất Giai đoạn 2"). Bảng trên đo bằng cách ghép khung theo timestamp của container nên các cột gần như bằng nhau; số đo mới ghép khung theo thứ tự.
+- **[CHƯA KIỂM CHỨNG]** GPU NVIDIA đời khác (ngưỡng kích thước tối thiểu khác nhau).
 
 ### Task 4 — Tích hợp PR #24, xử lý PR #23
 
@@ -212,12 +213,12 @@ Nhánh PR: `upgrade/v3-phase2`, xếp chồng lên `upgrade/v3-phase1`. Nguyên 
 | 3 | Chuyển `manifest`, `storage`, `redaction`, `srt_utils` vào `vietsub/core/` | Xong |
 | 4 | `AppContext`: `EditorAPI`, `UploaderAPI` không còn nhận module `app`; bỏ `globals().get` | Xong |
 | 5 | `vietsub/desktop/`: `platform_win`, `SecretStore`, token qua `js_api`, updater | Xong |
-| 6 | `vietsub/services/`: tách OCR và dịch khỏi `app.py` | Một phần: đã tách phần thuần; phần điều phối có trạng thái còn trong `app.py` |
-| 7 | Tách các hàm hạng F theo pha; `options.normalize` theo schema khai báo | Chưa làm |
-| 8 | `vietsub/api/`: blueprint theo workspace và kiểm tra schema | Chưa làm |
-| 9 | `JobEngine` SQLite WAL, tự di chuyển dữ liệu JSON cũ, khoá theo nhóm tài nguyên | Một phần: có `JobStore`, `ResourceLocks` và lịch sử Auto Edit bền; hàng đợi VietSub và Publish Hub vẫn dùng JSON |
-| 10 | Kênh SSE, tiến độ thật và ETA, phân trang hàng đợi, dung lượng đĩa tính lười | Một phần: đã có cache dung lượng đĩa; SSE, ETA và phân trang chưa làm |
-| 11 | Chuẩn kiểm thử: ngưỡng coverage, test hợp đồng cho nhánh 0%, ruff + pyright nghiêm ngặt | Một phần: có ngưỡng coverage, pyright strict và test FFmpeg thật; chưa có fixture HTTP/CDP ghi lại |
+| 6 | `vietsub/services/`: tách OCR và dịch khỏi `app.py` | Xong (xem "Hoàn tất Giai đoạn 2") |
+| 7 | Tách các hàm hạng F theo pha; `options.normalize` theo schema khai báo | Xong cho mã ứng dụng; còn 3 hàm `run` của script QA trong `tools/` |
+| 8 | `vietsub/api/`: blueprint theo workspace và kiểm tra schema | Xong |
+| 9 | `JobEngine` SQLite WAL, tự di chuyển dữ liệu JSON cũ, khoá theo nhóm tài nguyên | Hai hàng đợi đã sang SQLite, có migration tự động; **chưa làm**: `ResourceLocks` thay các lock cũ |
+| 10 | Kênh SSE, tiến độ thật và ETA, phân trang hàng đợi, dung lượng đĩa tính lười | Xong |
+| 11 | Chuẩn kiểm thử: ngưỡng coverage, test hợp đồng cho nhánh 0%, ruff + pyright nghiêm ngặt | Xong phần ghi được không cần tài khoản (fixture HTTP/CDP thật + test phát lại) |
 
 ### GĐ2 Task 1 — `vietsub/core/fsio.py`
 
@@ -345,11 +346,57 @@ Giai đoạn này **chưa hoàn tất toàn bộ** 11 mục của kế hoạch. 
   - 2 test Playwright trên DOM thật và 5 script QA giao diện đạt (Playwright 1.64.1 + Chromium 156).
   - Build EXE portable thật bằng PyInstaller 6.22.3: `--self-check-crypto` đạt; chế độ `--server` chạy được với các bí danh module mới, phục vụ `static/api-token.js`, từ chối gọi API không có token (403), mở được `jobs.sqlite3` và trả lịch sử Auto Edit. Ở chế độ cửa sổ, EXE chỉ nghe trên `127.0.0.1` với cổng ngẫu nhiên, trang trả về có thẻ token rỗng, API không token trả 403.
 - Các mục **[CHƯA KIỂM CHỨNG]** của giai đoạn này:
-  1. Trong bản EXE ở chế độ cửa sổ, việc trang nhận token qua cầu nối pywebview chưa quan sát được từ bên ngoài (đã kiểm khi chạy từ mã nguồn với WebView2 thật). Cách kiểm: mở EXE, nếu hàng đợi và Thiết lập tải được thì cầu nối hoạt động.
+  1. ~~Trong bản EXE ở chế độ cửa sổ, việc trang nhận token qua cầu nối pywebview.~~ Đã kiểm chứng bằng `tools/exe_window_smoke.py` trên EXE build thật: 15/15 mục đạt.
   2. ~~Hai bước CI mới (`coverage report`, `pyright`) trên runner GitHub.~~ Đã kiểm chứng: cả 5 job của PR #26 đều xanh.
-  3. Thay đổi hành vi của bộ đọc SRT hợp nhất (Task 2) trên file SRT thật của người dùng, nhất là file do công cụ khác xuất ra.
-  4. `jobs.sqlite3` khi chạy từ mã nguồn trong thư mục OneDrive.
-  5. Trên máy không phải Windows, app nay từ chối lưu bí mật (Task 5); chưa chạy thử trên macOS hay Linux.
+  3. ~~Bộ đọc SRT hợp nhất trên file SRT thật và file do công cụ khác xuất ra.~~ Đã kiểm chứng: 9/9 file SRT thật trên máy này được nhận; fixture xuất từ FFmpeg và các dạng của công cụ khác có test (`tests/test_srt_foreign_tools.py`).
+  4. ~~`jobs.sqlite3` khi chạy từ mã nguồn trong thư mục OneDrive.~~ Đã kiểm chứng bằng `tools/sqlite_sync_folder_check.py` ngay trong thư mục này (OneDrive đang chạy): 4 lần, không lỗi, `integrity_check` ok.
+  5. Trên máy không phải Windows, app từ chối lưu bí mật: PR hoàn tất Giai đoạn 2 thêm job CI `other-systems` chạy `tests/test_desktop_secrets.py` trên Ubuntu và macOS; kết quả xem ở CI của PR đó (máy này chỉ có Windows).
+
+### Hoàn tất Giai đoạn 2 (PR `upgrade/v3-phase2-complete`)
+
+Nhánh dựng từ `main` (đã có #25) gộp với đầu nhánh của #26–#28, rồi làm tiếp phần còn lại của Giai đoạn 2. Không có việc nào của Giai đoạn 3 hay 4.
+
+| Việc | Kết quả |
+|---|---|
+| Route VietSub ra blueprint | `vietsub/api/routes_vietsub.py`, `routes_settings.py`, `routes_system.py`; `app.py` giữ bí danh cho test cũ |
+| Điều phối có trạng thái ra `vietsub/services` | OCR, dịch qua API và Gemini, hàng đợi, worker, pipeline, runner. `app.py` 8.717 → 4.658 dòng |
+| Hàm hạng F | 10 hàm của ứng dụng (độ phức tạp 41–61) tách theo pha, cao nhất còn 40; `options.normalize` chạy theo bảng `SCHEMA`; cổng `tools/complexity_gate.py` trong CI. `options.normalize` và kiểm tra ngôn ngữ bản dịch được so với bản cũ trên 350.000 và 120.000 đầu vào ngẫu nhiên: không lệch |
+| Hàng đợi sang SQLite | VietSub (`kind` "vietsub") và Publish Hub ("upload") lưu trong `jobs.sqlite3`. File JSON cũ được nhập một lần trong một transaction cùng dấu SHA-256, rồi giữ lại dưới tên `*.migrated`; file đọc không được thì để nguyên và nhập ở lần mở sau; file do bản cũ ghi sau khi hạ cấp được gộp mà không kéo job lùi trạng thái |
+| SSE, ETA, phân trang | `GET /api/events`; `/api/progress` có `progress {percent, eta_seconds}` (tiến độ thật từ byte tải, dòng tiến độ của VideOCR, số đoạn đã dịch); `/api/queue?offset=&limit=`; giao diện hiện 50 job mỗi trang |
+| Kiểm tra schema | `vietsub/api/schema.py`: 18 route JSON của ba blueprint khai báo body; sai kiểu trả 400 kèm tên trường; OpenAPI có `requestBody` |
+| Test hợp đồng | `tools/record_contracts.py` ghi từ dịch vụ và trình duyệt thật; `tests/test_contracts.py` phát lại không cần mạng |
+
+Kiểm chứng tự động (đã chạy trên máy này: Windows, RTX 5060, FFmpeg N-124279):
+
+- **EXE thật, cầu nối WebView2.** `tools/exe_window_smoke.py` chạy EXE build bằng PyInstaller 6.22.3 ở chế độ cửa sổ với thư mục cấu hình tạm, gắn vào trang trong WebView2 qua DevTools: HTML phục vụ không có token, trang nhận token 43 ký tự từ cầu nối, Hàng đợi hiện 2 job nhập từ `workflow_queue.json` cũ, Thiết lập tải được (HTTP 200), luồng SSE mở, gọi không token bị 403, đóng cửa sổ thì tiến trình thoát mã 0. 15/15 mục đạt.
+- **Sự cố khi viết bài kiểm này.** Lần chạy đầu tôi ghi sai tên file cấu hình, nên EXE coi là lần chạy đầu và ghi đè `VietSub Studio.lnk` ngoài Desktop, trỏ sang bản build tạm. Tôi đã trả shortcut về `Downloads\VietSub-Studio-Portable-v1.5.3\VietSub Studio.exe` (đích cũ xác định từ UserAssist: shortcut và EXE đó cùng được chạy lúc 2026-12-04 14:21:20). Sửa trong app: có `VIETSUB_STUDIO_CONFIG_DIR` thì không tự tạo shortcut; bài kiểm nay so shortcut trước và sau.
+- **SRT mẫu + render.** `tests/test_render_quality.py` đọc SRT mẫu (do FFmpeg xuất từ WebVTT) bằng bộ đọc hợp nhất, render qua `renderer.execute`, so từng khung với bản render không nén của cùng đồ thị: phụ đề chỉ hiện đúng trong khoảng của từng câu; libx264 SSIM 0,9953, PSNR 44,2 dB; NVENC không được thấp hơn libx264.
+- **`-cq` của NVENC.** `tools/nvenc_quality.py` trên 6 clip thật (5 giây mỗi clip), ngưỡng "không thấp hơn libx264 crf 20 quá 0,002 SSIM, 0,5 dB PSNR, 1 VMAF":
+
+| | libx264 crf 20 | cq 28 | cq 26 | cq 24 | cq 23 |
+|---|---|---|---|---|---|
+| SSIM thấp nhất / cao nhất | 0,9804 / 0,9911 | 0,9730 / 0,9898 | 0,9790 / 0,9917 | 0,9840 / 0,9930 | 0,9860 / 0,9936 |
+| Số clip đạt ngưỡng | — | 2/6 | 4/6 | 6/6 | 6/6 |
+| Bitrate so với libx264 | 1 | 0,6–1,6 | 0,8–2,2 | 1,0–3,0 | 1,2–3,4 |
+
+  `-cq 28` có SSIM thấp hơn libx264 trên cả 6 clip (tệ nhất −0,011 SSIM, −1,9 dB). `-cq 24` đạt trên footage thật nhưng thua 0,8 dB trên clip tổng hợp mandelbrot; `-cq 23` đạt trên cả 9 clip, nên `NVENC_CQ = 23` (như v2.1.0). Giá phải trả: file lớn hơn libx264 1,2–3,4 lần.
+- **SRT của công cụ khác.** `tools/srt_reader_check.py`: 9/9 file SRT thật trên máy được nhận. Fixture: 3 file do FFmpeg xuất (từ ASS, WebVTT, track của MP4) và 5 dạng viết tay theo cách Subtitle Edit, Whisper… ghi (không phải file xuất từ chính các công cụ đó); 6 dạng bị từ chối kèm mã lỗi.
+- **SQLite trong OneDrive.** `tools/sqlite_sync_folder_check.py` trong chính thư mục này: 2.400 transaction từ 4 luồng, 150 lượt mở-ghi-đóng từ tiến trình thứ hai, một tiến trình đọc; 4 lần chạy không lỗi, `integrity_check` ok, transaction chậm nhất đo được 23 ms.
+- **Fixture hợp đồng.** CDP: Chrome 158, Edge 158, Chromium 156 (endpoint `/json/version` và lệnh hiện/ẩn cửa sổ). HTTP: lỗi 401 thật của DeepSeek và OpenRouter với key giả, và `releases/latest` của GitHub (v2.1.0).
+
+Kết quả kiểm tra tại máy:
+
+- Lần chạy đủ bộ gần nhất: 1.061 test Python đạt (bỏ qua 8) ở commit `dc80cd3`. Sau đó thêm 19 test (schema, trang Gemini) và chỉ chạy các module liên quan (221 test đạt); bộ đầy đủ do CI của PR chạy.
+- 233 test Node đạt; cổng lint đạt (702 ruff, 63 bandit trong baseline); pyright 0 lỗi; coverage `core` + `services` 85,7%.
+- 5 script QA giao diện và 2 test Playwright đạt. `workbench_qa` từng chập chờn: bước kéo vùng crop bắt đầu khi lệnh seek chưa xong, dòng metadata cập nhật giữa chừng làm khung video co giãn và kết thúc thao tác kéo. Script nay chờ khung ổn định; 3/3 lần đạt.
+
+Chưa làm, hoặc chưa kiểm được:
+
+1. `ResourceLocks` chưa thay các lock cũ (phần cuối của Task 9).
+2. Ba hàm `run` hạng F của `tools/workbench_qa.py`, `phase1_qa.py`, `system_qa.py` chưa tách; cổng độ phức tạp chỉ phủ `app.py`, `automate.py`, `vietsub/`.
+3. Fixture cho lượt dịch thành công chưa ghi (cần API key thật; công cụ ghi nhận key qua `VIETSUB_RECORD_API_KEY`). Trang NotebookLM chưa ghi được (cần đăng nhập Google); luồng Gemini chỉ có test với trang giả lập.
+4. Ba bước CI mới chưa từng chạy trên runner của GitHub: bài kiểm cửa sổ WebView2, job `other-systems` (Ubuntu, macOS) và các test dùng FFmpeg trong job `unit-tests`. Kết quả xem ở CI của PR.
+5. Chưa soi bằng mắt video NVENC `-cq 23`; kết luận dựa trên SSIM, PSNR và VMAF.
 
 ## Giai đoạn 3 — Tính năng nâng cao và giao diện
 
@@ -472,8 +519,8 @@ Giai đoạn 4 **mới làm được một phần nhỏ**. Bảng dưới ghi đ
 ## Tình trạng chung của kế hoạch
 
 - Giai đoạn 1: xong 13/13 task (PR #25).
-- Giai đoạn 2: một phần (PR #26). Xong phần nền: `core`, `services` (phần thuần), `desktop`, `AppContext`, `JobStore` và lịch sử Auto Edit, cache dung lượng đĩa, cổng coverage và pyright.
+- Giai đoạn 2: PR #26 (phần nền) và PR `upgrade/v3-phase2-complete` (phần còn lại). Còn hai việc chưa làm: `ResourceLocks` thay các lock cũ, và tách 3 hàm `run` hạng F của script QA trong `tools/`.
 - Giai đoạn 3: một phần nhỏ (PR #27). Công cụ phụ đề, công tắc cập nhật, gói chẩn đoán.
 - Giai đoạn 4: một phần nhỏ (PR #28). Một file spec, tắt UPX, OpenAPI, xuất và nhập từ điển.
 
-`app.py` vẫn là nơi chứa phần lớn route và điều phối. Các hạng mục lớn nhất chưa làm: chuyển hai hàng đợi JSON sang Job Engine, SSE, provider registry, OCR worker thường trú, ASR, dịch song song, TTS chính thức, i18n, trình sửa SRT ảo hoá, tìm kiếm hàng đợi, installer và winget, MCP, Plugin SDK.
+`app.py` còn 4.658 dòng (từ 9.348 ở v2.1.0): route và điều phối đã ra `vietsub/api` và `vietsub/services`. Các hạng mục lớn nhất chưa làm: provider registry, OCR worker thường trú, ASR, dịch song song, TTS chính thức, i18n, trình sửa SRT ảo hoá, tìm kiếm hàng đợi, installer và winget, MCP, Plugin SDK.

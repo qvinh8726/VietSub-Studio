@@ -14,12 +14,17 @@ from flask import Blueprint, jsonify, render_template, request, send_from_direct
 from vietsub import manifest as project_manifest
 from vietsub import redaction
 from vietsub.api.openapi import build_document as build_openapi_document
+from vietsub.api.schema import Body, Field, accepts
 from vietsub.core.context import HOST as host
 from vietsub.services import diagnostics as diagnostics_service
 from vietsub.sources import registry as source_registry
 from vietsub.sources import ytdlp_source
 
 bp = Blueprint("system", __name__)
+
+# Shapes of the JSON bodies; see vietsub/api/schema.py.
+DIAGNOSTICS_BODY = Body({"reveal": Field("boolean")})
+OPEN_FOLDER_BODY = Body({"path": Field("string", required=True)})
 
 
 # Web routes
@@ -306,6 +311,7 @@ def openapi_document():
 
 
 @bp.route('/api/diagnostics/export', methods=['POST'])
+@accepts(DIAGNOSTICS_BODY)
 def export_diagnostics():
     """Write a support bundle (versions, non-sensitive settings, redacted log tail) into the config folder."""
     data = request.get_json(silent=True)
@@ -348,6 +354,7 @@ def export_diagnostics():
 
 
 @bp.route('/api/open-folder', methods=['POST'])
+@accepts(OPEN_FOLDER_BODY)
 def open_folder():
     data = request.get_json(silent=True)
     if not isinstance(data, dict) or not isinstance(data.get("path"), str):

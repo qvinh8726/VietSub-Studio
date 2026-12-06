@@ -8,12 +8,38 @@ from flask import Blueprint, jsonify, request
 from vietsub import channel_presets
 from vietsub import glossary as translation_glossary
 from vietsub import manifest as project_manifest
+from vietsub.api.schema import Body, Field, accepts
 from vietsub.core import fsio
 from vietsub.core.context import HOST as host
 from vietsub.sources import browser as browser_source
 from vietsub.sources import ytdlp_source
 
 bp = Blueprint("settings", __name__)
+
+# Shapes of the JSON bodies; see vietsub/api/schema.py. Rules that need the app's state stay in the routes.
+SETTINGS_BODY = Body({
+    "translation_provider": Field("string", nullable=True), "notebook_url": Field("string"),
+    "translation_api_base_url": Field("string", nullable=True), "translation_api_model": Field("string", nullable=True),
+    # null removes the stored key of the selected provider
+    "translation_api_key": Field("string", nullable=True),
+    "translation_instructions": Field("string", nullable=True), "ocr_lang": Field("string"),
+    "ocr_model_mode": Field("string", nullable=True), "ocr_frames_to_skip": Field("any"),
+    "output_dir": Field("string", nullable=True), "crop_coords": Field("object", nullable=True),
+    "edge_background": Field("boolean"), "sakuga_vfx_enabled": Field("boolean"),
+    "workbench_layout": Field("object", nullable=True), "cookies_file": Field("string", nullable=True),
+    "source_cookies": Field("object"), "check_updates_on_start": Field("boolean"),
+})
+GLOSSARY_BODY = Body({"name": Field("string"), "entries": Field("array"), "style_note": Field("string"),
+                      "activate": Field("boolean")})
+GLOSSARY_EXCHANGE_BODY = Body({})
+ACTIVE_ID_BODY = Body({"active_id": Field("string", required=True, nullable=True)}, closed=True,
+                      message="JSON cần chứa đúng trường active_id.")
+CHANNEL_PRESET_BODY = Body({
+    "name": Field("string"), "description": Field("string", nullable=True), "glossary_id": Field("string", nullable=True),
+    "editor_options": Field("object", nullable=True), "publish_defaults": Field("object", nullable=True),
+    "activate": Field("boolean"),
+})
+APPLY_PRESET_BODY = Body({"job_id": Field("string", nullable=True), "activate": Field("boolean")})
 
 
 def apply_videocr_setting(config, data):
@@ -187,6 +213,7 @@ def apply_settings_update(data):
 
 
 @bp.route('/api/settings', methods=['GET', 'POST'])
+@accepts(SETTINGS_BODY)
 def handle_settings():
     if request.method == 'POST':
         data = request.get_json(silent=True)
@@ -302,6 +329,7 @@ def handle_settings():
 
 
 @bp.route('/api/glossaries', methods=['GET', 'POST'])
+@accepts(GLOSSARY_BODY)
 def handle_glossaries():
     if request.method == 'GET':
         return jsonify(translation_glossary.list_glossaries(host.CONFIG_DIR))
@@ -330,6 +358,7 @@ def handle_glossaries():
 
 
 @bp.route('/api/glossaries/export', methods=['POST'])
+@accepts(GLOSSARY_EXCHANGE_BODY)
 def export_glossaries_route():
     """Write every glossary that has content into one JSON file in the config folder."""
     data = request.get_json(silent=True)
@@ -347,6 +376,7 @@ def export_glossaries_route():
 
 
 @bp.route('/api/glossaries/import', methods=['POST'])
+@accepts(GLOSSARY_EXCHANGE_BODY)
 def import_glossaries_route():
     """Add the glossaries of an exported file as new profiles; existing ones are never changed."""
     try:
@@ -362,6 +392,7 @@ def import_glossaries_route():
 
 
 @bp.route('/api/glossaries/active', methods=['POST'])
+@accepts(ACTIVE_ID_BODY)
 def set_active_glossary_route():
     data = request.get_json(silent=True)
     if not isinstance(data, dict) or set(data) != {"active_id"}:
@@ -378,6 +409,7 @@ def set_active_glossary_route():
 
 
 @bp.route('/api/glossaries/<glossary_id>', methods=['PUT', 'DELETE'])
+@accepts(GLOSSARY_BODY, methods=("PUT",))
 def handle_glossary_item(glossary_id):
     if request.method == 'DELETE':
         try:
@@ -432,6 +464,7 @@ def _channel_presets_response(store):
 
 
 @bp.route('/api/channel-presets', methods=['GET', 'POST'])
+@accepts(CHANNEL_PRESET_BODY)
 def handle_channel_presets():
     if request.method == 'GET':
         return jsonify(host._channel_presets_response(channel_presets.list_presets(host.CONFIG_DIR)))
@@ -457,6 +490,7 @@ def handle_channel_presets():
 
 
 @bp.route('/api/channel-presets/active', methods=['POST'])
+@accepts(ACTIVE_ID_BODY)
 def set_active_channel_preset_route():
     data = request.get_json(silent=True)
     if not isinstance(data, dict) or set(data) != {"active_id"}:
@@ -484,6 +518,7 @@ def set_active_channel_preset_route():
 
 
 @bp.route('/api/channel-presets/<preset_id>', methods=['PUT', 'DELETE'])
+@accepts(CHANNEL_PRESET_BODY, methods=("PUT",))
 def handle_channel_preset_item(preset_id):
     if request.method == 'DELETE':
         try:
@@ -537,6 +572,7 @@ def upload_channel_preset_watermark(preset_id):
 
 
 @bp.route('/api/channel-presets/<preset_id>/apply', methods=['POST'])
+@accepts(APPLY_PRESET_BODY)
 def apply_channel_preset_route(preset_id):
     data = request.get_json(silent=True)
     if data is None:
