@@ -92,20 +92,39 @@ class JobStoreTests(unittest.TestCase):
             self.assertEqual([job.id for job in self.store.list_jobs("vietsub")], ["a"])
         self.store.save_job("vietsub", "after", "queued", {})           # the store is still usable
 
-    def test_importing_adds_only_unknown_jobs_and_records_the_marker_in_the_same_transaction(self):
-        self.store.save_job("vietsub", "kept", "success", {"from": "store"})
-        added = self.store.import_jobs(
-            "vietsub", [("old-1", "error", {"n": 1}, 1.0), ("kept", "queued", {"from": "file"}, 2.0),
-                        ("old-2", "queued", {"n": 2}, 3.0)], meta={"vietsub.legacy": "digest-1"})
-        self.assertEqual(added, 2)
-        self.assertEqual([(job.id, job.payload) for job in self.store.list_jobs("vietsub", by_insertion=True)],
-                         [("kept", {"from": "store"}), ("old-1", {"n": 1}), ("old-2", {"n": 2})])
+    def test_a_marker_is_stored_with_the_replacement_or_not_at_all(self):
+        self.store.replace_jobs("vietsub", [("a", "queued", {}, 1.0)], meta={"vietsub.legacy": "digest-1"})
         self.assertEqual(self.store.get_meta("vietsub.legacy"), "digest-1")
         with self.assertRaises(ValueError):
-            self.store.import_jobs("vietsub", [("new", "queued", {}, 1.0), ("bad", "exploded", {}, 1.0)],
-                                   meta={"vietsub.legacy": "digest-2"})
-        self.assertIsNone(self.store.get_job("vietsub", "new"))
-        self.assertEqual(self.store.get_meta("vietsub.legacy"), "digest-1", "a failed import leaves no marker")
+            self.store.replace_jobs("vietsub", [("b", "exploded", {}, 1.0)], meta={"vietsub.legacy": "digest-2"})
+        self.assertEqual(self.store.get_meta("vietsub.legacy"), "digest-1", "a failed replacement leaves no marker")
+        self.assertEqual([job.id for job in self.store.list_jobs("vietsub")], ["a"])
+
+    def test_merging_a_legacy_file_adds_unknown_jobs_and_never_moves_a_job_backwards(self):
+        for job_id, status, payload in (
+                ("waiting", "queued", {"v": "store"}),
+                ("done", "success", {"v": "store", "finished_at": 200}),
+                ("failed-then-fixed", "error", {"v": "store", "finished_at": 100}),
+                ("only-in-store", "scheduled", {"v": "store"})):
+            self.store.save_job("upload", job_id, status, payload, created_at=10.0)
+        legacy = [
+            ("waiting", "success", {"v": "file", "finished_at": 300}, 99.0),           # the older version finished it
+            ("done", "queued", {"v": "file"}, 99.0),                                  # an out-of-date file
+            ("failed-then-fixed", "success", {"v": "file", "finished_at": 150}, 99.0),  # finished later in the file
+            ("new", "uncertain", {"v": "file"}, 50.0),
+            ("new", "queued", {"v": "repeated id"}, 51.0),
+        ]
+        merged = jobstore.merge_legacy_jobs(self.store.list_jobs("upload", by_insertion=True), legacy)
+        self.assertEqual([(job_id, status, payload["v"], created) for job_id, status, payload, created in merged], [
+            ("waiting", "success", "file", 10.0),
+            ("done", "success", "store", 10.0),
+            ("failed-then-fixed", "success", "file", 10.0),
+            ("only-in-store", "scheduled", "store", 10.0),
+            ("new", "uncertain", "file", 50.0),
+        ])
+        older = [("done", "error", {"v": "file", "finished_at": 199}, 1.0), ("waiting", "running", {"v": "file"}, 1.0)]
+        kept = jobstore.merge_legacy_jobs(self.store.list_jobs("upload", by_insertion=True), older)
+        self.assertEqual([payload["v"] for _, _, payload, _ in kept], ["store"] * 4)
 
     def test_a_committed_write_is_flushed_to_disk(self):
         # synchronous=FULL: the upload queue's "about to publish" checkpoint must survive a power loss.

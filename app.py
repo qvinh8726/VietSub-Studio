@@ -306,8 +306,9 @@ update_install_lock = Lock()
 # True while the native window is the client: the index page then carries no token and
 # asks DesktopApi.get_api_token() over the pywebview bridge instead.
 desktop_bridge_token = False
-# Durable job store, opened when the app starts serving (see initialize_editor_history).
+# Durable job store (jobs.sqlite3): the VietSub queue and the Auto Edit history. See open_job_store.
 JOB_STORE = None
+job_store_lock = Lock()
 # Feature APIs, registered at the end of this module; None until then.
 editor_api = None
 uploader_api = None
@@ -4313,22 +4314,36 @@ def open_source_in_browser(site_key):
     return True
 
 
-def initialize_editor_history():
-    """Open the durable job store (jobs.sqlite3 in the config folder) for the Auto Edit task history.
+def open_job_store():
+    """The durable job store (jobs.sqlite3 in the config folder), opened on first use.
 
-    Called by the run_* entry points only, so importing this module or calling the other
-    initialize_* helpers never leaves a database handle open.
+    The VietSub queue and the Auto Edit task history live in it. Raises OSError,
+    RuntimeError or sqlite3.Error when the database cannot be opened.
     """
     global JOB_STORE
-    if JOB_STORE is not None or editor_api is None:
+    with job_store_lock:
+        if JOB_STORE is None:
+            JOB_STORE = JobStore(os.path.join(CONFIG_DIR, "jobs.sqlite3"))
+        return JOB_STORE
+
+
+def initialize_editor_history():
+    """Keep the Auto Edit task history in the durable job store.
+
+    Called by the run_* entry points only, so a test that uses the editor under a
+    temporary config folder never leaves a database handle open there.
+    """
+    if editor_api is None:
         return
     try:
-        JOB_STORE = JobStore(os.path.join(CONFIG_DIR, "jobs.sqlite3"))
+        store = open_job_store()
     except (OSError, RuntimeError, sqlite3.Error) as error:
         log_to_app(f"Không mở được kho lịch sử tác vụ; app vẫn chạy nhưng lịch sử Auto Edit sẽ không được lưu: {error}", "error")
         return
+    if editor_api.jobs.store is store:
+        return
     editor_api.jobs.attach_store(
-        JOB_STORE,
+        store,
         on_error=lambda error: log_to_app(f"Ngừng lưu lịch sử Auto Edit vì kho dữ liệu lỗi: {error}", "error"),
     )
     interrupted = editor_api.jobs.recover_store()
@@ -4338,7 +4353,8 @@ def initialize_editor_history():
 
 def close_job_store():
     global JOB_STORE
-    store, JOB_STORE = JOB_STORE, None
+    with job_store_lock:
+        store, JOB_STORE = JOB_STORE, None
     if editor_api is not None:
         editor_api.jobs.attach_store(None)
     if store is not None:

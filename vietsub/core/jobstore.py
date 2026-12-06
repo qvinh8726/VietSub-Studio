@@ -8,6 +8,7 @@ state machine so generic code (lists, events, restart recovery) needs no per-kin
 from __future__ import annotations
 
 import json
+import math
 import os
 import sqlite3
 import threading
@@ -15,7 +16,7 @@ import time
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Self, cast
 
 SCHEMA_VERSION = 1
 PENDING, ACTIVE, DONE, FAILED, CANCELLED = "pending", "active", "done", "failed", "cancelled"
@@ -156,6 +157,12 @@ class JobStore:
         with self._lock:
             self._db.close()
 
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, exc_type: object, exc: object, traceback: object) -> None:
+        self.close()
+
     # -- meta -----------------------------------------------------------------
     def get_meta(self, key: str) -> str | None:
         with self._lock:
@@ -194,11 +201,14 @@ class JobStore:
             encoded.append((job_id, status, json.dumps(payload, ensure_ascii=False, allow_nan=False), created_at))
         return encoded
 
-    def replace_jobs(self, kind: str, jobs: Iterable[JobInput]) -> tuple[int, int, int]:
+    def replace_jobs(self, kind: str, jobs: Iterable[JobInput], *,
+                     meta: Mapping[str, str] | None = None) -> tuple[int, int, int]:
         """Make the jobs of ``kind`` exactly ``jobs`` in one transaction: (added, changed, deleted).
 
         A job whose status and payload are unchanged is not rewritten, and a job keeps its row,
         so ``list_jobs(by_insertion=True)`` returns the jobs in the order they first arrived.
+        ``meta`` values are stored in the same transaction: a marker that says "this file
+        was imported" then exists exactly when its jobs do.
         """
         wanted = self._encoded(jobs)
         now = self._clock()
@@ -220,27 +230,10 @@ class JobStore:
                     changed += 1
             for job_id in stored:
                 self._db.execute("DELETE FROM jobs WHERE kind = ? AND id = ?", (kind, job_id))
-        return added, changed, len(stored)
-
-    def import_jobs(self, kind: str, jobs: Iterable[JobInput], *, meta: Mapping[str, str] | None = None) -> int:
-        """Add the jobs whose id the kind does not have yet; returns how many were added.
-
-        ``meta`` values are stored in the same transaction, so a marker that says "this
-        file was imported" exists exactly when its jobs do.
-        """
-        wanted = self._encoded(jobs)
-        now = self._clock()
-        added = 0
-        with self._transaction():
-            for job_id, status, payload, created_at in wanted:
-                added += self._db.execute(
-                    "INSERT INTO jobs (id, kind, status, payload, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?) "
-                    "ON CONFLICT (kind, id) DO NOTHING",
-                    (job_id, kind, status, payload, now if created_at is None else created_at, now)).rowcount
             for key, value in (meta or {}).items():
                 self._db.execute("INSERT INTO meta (key, value) VALUES (?, ?) "
                                  "ON CONFLICT (key) DO UPDATE SET value = excluded.value", (key, value))
-        return added
+        return added, changed, len(stored)
 
     def get_job(self, kind: str, job_id: str) -> JobRecord | None:
         with self._lock:
@@ -310,6 +303,57 @@ class JobStore:
                 "SELECT job_id, name, status, percent, detail, updated_at FROM steps "
                 "WHERE kind = ? AND job_id = ? ORDER BY updated_at, rowid", (kind, job_id)).fetchall()
         return [StepRecord(*row) for row in rows]
+
+
+def json_safe(value: Any) -> Any:
+    """A copy of ``value`` that always serializes as strict JSON.
+
+    Non-finite numbers become None, keys become strings, tuples and sets become lists and
+    any other object becomes its string form, so one odd value never blocks saving a job.
+    """
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if value is None or isinstance(value, (str, int)):
+        return value
+    if isinstance(value, dict):
+        return {str(key): json_safe(item) for key, item in cast("dict[Any, Any]", value).items()}
+    if isinstance(value, (list, tuple, set, frozenset)):
+        return [json_safe(item) for item in cast("Iterable[Any]", value)]
+    return str(value)
+
+
+def _finished_at(payload: Mapping[str, Any]) -> float:
+    value = payload.get("finished_at")
+    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else 0.0
+
+
+def merge_legacy_jobs(stored: Iterable[JobRecord], legacy: Iterable[JobInput]) -> list[JobInput]:
+    """What a kind should hold after importing a file written by a version that kept its jobs in JSON.
+
+    A job the store does not know is added after the stored ones. For a job both sides
+    know, the stored record stays unless the file's record is further along: finished
+    while the stored one is not, or finished later (``finished_at`` of the payload). That
+    way a job completed by the older version is never run again, and an out-of-date
+    file never moves a finished job back.
+    """
+    merged: list[JobInput] = []
+    position: dict[str, int] = {}
+    known: dict[str, JobRecord] = {}
+    for record in stored:
+        position[record.id] = len(merged)
+        known[record.id] = record
+        merged.append((record.id, record.status, record.payload, record.created_at))
+    for job_id, status, payload, created_at in legacy:
+        current = known.get(job_id)
+        if current is None:
+            if job_id not in position:              # a repeated id inside the file: the first one counts
+                position[job_id] = len(merged)
+                merged.append((job_id, status, payload, created_at))
+            continue
+        finished = canonical_state(status) in TERMINAL_STATES
+        if finished and (current.state not in TERMINAL_STATES or _finished_at(payload) > _finished_at(current.payload)):
+            merged[position[job_id]] = (job_id, status, payload, current.created_at)
+    return merged
 
 
 def _job(row: tuple[Any, ...]) -> JobRecord:

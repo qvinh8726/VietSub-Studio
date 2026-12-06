@@ -1,13 +1,21 @@
 """The VietSub job queue: job records, persistence, and adding, retrying and deleting jobs."""
 import copy
+import hashlib
 import json
 import os
+import sqlite3
 import time
 import uuid
 
 from vietsub import channel_presets, redaction, storage
+from vietsub.core import jobstore
 from vietsub.core.context import HOST as host
 from vietsub.sources import local as local_source
+
+#: The kind of the VietSub queue's jobs in the job store (jobs.sqlite3).
+QUEUE_KIND = "vietsub"
+#: Meta key holding the SHA-256 of the last workflow_queue.json that was imported.
+LEGACY_QUEUE_MARKER = "vietsub.legacy_queue_sha256"
 
 
 def get_job_retry_step(job):
@@ -229,6 +237,8 @@ def persisted_job(job):
 
 
 def write_queue_file(path, jobs):
+    """Write jobs as a v2.1 workflow_queue.json. The app saves its queue in the job store now;
+    this format is only read by the importer and written for a downgrade (--export-legacy-queues)."""
     payload = {
         "version": host.QUEUE_SCHEMA_VERSION,
         "jobs": [host.persisted_job(job) for job in jobs[-host.MAX_PERSISTED_JOBS:]],
@@ -236,10 +246,23 @@ def write_queue_file(path, jobs):
     host.legacy_write_json(path, payload)
 
 
+def _store_records(jobs):
+    """The jobs as (id, status, payload, creation time) for the job store."""
+    for job in jobs[-host.MAX_PERSISTED_JOBS:]:
+        created_at = job.get("created_at")
+        if isinstance(created_at, bool) or not isinstance(created_at, (int, float)):
+            created_at = None
+        yield job["id"], job["status"], jobstore.json_safe(host.persisted_job(job)), created_at
+
+
 def persist_queue_state_locked(jobs=None):
+    """Save the queue (the live one by default) in the job store; only rows that changed are written."""
     if host.app.config.get("TESTING") or not host.queue_persistence_enabled:
         return
-    host.write_queue_file(host.QUEUE_PATH, host.workflow_jobs if jobs is None else jobs)
+    try:
+        host.open_job_store().replace_jobs(QUEUE_KIND, _store_records(host.workflow_jobs if jobs is None else jobs))
+    except (sqlite3.Error, ValueError, TypeError, RuntimeError) as error:
+        raise host.QueuePersistenceError(str(error)) from error
 
 
 def replace_queue_jobs_locked(candidate_jobs):
@@ -460,23 +483,89 @@ def prune_orphaned_local_videos(referenced_paths=None):
     return removed
 
 
+def _set_legacy_file_aside(path):
+    """Keep an imported legacy file as a backup under a name the app never reads."""
+    target = path + ".migrated"
+    if os.path.exists(target):
+        # An earlier backup stays as it is; the random part keeps two imports in one second apart.
+        target = f"{path}.migrated-{int(time.time())}-{uuid.uuid4().hex[:8]}"
+    try:
+        os.replace(path, target)
+    except OSError as error:
+        # The marker stored with the jobs stops this file from being imported again.
+        host.log_to_app(f"Đã chuyển hàng đợi vào jobs.sqlite3 nhưng chưa đổi tên được file cũ: {error}", "error")
+        return ""
+    return target
+
+
+def _import_legacy_queue(store):
+    """Move the jobs of a v2.1 workflow_queue.json into the job store, once.
+
+    The file stays on disk under a new name. Raises OSError when it exists but cannot be
+    read now; it is then left untouched and imported at a later start.
+    """
+    path = host.QUEUE_PATH
+    if not os.path.isfile(path):
+        return
+    with open(path, "rb") as handle:
+        digest = hashlib.sha256(handle.read()).hexdigest()
+    if store.get_meta(LEGACY_QUEUE_MARKER) != digest:
+        legacy_jobs = host.load_queue_file(path)        # a corrupt file is quarantined and yields no jobs
+        if not os.path.isfile(path):
+            return
+        stored = store.list_jobs(QUEUE_KIND, by_insertion=True)
+        merged = jobstore.merge_legacy_jobs(stored, _store_records(legacy_jobs))
+        store.replace_jobs(QUEUE_KIND, merged, meta={LEGACY_QUEUE_MARKER: digest})
+        host.log_to_app(
+            f"Đã chuyển {len(legacy_jobs)} job từ {os.path.basename(path)} sang jobs.sqlite3 "
+            f"({len(merged) - len(stored)} job mới)."
+        )
+    backup = _set_legacy_file_aside(path)
+    if backup:
+        host.log_to_app(f"File hàng đợi cũ được giữ làm bản sao lưu: {backup}")
+
+
+def _open_queue_store():
+    """(store, whether every earlier job is known). (None, False) when the store cannot be used."""
+    try:
+        store = host.open_job_store()
+    except (OSError, RuntimeError, sqlite3.Error) as error:
+        host.log_to_app(
+            f"Chưa mở được kho hàng đợi jobs.sqlite3 ({error}). Phiên này không lưu hàng đợi; "
+            "hãy đóng các chương trình đang giữ file rồi mở lại app.",
+            "error",
+        )
+        return None, False
+    try:
+        _import_legacy_queue(store)
+    except OSError as error:
+        host.log_to_app(
+            f"Chưa đọc được file hàng đợi cũ ({error}). File được giữ nguyên và sẽ được chuyển vào "
+            "jobs.sqlite3 ở lần mở app sau.",
+            "error",
+        )
+        return store, False
+    except (sqlite3.Error, ValueError, TypeError) as error:
+        host.log_to_app(f"Chưa chuyển được file hàng đợi cũ vào jobs.sqlite3; file được giữ nguyên: {error}", "error")
+        return store, False
+    return store, True
+
+
 def initialize_queue_state():
     with host.queue_state_lock:
         if host.queue_state_initialized:
             return
         host.queue_state_initialized = True
+        store, complete = _open_queue_store()
         try:
-            loaded_jobs = host.load_queue_file(host.QUEUE_PATH)
-        except OSError as error:
-            # Keep the unreadable file untouched for this session; never replace it
-            # and never prune local videos whose queue references are unknown.
-            host.log_to_app(
-                f"Chưa đọc được file hàng đợi ({error}). Phiên này sẽ không ghi đè file cũ; "
-                "hãy đóng các chương trình đang giữ file rồi mở lại app.",
-                "error",
-            )
+            records = store.list_jobs(QUEUE_KIND, by_insertion=True) if store is not None else None
+        except sqlite3.Error as error:
+            host.log_to_app(f"Chưa đọc được hàng đợi trong jobs.sqlite3 ({error}). Phiên này không lưu hàng đợi.", "error")
+            records = None
+        if records is None:
             host.queue_revision += 1
             return
+        loaded_jobs = [job for job in (host.normalize_persisted_job(record.payload) for record in records) if job]
         host.workflow_jobs[:] = loaded_jobs
         host.queue_revision += 1
         host.queue_persistence_enabled = True
@@ -484,7 +573,10 @@ def initialize_queue_state():
         try:
             host.persist_queue_state_locked()
         except OSError as error:
-            host.log_to_app(f"Chưa thể chuẩn hoá file hàng đợi: {error}", "error")
+            host.log_to_app(f"Chưa thể chuẩn hoá hàng đợi đã lưu: {error}", "error")
+    if not complete:
+        # Jobs of a legacy file that could not be read are unknown: never prune videos they may use.
+        return
     removed = host.prune_orphaned_local_videos(referenced_paths)
     if removed:
         host.log_to_app(f"Đã dọn {removed} video cache mồ côi quá hạn.")

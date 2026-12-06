@@ -20,17 +20,7 @@ STORE_KEEP = 500
 INTERRUPTED_ERROR = "App đã đóng khi Auto Edit đang chạy. Output cũ được giữ; hãy chạy lại."
 
 
-def _json_safe(value):
-    """A copy of ``value`` that always serializes as strict JSON (non-finite numbers become None)."""
-    if isinstance(value, float):
-        return value if math.isfinite(value) else None
-    if value is None or isinstance(value, (str, int)):
-        return value
-    if isinstance(value, dict):
-        return {str(key): _json_safe(item) for key, item in value.items()}
-    if isinstance(value, (list, tuple, set, frozenset)):
-        return [_json_safe(item) for item in value]
-    return str(value)
+_json_safe = jobstore.json_safe
 
 
 def _history_entry(source):

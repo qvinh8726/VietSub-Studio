@@ -10,6 +10,7 @@ from unittest.mock import patch
 import app
 from vietsub.core import jobstore
 from vietsub.editor.jobs import INTERRUPTED_ERROR, STORE_KIND, EditorJobs
+from vietsub.services.workflow import queue as workflow_queue
 
 PROJECT = "a" * 32
 HISTORY_FIELDS = {"id", "job_id", "action", "status", "phase", "percent", "error", "warnings", "output_kind",
@@ -206,14 +207,22 @@ class HostHistoryTests(unittest.TestCase):
         self.assertIn("Không mở được kho lịch sử", self.log.call_args.args[0])
         self.assertFalse(self.client.get("/api/editor/history").get_json()["available"])
 
-    def test_only_the_entry_points_open_the_store_and_shutdown_closes_it(self):
+    def test_the_entry_points_attach_the_history_and_shutdown_closes_the_store(self):
         for entry in (app.run_web_server, app.run_browser_app, app.run_desktop_app):
             self.assertIn("initialize_editor_history()", inspect.getsource(entry), entry.__name__)
         self.assertIn("close_job_store()", inspect.getsource(app.request_app_shutdown))
-        # Tests call the other initialize_* helpers under a temporary config folder; they
-        # must not leave a database handle open there.
-        for helper in (app.initialize_uploader_state, app.initialize_queue_state):
-            self.assertNotIn("initialize_editor_history", inspect.getsource(helper), helper.__name__)
+        # Tests use the uploader under a temporary config folder; loading it must not open
+        # the host's store there. The VietSub queue does open it: that is where it is saved.
+        self.assertNotIn("open_job_store", inspect.getsource(app.initialize_uploader_state))
+        self.assertNotIn("initialize_editor_history", inspect.getsource(app.initialize_uploader_state))
+        self.assertIn("open_job_store()", inspect.getsource(workflow_queue._open_queue_store))
+
+    def test_the_history_attaches_to_a_store_the_queue_already_opened(self):
+        store = app.open_job_store()
+        self.assertIsNone(app.editor_api.jobs.store)
+        app.initialize_editor_history()
+        self.assertIs(app.editor_api.jobs.store, store)
+        self.assertIs(app.open_job_store(), store)
 
 
 if __name__ == "__main__":
