@@ -508,11 +508,39 @@ def _render_video(task):
             "width": rendered["width"], "height": rendered["height"], "duration": task.duration}
 
 
+def _transcribe(task):
+    """The ``asr`` action: subtitles from the speech of the source video, as a new SRT next to it."""
+    from vietsub.services.asr import service as asr_service
+    from vietsub.services.asr import settings as asr_settings
+    if not task.metadata["has_audio"]:
+        raise ValueError("Video nguồn không có track âm thanh để nhận dạng giọng nói.")
+
+    def progress(event):
+        percent = event.get("percent")
+        values = {"phase": event.get("stage") or "asr", "fps": 0,
+                  **({"percent": percent} if isinstance(percent, (int, float)) else {})}
+        if event.get("message"):
+            values["message"] = event["message"]
+        task.update(**values)
+
+    temporary = task.work / "speech.srt"
+    result = asr_service.transcribe_media(task.source, temporary, ffmpeg=task.ffmpeg,
+                                          settings=asr_settings.from_config(task.capcut_config or {}),
+                                          runtime_python=task.runtime_python, cancel=task.cancel, progress=progress)
+    output = task.root / f"{task.stem}.asr.{task.task_id[:10]}.srt"
+    task.publish(temporary, output)
+    process.check_cancel(task.cancel)
+    return {"output_path": str(output), "output_kind": "subtitle", "warnings": [*task.warnings, *result["warnings"]],
+            "language": result["language"], "cues": result["cues"]}
+
+
 def _run_action(task, action):
     if action == "audio_preview":
         return _audio_preview(task)
     if action == "extract_audio":
         return _extract_audio(task)
+    if action == "asr":
+        return _transcribe(task)
     if action == "tts" or task.options["tts_enabled"]:
         _synthesize_voice(task)
         if action == "tts":

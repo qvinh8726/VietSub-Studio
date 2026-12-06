@@ -22,7 +22,10 @@ from vietsub.core import fsio, subtitle_ops
 from vietsub.core.context import AppContext
 from .jobs import EditorJobs, INTERRUPTED_ERROR, TERMINAL
 from .options import DEFAULTS, FONTS, PRESETS, SUBTITLE_ANIMATIONS, normalize
+from .providers import CREDENTIALS, TTS_PROVIDERS
 from . import renderer, runtime
+
+ACTIONS = ("render", "tts", "extract_audio", "audio_preview", "asr")
 
 
 def _png(data):
@@ -89,6 +92,23 @@ class EditorAPI:
             if options["watermark_path"] != known or (options["watermark_enabled"] and not storage.safe_regular(known)):
                 raise ValueError("Watermark chưa được đăng ký cho dự án; hãy tải ảnh PNG lại.")
         return options
+
+    def _tts_config(self, config, provider):
+        """The settings plus the decrypted key of an official provider, for one task: never saved."""
+        spec = TTS_PROVIDERS.spec(provider)
+        if not spec.requires_key:
+            return config
+        from vietsub.services.tts import settings as tts_settings
+        key = tts_settings.credential(config, provider, self.ctx.unprotect_secret)
+        if not key:
+            raise ValueError(f"Chưa nhập API key {spec.label} trong Thiết lập.")
+        return {**config, CREDENTIALS: {provider: key}}
+
+    def _tts_providers(self, config):
+        from vietsub.services.tts import settings as tts_settings
+        saved = tts_settings.saved_keys(config)
+        return [{**spec.describe(), "configured": not spec.requires_key or spec.name in saved}
+                for spec in TTS_PROVIDERS.specs()]
 
     def _signed(self, task):
         task = copy.deepcopy(task)
@@ -338,8 +358,7 @@ class EditorAPI:
         after_terminal=None,
     ):
         """Admit, reserve in manifest, and enqueue an Auto Edit task (shared by HTTP and Auto Pipeline)."""
-        if (not isinstance(job_id, str) or not isinstance(action, str)
-                or action not in ("render", "tts", "extract_audio", "audio_preview")):
+        if not isinstance(job_id, str) or not isinstance(action, str) or action not in ACTIONS:
             raise ValueError("Job ID/action Auto Edit không hợp lệ.")
         checked_runtime_python = None
         for _attempt in range(2):
@@ -365,6 +384,8 @@ class EditorAPI:
                 if not ffmpeg or not ffprobe:
                     raise RuntimeError("Auto Edit cần FFmpeg và FFprobe trong PATH.")
                 config = self.config()
+                if action == "tts" or (action in ("render", "audio_preview") and options["tts_enabled"]):
+                    config = self._tts_config(config, options["tts_provider"])
                 if action == "render" and options["audio_mode"] == "instrumental":
                     model_dir = config.get("editor_separation_model_dir") or ""
                     filename = config.get("editor_separation_model") or "UVR-MDX-NET-Inst_HQ_3.onnx"
@@ -513,7 +534,8 @@ class EditorAPI:
                                        "available": config.get("editor_capcut_compat", True) is True, "service_verified": False,
                                        "detail": "CapCut common-task tương thích nội bộ; đã smoke-test câu mẫu 2026-11-19, không bảo đảm mọi giọng/tài khoản/region. Chỉ gửi text khi bạn yêu cầu; Edge fallback là tùy chọn."},
                             "presets": list(PRESETS), "fonts": list(FONTS),
-                            "subtitle_animations": list(SUBTITLE_ANIMATIONS)})
+                            "subtitle_animations": list(SUBTITLE_ANIMATIONS),
+                            "tts_providers": self._tts_providers(config)})
 
         @bp.post("/api/editor/runtime")
         def configure_runtime():
@@ -879,9 +901,9 @@ class EditorAPI:
             if not expected or not secrets.compare_digest(expected.encode("ascii"), supplied.encode("utf-8")):
                 return jsonify({"error": "Liên kết output không hợp lệ hoặc file chưa sẵn sàng."}), 403
             path = task["output_path"]
-            if task['output_kind'] == 'archive':
-                return send_file(path, conditional=True, mimetype='application/zip', as_attachment=True,
-                                 download_name=Path(path).name)
+            if task['output_kind'] in ('archive', 'subtitle'):
+                return send_file(path, conditional=True, as_attachment=True, download_name=Path(path).name,
+                                 mimetype='application/zip' if task['output_kind'] == 'archive' else 'application/x-subrip')
             mimetype = "video/mp4" if task["output_kind"] == "video" else "audio/mpeg" if path.endswith(".mp3") else "audio/wav"
             return send_file(path, conditional=True, mimetype=mimetype)
 
@@ -889,14 +911,14 @@ class EditorAPI:
         def voices():
             from .providers import service as create_tts_service
             provider = request.args.get("provider", "capcut_internal")
-            if provider not in ("capcut_internal", "edge_tts"):
+            if provider not in TTS_PROVIDERS.names():
                 raise ValueError("TTS provider không hợp lệ.")
             language = request.args.get("language", "vi")
             if provider == "capcut_internal":
                 from .capcut_tts import catalog_voices
                 return jsonify({"voices": catalog_voices(language), "warnings": [
                     "Danh sách giọng CapCut là catalog offline; không xác nhận quyền dùng giọng hoặc dịch vụ live."]})
-            config = self.config()
+            config = self._tts_config(self.config(), provider)
             service = create_tts_service(self.ctx.ffmpeg() or "", self.ctx.ffprobe() or "",
                                          os.path.join(self.ctx.config_dir, "editor-tts-cache"),
                                          runtime_python=config.get("editor_runtime_python"), config=config)
@@ -911,7 +933,7 @@ class EditorAPI:
             options = normalize({"tts_voice": data["voice"], "tts_provider": data.get("provider", "capcut_internal"),
                                  "tts_speed": data.get("speed", 1), "tts_pitch": data.get("pitch", 0),
                                  "tts_fallback": data.get("allow_fallback", True)})
-            config = self.config()
+            config = self._tts_config(self.config(), options["tts_provider"])
             ffmpeg, ffprobe = self.ctx.ffmpeg(), self.ctx.ffprobe()
             if not ffmpeg or not ffprobe:
                 raise RuntimeError("Nghe thử cần FFmpeg/FFprobe để xử lý tốc độ và cao độ.")

@@ -4,6 +4,7 @@ import os
 
 from vietsub import channel_presets, redaction
 from vietsub.core.context import HOST as host
+from vietsub.services.asr import settings as asr_settings
 
 
 class _JobRun:
@@ -121,14 +122,44 @@ def _record_requested_geometry(project, crop_coords, use_saved_crop, video_resol
         project["video_resolution"] = {"width": resolution[0], "height": resolution[1]}
 
 
-def _ocr_step(project, resume_step, ocr_lang, crop_coords, use_saved_crop, video_resolution):
-    """The raw subtitle file: the one already on disk when resuming at translation, else a new OCR run."""
+def _asr_subtitles(project, ocr_lang, config):
+    """The raw subtitles from the speech of the video (ASR, Settings > subtitle_source) instead of OCR."""
+    from vietsub.services.asr import base as asr_base
+    from vietsub.services.asr import service as asr_service
+
+    settings = asr_settings.from_config(config)
+    host.log_to_app(f"Nhận dạng giọng nói (ASR) thay cho OCR: faster-whisper, model {settings.model}.")
+
+    def progress(event):
+        if isinstance(event.get("percent"), (int, float)):
+            host.report_step_progress(event["percent"], 100)
+        if event.get("message") and (event.get("stage") != "asr" or event.get("level") == "warning"):
+            host.log_to_app(event["message"], "error" if event.get("level") == "warning" else "system")
+
+    try:
+        result = asr_service.transcribe_media(
+            project["video"], project["raw_srt"], ffmpeg=host.resolve_ffmpeg_executable(), settings=settings,
+            runtime_python=config.get("editor_runtime_python") or None,
+            language=settings.language or asr_settings.language_for_ocr(ocr_lang),
+            cancel=lambda: host.shutdown_event.is_set() or host.cancel_requested(), progress=progress)
+    except asr_base.AsrCancelled:
+        host.check_cancel_requested()
+        raise
+    return result["path"]
+
+
+def _ocr_step(project, resume_step, ocr_lang, crop_coords, use_saved_crop, video_resolution, config=None):
+    """The raw subtitle file: the one already on disk when resuming at translation, else a new OCR or ASR run."""
     if resume_step == "translate":
         raw_srt = project["raw_srt"]
         if not os.path.isfile(raw_srt):
             raise FileNotFoundError("File sub OCR không còn tồn tại để chạy tiếp bước dịch.")
         return raw_srt
     host.update_progress(step="ocr")
+    if config is not None and asr_settings.subtitle_source(config) == "asr":
+        raw_srt = _asr_subtitles(project, ocr_lang, config)
+        host.update_progress(result={**project, "raw_srt": raw_srt})
+        return raw_srt
     host.workflow_context.ocr_geometry = None
     raw_srt = host.run_videocr(
         project["video"],
@@ -251,7 +282,7 @@ def run_workflow_thread(
         run.write_manifest("processing")
         host.note_video_duration(run.project["video"])
 
-        raw_srt = _ocr_step(run.project, resume_step, ocr_lang, crop_coords, use_saved_crop, video_resolution)
+        raw_srt = _ocr_step(run.project, resume_step, ocr_lang, crop_coords, use_saved_crop, video_resolution, config)
         translated_srt = _translate_step(run.project, raw_srt, translation_config, notebook_url, ocr_lang)
         _finalize(run, raw_srt, translated_srt, config, translation_config)
         _clean_source_video(run)

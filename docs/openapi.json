@@ -37,6 +37,139 @@
     }
   ],
   "paths": {
+    "/api/asr/status": {
+      "get": {
+        "operationId": "audio_asr_status_get",
+        "summary": "Whether the selected Python runtime has faster-whisper, and the speech recognition settings",
+        "tags": [
+          "VietSub"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        }
+      }
+    },
+    "/api/audio/settings": {
+      "get": {
+        "operationId": "audio_audio_settings_get",
+        "summary": "Speech recognition and official TTS settings",
+        "tags": [
+          "VietSub"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        }
+      },
+      "post": {
+        "operationId": "audio_audio_settings_post",
+        "summary": "Speech recognition and official TTS settings",
+        "tags": [
+          "VietSub"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "subtitle_source": {
+                    "type": "string",
+                    "enum": [
+                      "ocr",
+                      "asr"
+                    ]
+                  },
+                  "asr_model": {
+                    "type": "string",
+                    "maxLength": 1024
+                  },
+                  "asr_language": {
+                    "type": "string",
+                    "maxLength": 3
+                  },
+                  "asr_device": {
+                    "type": "string",
+                    "enum": [
+                      "auto",
+                      "cpu",
+                      "cuda"
+                    ]
+                  },
+                  "asr_compute_type": {
+                    "type": "string",
+                    "enum": [
+                      "auto",
+                      "default",
+                      "int8",
+                      "int8_float16",
+                      "int8_float32",
+                      "float16",
+                      "float32"
+                    ]
+                  },
+                  "asr_beam_size": {
+                    "type": "integer"
+                  },
+                  "asr_vad_filter": {
+                    "type": "boolean"
+                  },
+                  "asr_model_dir": {
+                    "type": "string",
+                    "maxLength": 1024
+                  },
+                  "asr_local_files_only": {
+                    "type": "boolean"
+                  },
+                  "elevenlabs_api_key": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 256
+                  },
+                  "elevenlabs_model": {
+                    "type": "string",
+                    "maxLength": 64
+                  },
+                  "elevenlabs_language": {
+                    "type": "string",
+                    "maxLength": 2
+                  },
+                  "elevenlabs_workers": {
+                    "type": "integer"
+                  },
+                  "azure_speech_api_key": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 256
+                  },
+                  "azure_speech_region": {
+                    "type": "string",
+                    "maxLength": 40
+                  },
+                  "azure_speech_workers": {
+                    "type": "integer"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/cancel": {
       "post": {
         "operationId": "vietsub_cancel_process_post",

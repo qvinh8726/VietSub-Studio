@@ -30,7 +30,7 @@ from vietsub import glossary as translation_glossary
 from vietsub import manifest as project_manifest
 from vietsub import srt_utils
 from vietsub import updater as app_updater
-from vietsub.api import routes_settings, routes_system, routes_vietsub
+from vietsub.api import routes_audio, routes_settings, routes_system, routes_vietsub
 from vietsub.core import fsio
 from vietsub.core.cache import TtlCache
 from vietsub.services.ocr import videocr as ocr_videocr
@@ -4212,6 +4212,7 @@ def handle_api_internal_error(error):
 app.register_blueprint(routes_system.bp)
 app.register_blueprint(routes_settings.bp)
 app.register_blueprint(routes_vietsub.bp)
+app.register_blueprint(routes_audio.bp)
 update_check_enabled = routes_system.update_check_enabled
 
 
