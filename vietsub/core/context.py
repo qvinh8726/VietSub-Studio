@@ -105,3 +105,48 @@ class LateBoundContext:
     def undefined(self) -> list[str]:
         """Mapped host names that do not exist; empty once the host has finished starting."""
         return sorted(target for target in self._members.values() if target not in self._namespace)
+
+
+class HostNamespace:
+    """The hosting module's globals, for code that moved out of that module.
+
+    ``host.name`` reads the host's module-level ``name`` when the line runs and
+    ``host.name = value`` rebinds it: the same thing a global lookup or a ``global``
+    assignment did while the code still lived in the host module. A function the host
+    (or a test) replaces is therefore the one the next call uses. Code written for a
+    feature API should take an ``AppContext`` instead; this is for the routes and the
+    orchestration that were part of the host and still share its state.
+    """
+
+    __slots__ = ("_namespace",)
+
+    _namespace: dict[str, Any] | None
+
+    def __init__(self) -> None:
+        object.__setattr__(self, "_namespace", None)
+
+    def bind(self, namespace: dict[str, Any]) -> None:
+        """Attach the host's ``globals()`` before any moved code runs. One process has one host."""
+        current: dict[str, Any] | None = object.__getattribute__(self, "_namespace")
+        if current is not None and current is not namespace:
+            raise RuntimeError("The host namespace is already bound to another module.")
+        object.__setattr__(self, "_namespace", namespace)
+
+    def _bound(self) -> dict[str, Any]:
+        namespace: dict[str, Any] | None = object.__getattribute__(self, "_namespace")
+        if namespace is None:
+            raise RuntimeError("The host application is not bound yet (HOST.bind was not called).")
+        return namespace
+
+    def __getattr__(self, name: str) -> Any:
+        try:
+            return self._bound()[name]
+        except KeyError:
+            raise AttributeError(f"The host does not define {name!r}") from None
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        self._bound()[name] = value
+
+
+#: The application module binds this to its globals when it is imported (see app.py).
+HOST = HostNamespace()

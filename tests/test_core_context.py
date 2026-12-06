@@ -4,7 +4,13 @@ from pathlib import Path
 from unittest.mock import patch
 
 import app
-from vietsub.core.context import CONTEXT_MEMBERS, AppContext, LateBoundContext
+from vietsub.core.context import (
+    CONTEXT_MEMBERS,
+    HOST,
+    AppContext,
+    HostNamespace,
+    LateBoundContext,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -33,6 +39,39 @@ class LateBoundContextTests(unittest.TestCase):
         self.assertRaisesRegex(AttributeError, "does not define 'CONFIG_DIR'", lambda: context.config_dir)
         self.assertIn("CONFIG_DIR", context.undefined())
         self.assertNotIn("API_TOKEN", context.undefined())
+
+
+class HostNamespaceTests(unittest.TestCase):
+    def test_names_are_read_and_rebound_in_the_bound_namespace_at_the_moment_of_use(self):
+        namespace = {"current_job_id": "", "log": lambda text: text.upper()}
+        host = HostNamespace()
+        host.bind(namespace)
+        self.assertEqual(host.log("xong"), "XONG")
+        namespace["log"] = lambda text: text[::-1]
+        self.assertEqual(host.log("abc"), "cba", "a replaced function is seen by the next call")
+        host.current_job_id = "job-1"
+        self.assertEqual(namespace["current_job_id"], "job-1", "assignment rebinds the host's global")
+        host.revision = 0
+        host.revision += 1
+        self.assertEqual(namespace["revision"], 1)
+
+    def test_an_unbound_host_and_a_missing_name_fail_with_a_clear_error(self):
+        host = HostNamespace()
+        self.assertRaisesRegex(RuntimeError, "not bound", lambda: host.anything)
+        with self.assertRaisesRegex(RuntimeError, "not bound"):
+            host.anything = 1
+        namespace = {}
+        host.bind(namespace)
+        self.assertRaisesRegex(AttributeError, "does not define 'missing_name'", lambda: host.missing_name)
+        host.bind(namespace)            # the same module again (for example a reload) is fine
+        with self.assertRaisesRegex(RuntimeError, "already bound"):
+            host.bind({})
+
+    def test_the_application_binds_the_shared_host_to_its_own_globals(self):
+        self.assertIs(HOST.APP_VERSION, app.APP_VERSION)
+        with patch.object(app, "API_TOKEN", "patched-token"):
+            self.assertEqual(HOST.API_TOKEN, "patched-token")
+        self.assertEqual(HOST.API_TOKEN, app.API_TOKEN)
 
 
 class HostContextTests(unittest.TestCase):

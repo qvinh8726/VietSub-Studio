@@ -44,7 +44,7 @@ from vietsub.services.translate import prompts as translate_prompts
 from vietsub.services.translate import chunking as translate_chunking
 from vietsub.services import diagnostics as diagnostics_service
 from vietsub.services.translate import validation as translate_validation
-from vietsub.core.context import LateBoundContext
+from vietsub.core.context import HOST, LateBoundContext
 from vietsub.core.jobstore import JobStore
 from vietsub.desktop import secrets as desktop_secrets
 from vietsub.sources import browser as browser_source
@@ -58,6 +58,10 @@ from vietsub.sources import sessions as session_sites
 from vietsub.sources import web as web_source
 from vietsub.sources import ytdlp_source
 from vietsub.sources.base import DownloadCancelledError, SourceError, url_host
+
+# Routes and orchestration that moved into vietsub/api and vietsub/services reach this
+# module's functions and state through HOST, resolved at call time.
+HOST.bind(globals())
 
 SOURCE_DIR = os.path.dirname(os.path.abspath(__file__))
 RESOURCE_DIR = getattr(sys, "_MEIPASS", SOURCE_DIR)
