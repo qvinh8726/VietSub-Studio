@@ -764,83 +764,205 @@
             if (Array.isArray(data?.profiles) && data.profiles.length) populateEditorGlossaries(data);
         } catch (_) { /* Non-fatal in offline/mock tests. */ }
     }
+    // The SRT list only renders the rows near its viewport, so a file with thousands of cues opens, filters and
+    // scrolls without building thousands of rows. Row offsets come from measured heights; a row that has not been
+    // on screen yet is estimated from the last measured row of the same shape (with or without the original line).
+    const SRT_OVERSCAN_PX = 600, SRT_UNMEASURED_ROWS = 40;
+    const srtHeights = new WeakMap(), srtShapeHeights = new Map();
+    let srtView = {record: null, positions: [], offsets: new Float64Array(1), gap: 0, start: 0, end: 0, rows: new Map()};
+    let srtFrame = 0, srtResizeObserver = null;
+    function srtRowShape(cue) { return `${cue.raw_text ? 'raw' : 'plain'}:${cue.text.includes('\n') ? 2 : 1}`; }
+    function srtRowHeight(cue) { return srtHeights.get(cue) ?? srtShapeHeights.get(srtRowShape(cue)) ?? (cue.raw_text ? 92 : 72); }
+    function srtOffsets(positions, cues, gap) {
+        const offsets = new Float64Array(positions.length + 1);
+        for (let p = 0; p < positions.length; p++) offsets[p + 1] = offsets[p] + srtRowHeight(cues[positions[p]]) + gap;
+        return offsets;
+    }
+    // The position whose row spans y (offsets[p] <= y < offsets[p + 1]), clamped to the last row.
+    function srtPositionAt(offsets, y) {
+        let lo = 0, hi = Math.max(0, offsets.length - 2);
+        while (lo < hi) { const mid = (lo + hi) >> 1; if (offsets[mid + 1] > y) hi = mid; else lo = mid + 1; }
+        return lo;
+    }
+    // [start, end) of the positions to render for a viewport; without layout (hidden list) the first rows.
+    function srtWindow(offsets, scrollTop, viewport, overscan = SRT_OVERSCAN_PX) {
+        const count = offsets.length - 1;
+        if (count <= 0) return [0, 0];
+        if (!(viewport > 0)) return [0, Math.min(count, SRT_UNMEASURED_ROWS)];
+        return [srtPositionAt(offsets, Math.max(0, scrollTop - overscan)), Math.min(count, srtPositionAt(offsets, scrollTop + viewport + overscan) + 1)];
+    }
+    function srtPositionOf(index) {
+        const positions = srtView.positions;
+        let lo = 0, hi = positions.length - 1;
+        while (lo <= hi) { const mid = (lo + hi) >> 1; if (positions[mid] === index) return mid; if (positions[mid] < index) lo = mid + 1; else hi = mid - 1; }
+        return -1;
+    }
+    function setSrtSpace(list, above, below) {
+        list.style.setProperty('--srt-space-above', `${Math.max(0, Math.round(above))}px`);
+        list.style.setProperty('--srt-space-below', `${Math.max(0, Math.round(below))}px`);
+    }
+    function createSrtRow(record, i, position) {
+        const cue = record.srtCues[i];
+        const locked = Boolean(record.srtLocked || running(record) || record.srtSaving);
+        const onlyOne = record.srtCues.length <= 1;
+        const draft = record.srtTimeDrafts?.get(cue) || {};
+        const row = document.createElement('div');
+        row.className = 'editor-srt-row';
+        row.setAttribute('role', 'listitem');
+        row.setAttribute('aria-posinset', String(position + 1));
+        row.setAttribute('aria-setsize', String(srtView.positions.length));
+        row.dataset.cueIndex = String(i);
+        if (i === record.activeCueIndex) row.dataset.active = 'true';
+
+        const head = document.createElement('div');
+        head.className = 'editor-srt-row-head';
+        const seek = document.createElement('button');
+        seek.type = 'button'; seek.className = 'btn-ghost editor-srt-seek';
+        seek.textContent = `#${i + 1}`; seek.title = 'Tua video tới câu này';
+        seek.dataset.srtAction = 'seek'; seek.dataset.cueIndex = String(i);
+        head.appendChild(seek);
+        for (const field of ['start', 'end']) {
+            const input = document.createElement('input');
+            input.type = 'text'; input.className = 'editor-srt-time';
+            input.value = Object.hasOwn(draft, field) ? draft[field] : formatSrtTimestamp(field === 'start' ? cue.start_ms : cue.end_ms);
+            if (Object.hasOwn(draft, field)) input.setAttribute('aria-invalid', 'true');
+            input.disabled = locked;
+            input.dataset.srtField = field; input.dataset.cueIndex = String(i);
+            input.setAttribute('aria-label', field === 'start' ? `Mốc bắt đầu câu ${i + 1}` : `Mốc kết thúc câu ${i + 1}`);
+            head.appendChild(input);
+        }
+        const del = document.createElement('button');
+        del.type = 'button'; del.className = 'btn-ghost editor-srt-delete';
+        del.textContent = 'Xoá'; del.title = onlyOne ? 'Cần giữ ít nhất 1 câu phụ đề' : 'Xoá dòng phụ đề này';
+        del.disabled = locked || onlyOne;
+        del.dataset.srtAction = 'delete'; del.dataset.cueIndex = String(i);
+        head.appendChild(del);
+        row.appendChild(head);
+
+        if (cue.raw_text) {
+            const raw = document.createElement('div');
+            raw.className = 'editor-srt-raw';
+            raw.textContent = cue.raw_text;
+            row.appendChild(raw);
+        }
+        const textarea = document.createElement('textarea');
+        textarea.className = 'editor-srt-text';
+        textarea.rows = cue.text.includes('\n') ? 2 : 1;
+        textarea.value = cue.text;
+        textarea.disabled = locked;
+        textarea.dataset.srtField = 'text'; textarea.dataset.cueIndex = String(i);
+        textarea.setAttribute('aria-label', `Nội dung câu ${i + 1}`);
+        row.appendChild(textarea);
+        return row;
+    }
+    // Full rebuild after the cues or the search change. Invalid times typed so far are dropped, as before.
     function renderSrtList() {
         if (!initialized) return;
         const list = $('editor-srt-list');
         if (!list) return;
         const record = current;
+        for (const row of srtView.rows.values()) srtResizeObserver?.unobserve?.(row);
+        srtView = {record, positions: [], offsets: new Float64Array(1), gap: 0, start: 0, end: 0, rows: new Map()};
+        if (record) { record.srtRowByIndex = []; record.srtInvalidCount = 0; record.srtTimeDrafts = new Map(); }
+        list.replaceChildren();
         if (!record || !record.srtCues?.length) {
-            list.replaceChildren();
-            if (record) { record.srtRowByIndex = []; record.srtInvalidCount = 0; }
+            setSrtSpace(list, 0, 0);
             refreshSrtControls();
             return;
         }
         const query = (record.srtSearch || '').trim().toLowerCase();
-        const locked = Boolean(record.srtLocked || running(record));
-        const onlyOne = record.srtCues.length <= 1;
-        const rows = [];
-        const byIndex = new Array(record.srtCues.length).fill(null);
-        for (let i = 0; i < record.srtCues.length; i++) {
-            const cue = record.srtCues[i];
-            if (query && !cue.text.toLowerCase().includes(query) && !(cue.raw_text || '').toLowerCase().includes(query)) continue;
-            const row = document.createElement('div');
-            row.className = 'editor-srt-row';
-            row.setAttribute('role', 'listitem');
-            row.dataset.cueIndex = String(i);
-            if (i === record.activeCueIndex) row.dataset.active = 'true';
-
-            const head = document.createElement('div');
-            head.className = 'editor-srt-row-head';
-            const seek = document.createElement('button');
-            seek.type = 'button'; seek.className = 'btn-ghost editor-srt-seek';
-            seek.textContent = `#${i + 1}`; seek.title = 'Tua video tới câu này';
-            seek.dataset.srtAction = 'seek'; seek.dataset.cueIndex = String(i);
-
-            const startInput = document.createElement('input');
-            startInput.type = 'text'; startInput.className = 'editor-srt-time';
-            startInput.value = formatSrtTimestamp(cue.start_ms);
-            startInput.disabled = locked;
-            startInput.dataset.srtField = 'start'; startInput.dataset.cueIndex = String(i);
-            startInput.setAttribute('aria-label', `Mốc bắt đầu câu ${i + 1}`);
-
-            const endInput = document.createElement('input');
-            endInput.type = 'text'; endInput.className = 'editor-srt-time';
-            endInput.value = formatSrtTimestamp(cue.end_ms);
-            endInput.disabled = locked;
-            endInput.dataset.srtField = 'end'; endInput.dataset.cueIndex = String(i);
-            endInput.setAttribute('aria-label', `Mốc kết thúc câu ${i + 1}`);
-
-            const del = document.createElement('button');
-            del.type = 'button'; del.className = 'btn-ghost editor-srt-delete';
-            del.textContent = 'Xoá'; del.title = onlyOne ? 'Cần giữ ít nhất 1 câu phụ đề' : 'Xoá dòng phụ đề này';
-            del.disabled = locked || onlyOne;
-            del.dataset.srtAction = 'delete'; del.dataset.cueIndex = String(i);
-            head.appendChild(seek); head.appendChild(startInput); head.appendChild(endInput); head.appendChild(del);
-            row.appendChild(head);
-
-            if (cue.raw_text) {
-                const raw = document.createElement('div');
-                raw.className = 'editor-srt-raw';
-                raw.textContent = cue.raw_text;
-                row.appendChild(raw);
-            }
-            const textarea = document.createElement('textarea');
-            textarea.className = 'editor-srt-text';
-            textarea.rows = cue.text.includes('\n') ? 2 : 1;
-            textarea.value = cue.text;
-            textarea.disabled = locked;
-            textarea.dataset.srtField = 'text'; textarea.dataset.cueIndex = String(i);
-            textarea.setAttribute('aria-label', `Nội dung câu ${i + 1}`);
-            row.appendChild(textarea);
-
-            rows.push(row);
-            byIndex[i] = row;
-        }
-        record.srtRowByIndex = byIndex;
-        record.srtInvalidCount = 0;
-        record._lastRowLocked = locked;
-        list.replaceChildren(...rows);
+        record.srtCues.forEach((cue, i) => {
+            if (!query || cue.text.toLowerCase().includes(query) || (cue.raw_text || '').toLowerCase().includes(query)) srtView.positions.push(i);
+        });
+        srtView.gap = typeof getComputedStyle === 'function' ? parseFloat(getComputedStyle(list).rowGap) || 0 : 0;
+        srtView.offsets = srtOffsets(srtView.positions, record.srtCues, srtView.gap);
+        record._lastRowLocked = Boolean(record.srtLocked || running(record) || record.srtSaving);
+        if (!srtView.positions.length) setSrtSpace(list, 0, 0);
+        else renderSrtWindow(true);
         refreshSrtControls();
+    }
+    function renderSrtWindow(force = false, settled = false) {
+        const list = $('editor-srt-list'), record = current;
+        if (!list || !record || srtView.record !== record || !srtView.positions.length) return;
+        const [start, end] = srtWindow(srtView.offsets, Number(list.scrollTop) || 0, Number(list.clientHeight) || 0);
+        if (!force && start === srtView.start && end === srtView.end) return;
+        srtView.start = start; srtView.end = end;
+        const rows = new Map();
+        for (let p = start; p < end; p++) {
+            const index = srtView.positions[p];
+            rows.set(index, srtView.rows.get(index) || createSrtRow(record, index, p));
+        }
+        const leaving = [...srtView.rows].filter(([index]) => !rows.has(index)).map(([, row]) => row);
+        // A field being edited is never detached silently: blurring it first commits its change event.
+        const active = document.activeElement;
+        if (active && leaving.some(row => row.contains?.(active))) active.blur?.();
+        for (const row of leaving) srtResizeObserver?.unobserve?.(row);
+        const ordered = [...rows.values()];
+        if (typeof list.insertBefore === 'function') {
+            // Rows that stay are left in place, so focus and the caret inside them survive scrolling.
+            for (const row of leaving) row.remove();
+            let after = null;
+            for (let i = ordered.length - 1; i >= 0; i--) {
+                if (ordered[i].parentNode !== list) list.insertBefore(ordered[i], after);
+                after = ordered[i];
+            }
+        } else list.replaceChildren(...ordered);
+        for (const [index, row] of rows) if (!srtView.rows.has(index)) srtResizeObserver?.observe(row);
+        srtView.rows = rows;
+        record.srtRowByIndex = [];
+        for (const [index, row] of rows) record.srtRowByIndex[index] = row;
+        setSrtSpace(list, srtView.offsets[start], srtView.offsets[srtView.offsets.length - 1] - srtView.offsets[end]);
+        // Measuring corrects the estimates this window was chosen with; one more pass fills the viewport.
+        if (measureSrtRows(ordered) && !settled) renderSrtWindow(false, true);
+    }
+    function measureSrtRows(rows) {
+        const record = srtView.record, list = $('editor-srt-list');
+        if (!record || !list) return false;
+        let changed = false;
+        for (const row of rows) {
+            const cue = record.srtCues[Number(row.dataset.cueIndex)];
+            const height = Number(row.offsetHeight) || 0;
+            if (!cue || height <= 0) continue;
+            srtShapeHeights.set(srtRowShape(cue), height);
+            if (srtHeights.get(cue) !== height) { srtHeights.set(cue, height); changed = true; }
+        }
+        if (!changed) return false;
+        // Keep the row at the top of the viewport where it is while the estimates above it are corrected.
+        const old = srtView.offsets, scrollTop = Number(list.scrollTop) || 0;
+        const anchor = srtPositionAt(old, scrollTop), within = scrollTop - old[anchor];
+        srtView.offsets = srtOffsets(srtView.positions, record.srtCues, srtView.gap);
+        const offsets = srtView.offsets;
+        setSrtSpace(list, offsets[srtView.start], offsets[offsets.length - 1] - offsets[srtView.end]);
+        const target = offsets[anchor] + within;
+        if (scrollTop > 0 && Math.abs(target - scrollTop) >= 1) list.scrollTop = target;
+        return true;
+    }
+    function scheduleSrtWindow() {
+        if (srtFrame || typeof requestAnimationFrame !== 'function') return;
+        srtFrame = requestAnimationFrame(() => { srtFrame = 0; renderSrtWindow(); });
+    }
+    function observeSrtResizes(entries) {
+        const list = $('editor-srt-list');
+        if (entries.some(entry => entry.target !== list)) measureSrtRows([...srtView.rows.values()]);
+        scheduleSrtWindow();
+    }
+    // Scrolls the list so the cue's row is visible, rendering it first when it is outside the window.
+    function scrollSrtCueIntoView(index) {
+        const list = $('editor-srt-list'), record = current;
+        if (!list || !record || srtView.record !== record) return null;
+        let row = record.srtRowByIndex?.[index];
+        if (!row) {
+            const position = srtPositionOf(index);
+            if (position < 0) return null;
+            const top = srtView.offsets[position], bottom = srtView.offsets[position + 1] - srtView.gap;
+            const viewTop = Number(list.scrollTop) || 0, height = Number(list.clientHeight) || 0;
+            if (top < viewTop) list.scrollTop = top;
+            else if (bottom > viewTop + height) list.scrollTop = Math.max(0, bottom - height);
+            renderSrtWindow();
+            row = record.srtRowByIndex?.[index];
+        }
+        if (row) scrollRowIntoList(list, row);
+        return row || null;
     }
     function scrollRowIntoList(list, row) {
         if (!list || !row) return;
@@ -871,14 +993,11 @@
         if (nextIdx !== record.activeCueIndex) {
             const oldRow = record.activeCueIndex >= 0 ? record.srtRowByIndex?.[record.activeCueIndex] : null;
             if (oldRow) delete oldRow.dataset.active;
-            const newRow = nextIdx >= 0 ? record.srtRowByIndex?.[nextIdx] : null;
-            if (newRow) {
-                newRow.dataset.active = 'true';
-                if (scrollIfIdle && list && !list.contains(document.activeElement)) {
-                    scrollRowIntoList(list, newRow);
-                }
-            }
             record.activeCueIndex = nextIdx;
+            const newRow = nextIdx >= 0 ? record.srtRowByIndex?.[nextIdx] : null;
+            if (newRow) newRow.dataset.active = 'true';
+            // The playing cue may be outside the rendered window; scrolling to it renders its row.
+            if (nextIdx >= 0 && scrollIfIdle && list && !list.contains(document.activeElement)) scrollSrtCueIntoView(nextIdx);
         }
         renderLiveSubtitle();
     }
@@ -971,8 +1090,7 @@
             ? `Đã xoá bộ lọc tìm kiếm và thêm dòng #${insertAt + 1}. Bấm “Lưu SRT” để ghi xuống đĩa.`
             : `Đã thêm dòng #${insertAt + 1}. Bấm “Lưu SRT” để ghi xuống đĩa.`);
         renderSrtList();
-        const newRow = record.srtRowByIndex?.[insertAt];
-        scrollRowIntoList($('editor-srt-list'), newRow);
+        const newRow = scrollSrtCueIntoView(insertAt);
         const textarea = newRow?.querySelector?.('[data-srt-field="text"]')
             || [...(newRow?.children || [])].find(node => node.dataset?.srtField === 'text');
         textarea?.focus?.({preventScroll: true}); textarea?.select?.();
@@ -1818,6 +1936,8 @@
         });
         const srtList = $('editor-srt-list');
         if (srtList) {
+            srtList.addEventListener('scroll', scheduleSrtWindow, {passive: true});
+            if (typeof ResizeObserver !== 'undefined') { srtResizeObserver = new ResizeObserver(observeSrtResizes); srtResizeObserver.observe(srtList); }
             srtList.addEventListener('click', event => {
                 const target = event.target?.closest?.('[data-srt-action]') || (event.target?.dataset?.srtAction ? event.target : null);
                 if (!target || !current) return;
@@ -1863,15 +1983,23 @@
                 else if (field === 'end' && parsed <= cue.start_ms) error = `Câu #${idx + 1}: mốc kết thúc phải lớn hơn mốc bắt đầu.`;
                 else if (field === 'start' && prev && parsed < prev.start_ms) error = `Câu #${idx + 1}: mốc bắt đầu phải không nhỏ hơn câu trước.`;
                 else if (field === 'start' && next && parsed > next.start_ms) error = `Câu #${idx + 1}: mốc bắt đầu không được vượt quá câu kế tiếp.`;
-                const wasInvalid = target.getAttribute('aria-invalid') === 'true';
+                // Invalid text stays with the cue, not only in the field: its row can leave the window and come back.
+                const drafts = current.srtTimeDrafts || (current.srtTimeDrafts = new Map());
+                const draft = drafts.get(cue) || {};
+                const wasInvalid = Object.hasOwn(draft, field);
                 if (error) {
                     target.setAttribute('aria-invalid', 'true');
+                    draft[field] = target.value; drafts.set(cue, draft);
                     if (!wasInvalid) current.srtInvalidCount += 1;
                     setSrtStatus(error, 'error');
                     refreshSrtControls();
                     return;
                 }
-                if (wasInvalid) current.srtInvalidCount = Math.max(0, current.srtInvalidCount - 1);
+                if (wasInvalid) {
+                    delete draft[field];
+                    if (!Object.keys(draft).length) drafts.delete(cue);
+                    current.srtInvalidCount = Math.max(0, current.srtInvalidCount - 1);
+                }
                 target.setAttribute('aria-invalid', 'false');
                 if (field === 'start') cue.start_ms = parsed; else cue.end_ms = parsed;
                 target.value = formatSrtTimestamp(parsed);
@@ -1928,6 +2056,6 @@
             activeCueIndex: current ? current.activeCueIndex : -1, srtHasBackup: Boolean(current?.srtHasBackup),
             srtStaleAssets: current?.srtStaleAssets ? {...current.srtStaleAssets} : {edited_video: false, tts_audio: false}}),
         helpers: {actionableWarnings, estimatedDuration, defaults, validateOptions, validCrop, containRect, adjustCrop, safeOutputUrl, validTask, draftStorageKey, validatedDraft,
-            formatSrtTimestamp, parseSrtTimestamp, findActiveCueIndex, sliceWordsBalanced}};
+            formatSrtTimestamp, parseSrtTimestamp, findActiveCueIndex, sliceWordsBalanced, srtWindow}};
     window.addEventListener('load', init);
 })();

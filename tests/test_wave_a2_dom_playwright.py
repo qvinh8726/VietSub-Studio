@@ -516,7 +516,10 @@ class WaveA2RealDomPlaywrightTests(unittest.TestCase):
                 #    no cross-project watermark contamination & preserved dragged crop.
                 # =========================================================================
                 # Trigger invalid timestamp on cue #1 -> srtInvalidCount === 1, Save disabled.
-                first_start = page.locator('#editor-srt-list input[data-srt-field="start"]').first
+                # The list only renders rows near its viewport and step 3 scrolled it to cue #18: back to the top,
+                # and name the row, since the first rendered row changes as the list scrolls.
+                page.evaluate("() => { document.getElementById('editor-srt-list').scrollTop = 0; }")
+                first_start = page.locator('#editor-srt-list .editor-srt-row[data-cue-index="0"] input[data-srt-field="start"]')
                 first_start.fill("bad-timestamp")
                 first_start.dispatch_event("change")
                 self.assertEqual(page.evaluate("() => VietSubEditor.state().srtInvalidCount"), 1)
