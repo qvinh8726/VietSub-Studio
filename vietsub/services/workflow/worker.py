@@ -212,6 +212,7 @@ def run_queue_worker():
         stop_worker = False
         try:
             host.start_prefetch_thread()
+            host.start_ocr_worker()
             prepared_video = None
             if job_data.get("source_video"):
                 prepared_video = {
