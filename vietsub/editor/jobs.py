@@ -1,16 +1,58 @@
 """Serial editor task queue, independent from the legacy VietSub workflow queue."""
 import copy
 import json
+import math
 import os
+import sqlite3
 from collections import OrderedDict
 from queue import Queue
 from threading import Event, RLock, Thread
 import time
 import uuid
 
+from vietsub.core import jobstore
+
 from .process import EditorCancelled, check_cancel
 
 TERMINAL = {"success", "error", "cancelled"}
+STORE_KIND = "editor"
+STORE_KEEP = 500
+INTERRUPTED_ERROR = "App đã đóng khi Auto Edit đang chạy. Output cũ được giữ; hãy chạy lại."
+
+
+def _json_safe(value):
+    """A copy of ``value`` that always serializes as strict JSON (non-finite numbers become None)."""
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if value is None or isinstance(value, (str, int)):
+        return value
+    if isinstance(value, dict):
+        return {str(key): _json_safe(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple, set, frozenset)):
+        return [_json_safe(item) for item in value]
+    return str(value)
+
+
+def _history_entry(source):
+    """The public, path-free view of one stored task. Stored values are not trusted: wrong types are dropped."""
+    def text(key, limit):
+        value = source.get(key)
+        return value[:limit] if isinstance(value, str) else ""
+
+    def number(key):
+        value = source.get(key)
+        return value if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) else None
+
+    warnings = source.get("warnings")
+    return {
+        "id": text("id", 64), "job_id": text("job_id", 64), "action": text("action", 64),
+        "status": text("status", 32), "phase": text("phase", 64), "percent": number("percent") or 0,
+        "error": text("error", 6000),
+        "warnings": [item[:2000] for item in warnings if isinstance(item, str)][:50] if isinstance(warnings, list) else [],
+        "output_kind": text("output_kind", 32), "encoder": text("encoder", 32),
+        "created_at": number("created_at"), "started_at": number("started_at"), "finished_at": number("finished_at"),
+        "interrupted": source.get("interrupted") is True,
+    }
 
 
 def _discard_preview(task):
@@ -31,6 +73,8 @@ def _discard_preview(task):
 class EditorJobs:
     def __init__(self):
         self.lock = RLock()
+        self.store = None
+        self._on_store_error = None
         self.tasks = OrderedDict()
         self.events = {}
         self._callbacks = {}
@@ -69,6 +113,7 @@ class EditorJobs:
             if prepare:
                 prepare(copy.deepcopy(task))
             self.tasks[identifier] = task
+            self._persist_locked(identifier)
             self.events[identifier] = Event()
             self._callbacks[identifier] = (finish, after_terminal)
             self.work.put((identifier, execute, finish, after_terminal))
@@ -128,6 +173,7 @@ class EditorJobs:
                         finished_at=time.time(),
                     )
                     self._cancelled_queued.add(identifier)
+                    self._persist_locked(identifier)
                     cb = self._callbacks.pop(identifier, None)
                     if cb:
                         finish_cb, after_cb = cb
@@ -147,7 +193,90 @@ class EditorJobs:
 
     def _update(self, identifier, **values):
         with self.lock:
-            self.tasks[identifier].update(values)
+            task = self.tasks[identifier]
+            phase = task.get("phase")
+            task.update(values)
+            # Progress ticks stay in memory; the store is written when the task changes
+            # status or enters a new phase, which is a handful of times per task.
+            if "status" in values or task.get("phase") != phase:
+                self._persist_locked(identifier)
+
+    # -- durable history ------------------------------------------------------
+    def attach_store(self, store, on_error=None):
+        """Mirror tasks into a ``vietsub.core.jobstore.JobStore`` from now on (None detaches).
+
+        ``on_error`` is called once with the exception if the store stops working.
+        """
+        with self.lock:
+            self.store = store
+            self._on_store_error = on_error
+
+    def _store_failed(self, error):
+        """The history is best-effort: stop mirroring, say so once, never fail a task."""
+        with self.lock:
+            self.store = None
+            report, closing = self._on_store_error, self.closing
+        if report is not None and not closing:
+            report(error)
+
+    def _persist_locked(self, identifier):
+        store = self.store
+        if store is None:
+            return
+        task = self.tasks[identifier]
+        # Private keys (reserved paths, bookkeeping flags) stay in memory only.
+        payload = _json_safe({key: value for key, value in task.items() if not key.startswith("_")})
+        try:
+            store.save_job(STORE_KIND, identifier, task["status"], payload, created_at=task.get("created_at"))
+        except (OSError, ValueError, TypeError, sqlite3.Error) as error:
+            self._store_failed(error)
+
+    def recover_store(self):
+        """Record tasks an earlier run left unfinished as interrupted and bound the stored history.
+
+        Only the store changes. Nothing is loaded back into memory: what a project shows
+        after a restart still comes from its manifest, which validates the output path.
+        Returns the ids of the interrupted tasks.
+        """
+        store = self.store
+        if store is None:
+            return []
+        with self.lock:
+            live = {identifier for identifier, task in self.tasks.items() if task["status"] not in TERMINAL}
+        interrupted = []
+        try:
+            for record in store.list_jobs(STORE_KIND, states=(jobstore.PENDING, jobstore.ACTIVE)):
+                if record.id in live:
+                    continue
+                payload = dict(record.payload, status="error", phase="interrupted", error=INTERRUPTED_ERROR,
+                               interrupted=True)
+                store.save_job(STORE_KIND, record.id, "error", payload, created_at=record.created_at)
+                interrupted.append(record.id)
+            store.prune_finished(STORE_KIND, STORE_KEEP)
+        except (OSError, ValueError, TypeError, sqlite3.Error) as error:
+            self._store_failed(error)
+        return interrupted
+
+    def history(self, *, limit=50, offset=0):
+        """Recent tasks from the durable store, newest first, as metadata only.
+
+        File paths are left out on purpose: a stored path is not trusted, and an output
+        is only ever served for a task that is live or restored through its manifest.
+        """
+        store = self.store
+        if store is None:
+            return {"available": False, "total": 0, "tasks": []}
+        try:
+            records = store.list_jobs(STORE_KIND, newest_first=True, limit=limit, offset=offset)
+            total = store.count_jobs(STORE_KIND)
+        except (OSError, sqlite3.Error) as error:
+            self._store_failed(error)
+            return {"available": False, "total": 0, "tasks": []}
+        with self.lock:
+            live = {record.id: dict(self.tasks[record.id]) for record in records if record.id in self.tasks}
+        # A task that is still in memory reports its live progress instead of the stored row.
+        return {"available": True, "total": total,
+                "tasks": [_history_entry(live.get(record.id, record.payload)) for record in records]}
 
     def _run(self):
         while True:
@@ -164,6 +293,7 @@ class EditorJobs:
                 cancel = self.events[identifier]
                 if not cancel.is_set():
                     self.tasks[identifier].update(status="running", phase="prepare", started_at=time.time())
+                    self._persist_locked(identifier)
             result = {}
             terminal_state = "error"
             try:

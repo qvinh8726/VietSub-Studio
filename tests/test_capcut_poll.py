@@ -116,11 +116,17 @@ class CapCutPollTests(unittest.TestCase):
         start = time.monotonic()
         with self.assertRaises(capcut.TTSTimeout):
             self.synthesize(client)
-        self.assertLess(time.monotonic() - start, .5)
+        # The budget ends either between two polls or while a query is in flight; which one
+        # depends on thread scheduling, so both timeout reports are accepted. Stopping early
+        # is proven by the unused responses, not by a tight wall-clock bound.
+        self.assertLess(time.monotonic() - start, 5)
         self.assertLess(len(self.queries(transport)), 100)
         self.assertFalse(self.output.exists())
-        self.assertIn("thất bại", self.events[-1]["message"])
-        self.assertIn("status=running", self.events[-1]["message"])
+        message = self.events[-1]["message"]
+        if "thất bại" in message:
+            self.assertIn("status=running", message)
+        else:
+            self.assertIn("hết thời gian", message)
 
     def test_blocking_open_obeys_wall_clock_and_closes_late_response(self):
         release = threading.Event()

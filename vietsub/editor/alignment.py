@@ -11,13 +11,13 @@ import math
 import re
 from typing import Mapping, Sequence
 
+from vietsub import srt_utils
+
 
 class AlignmentError(ValueError):
     """Malformed or excessively large subtitle/timeline input."""
 
 
-_STAMP = r"(\d{2,3}):([0-5]\d):([0-5]\d)[,.](\d{3})"
-_TIMING = re.compile(r"^" + _STAMP + r"[ \t]+-->[ \t]+" + _STAMP + r"$")
 _LABEL = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,47}$")
 
 
@@ -41,16 +41,38 @@ def _milliseconds(value, name: str, *, zero: bool = True) -> int:
     return value
 
 
+def _srt_error_message(error: srt_utils.SrtSyntaxError, max_text: int) -> str:
+    cue, position, limit = error.cue, error.position, error.limit
+    text_length = f"Cue {cue}: text must contain 1–{max_text} characters"
+    timing = f"Cue {cue}: invalid, unordered, or excessive timing"
+    shape = f"Cue {position}: expected an index, timestamps, and text"
+    return {
+        "too_large": "SRT exceeds 4 MiB of text",
+        "empty": "SRT contains no cues",
+        "control_chars": "SRT contains unsupported control characters or invalid Unicode",
+        "too_many_cues": f"SRT exceeds {limit} cues",
+        "block_shape": shape,
+        "index_too_long": shape,
+        "index_invalid": f"Cue {position}: index must be positive and unique",
+        "timing_invalid": f"Cue {cue}: invalid SRT timestamps",
+        "timing_order": timing,
+        "timing_too_late": timing,
+        "missing_separator": f"Cue {cue}: a timestamp line inside the text; the blank line between cues is missing",
+        "text_empty": text_length,
+        "text_too_long": text_length,
+        "total_text_too_long": f"SRT exceeds {limit} text characters",
+    }[error.code]
+
+
 def parse_srt(contents: str, *, max_text: int = 2000, max_cues: int = 1000,
               max_total_text: int = 200_000, max_duration_ms: int = 7_200_000,
               allow_empty: bool = False) -> list[dict]:
-    """Parse strict SRT, preserving Unicode and multiline text; reject bad input.
+    """Parse SRT for TTS with the app's single grammar (``srt_utils.parse_cues``).
 
-    A BOM, CRLF, and dot millisecond separators are accepted. Indices must be
-    positive/unique, times chronological, and each end greater than its start.
-    Invalid blocks are never silently skipped. ``max_text`` is per-cue characters.
-    ``allow_empty`` retains timed empty cues for TTS to omit speech while keeping
-    the original timeline; malformed indices/timestamps still fail validation.
+    Only the capacity limits are specific to TTS: cue count, characters per cue
+    (``max_text``), total characters and timeline length. Invalid blocks are never
+    silently skipped. ``allow_empty`` retains timed empty cues for TTS to omit
+    speech while keeping the original timeline.
     """
     if not isinstance(contents, str):
         raise AlignmentError("SRT contents must be text")
@@ -58,42 +80,12 @@ def parse_srt(contents: str, *, max_text: int = 2000, max_cues: int = 1000,
                         (max_total_text, "max_total_text"), (max_duration_ms, "max_duration_ms")):
         if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
             raise AlignmentError(f"{name} must be a positive integer")
-    if len(contents) > 4 * 1024 * 1024:
-        raise AlignmentError("SRT exceeds 4 MiB of text")
-    contents = contents.lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n").strip()
-    if not contents:
-        raise AlignmentError("SRT contains no cues")
-    if any((ord(char) < 32 and char not in "\n\t") or 0xD800 <= ord(char) <= 0xDFFF for char in contents):
-        raise AlignmentError("SRT contains unsupported control characters or invalid Unicode")
-    blocks = re.split(r"\n[ \t]*\n+", contents)
-    if len(blocks) > max_cues:
-        raise AlignmentError(f"SRT exceeds {max_cues} cues")
-    cues, seen, total, previous_start = [], set(), 0, -1
-    for position, block in enumerate(blocks, 1):
-        lines = block.strip().split("\n")
-        if len(lines) < (2 if allow_empty else 3) or not re.fullmatch(r"[0-9]{1,9}", lines[0].strip()):
-            raise AlignmentError(f"Cue {position}: expected an index, timestamps, and text")
-        index = int(lines[0].strip())
-        if index <= 0 or index in seen:
-            raise AlignmentError(f"Cue {position}: index must be positive and unique")
-        seen.add(index)
-        timing = _TIMING.fullmatch(lines[1].strip())
-        if not timing:
-            raise AlignmentError(f"Cue {index}: invalid SRT timestamps")
-        numbers = [int(item) for item in timing.groups()]
-        start = ((numbers[0] * 60 + numbers[1]) * 60 + numbers[2]) * 1000 + numbers[3]
-        end = ((numbers[4] * 60 + numbers[5]) * 60 + numbers[6]) * 1000 + numbers[7]
-        if end <= start or start < previous_start or end > max_duration_ms:
-            raise AlignmentError(f"Cue {index}: invalid, unordered, or excessive timing")
-        text = "\n".join(line.strip() for line in lines[2:]).strip()
-        if (not text and not allow_empty) or len(text) > max_text:
-            raise AlignmentError(f"Cue {index}: text must contain 1–{max_text} characters")
-        total += len(text)
-        if total > max_total_text:
-            raise AlignmentError(f"SRT exceeds {max_total_text} text characters")
-        cues.append({"index": index, "start_ms": start, "end_ms": end, "text": text})
-        previous_start = start
-    return cues
+    limits = srt_utils.SrtLimits(max_cues=max_cues, max_cue_chars=max_text, max_total_chars=max_total_text,
+                                 max_end_ms=max_duration_ms, max_bytes=None, max_chars=4 * 1024 * 1024)
+    try:
+        return srt_utils.parse_cues(contents, allow_empty=allow_empty, limits=limits, strip_lines=True)
+    except srt_utils.SrtSyntaxError as error:
+        raise AlignmentError(_srt_error_message(error, max_text)) from None
 
 
 def atempo_chain(speed: float) -> str:

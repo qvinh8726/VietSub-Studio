@@ -84,7 +84,8 @@ test('legacy data handles and token/version metadata keep their exact values', (
 test('workbench loads local deferred scripts in dependency order without inline event handlers', () => {
     const scripts = nodes.filter(node => node.tag === 'script');
     assert.deepEqual(scripts.map(node => node.attrs.src), [
-        '/static/sakuga-vfx.js', '/static/workbench.js', '/static/editor.js', '/static/uploader.js', '/static/app.js',
+        '/static/api-token.js', '/static/sakuga-vfx.js', '/static/workbench.js', '/static/editor.js', '/static/uploader.js',
+        '/static/app.js',
     ]);
     for (const script of scripts) assert.ok(Object.hasOwn(script.attrs, 'defer'), script.attrs.src);
     for (const [, body] of html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)) assert.equal(body.trim(), '');

@@ -23,10 +23,13 @@ Thank you for helping improve VietSub Studio. Cảm ơn bạn đã muốn đóng
    ```powershell
    python -m pip install -r requirements-dev.txt
    python tools/lint_baseline.py
+   python -m pyright
    python -m pip_audit -r requirements-build.txt
+   python -m coverage run -m unittest discover -s tests
+   python -m coverage report
    ```
 
-   Ruff and Bandit findings that predate this gate are recorded in `tools/lint-baseline.json`, so only new findings fail. After fixing old findings, tighten the baseline with `python tools/lint_baseline.py --update`. The code is not auto-formatted yet: do not run `ruff format` on existing files.
+   `pyright` checks the modules listed under `[tool.pyright]` in strict mode, and `coverage report` enforces the floor for `vietsub/core` and `vietsub/services` set in `pyproject.toml`. Ruff and Bandit findings that predate this gate are recorded in `tools/lint-baseline.json`, so only new findings fail. After fixing old findings, tighten the baseline with `python tools/lint_baseline.py --update`. The code is not auto-formatted yet: do not run `ruff format` on existing files.
 
 6. For UI changes, verify both desktop and a narrow mobile viewport.
 7. Explain what changed, why it changed, and how it was tested in the pull request.
@@ -56,10 +59,13 @@ Good first contributions include documentation fixes, clearer diagnostics, new u
    ```powershell
    python -m pip install -r requirements-dev.txt
    python tools/lint_baseline.py
+   python -m pyright
    python -m pip_audit -r requirements-build.txt
+   python -m coverage run -m unittest discover -s tests
+   python -m coverage report
    ```
 
-   Các phát hiện của Ruff và Bandit có từ trước được ghi trong `tools/lint-baseline.json`, nên chỉ phát hiện mới mới làm hỏng kiểm tra. Sau khi sửa phát hiện cũ, siết lại baseline bằng `python tools/lint_baseline.py --update`. Mã chưa được định dạng tự động: đừng chạy `ruff format` trên file có sẵn.
+   `pyright` kiểm tra kiểu ở chế độ strict cho các module liệt kê trong `[tool.pyright]`, còn `coverage report` áp ngưỡng coverage của `vietsub/core` và `vietsub/services` đặt trong `pyproject.toml`. Các phát hiện của Ruff và Bandit có từ trước được ghi trong `tools/lint-baseline.json`, nên chỉ phát hiện mới mới làm hỏng kiểm tra. Sau khi sửa phát hiện cũ, siết lại baseline bằng `python tools/lint_baseline.py --update`. Mã chưa được định dạng tự động: đừng chạy `ruff format` trên file có sẵn.
 
 6. Nếu sửa giao diện, hãy kiểm tra cả desktop và màn hình mobile hẹp.
 7. Pull request cần mô tả thay đổi, lý do và cách đã kiểm thử.

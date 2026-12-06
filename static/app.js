@@ -1,5 +1,5 @@
         const byId = id => document.getElementById(id);
-        const apiToken = document.querySelector('meta[name="api-token"]').content;
+        const apiToken = () => document.querySelector('meta[name="api-token"]').content;
         const appVersion = document.querySelector('meta[name="app-version"]').content;
         const steps = ['resolve', 'download', 'ocr', 'translate', 'done'];
         const statusLabels = { queued: 'Đang chờ', running: 'Đang chạy', success: 'Hoàn tất', error: 'Lỗi', cancelled: 'Đã huỷ' };
@@ -90,7 +90,8 @@
             const method = (fetchOptions.method || 'GET').toUpperCase();
             const timeoutMs = requestedTimeout ?? (method === 'GET' ? 15000 : 60000);
             const headers = new Headers(fetchOptions.headers || {});
-            headers.set('X-VietSub-Token', apiToken);
+            if (window.VietSubToken) await window.VietSubToken.ready;
+            headers.set('X-VietSub-Token', apiToken());
             const nextOptions = {...fetchOptions, headers};
             if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method) && !headers.has('Content-Type') && !(fetchOptions.body instanceof FormData)) {
                 headers.set('Content-Type', 'application/json');
