@@ -35,10 +35,11 @@ jobs:
           python -m py_compile app.py automate.py tools/make_release.py tools/sign_release.py tools/workbench_qa.py tools/phase1_qa.py tools/phase2_qa.py tools/phase3_qa.py tools/system_qa.py tools/editor_live_smoke.py tools/editor_portable_smoke.py tools/lint_baseline.py tools/complexity_gate.py tools/nvenc_quality.py tools/srt_reader_check.py tools/exe_window_smoke.py tools/sqlite_sync_folder_check.py tools/record_contracts.py
           python -m compileall -q vietsub
       # The render, TTS-mix and OCR-transcode tests run real FFmpeg; without it they are skipped.
-      # Pinned to the last 8.x: FFmpeg 9 removed -filter_complex_script, which the TTS pipeline still uses
-      # (13 TTS tests fail on 9.1.0). Lift the pin together with that fix; desktop-ui uses the same version.
+      # The current release here; the ffmpeg-8 job runs the media tests again on the previous major.
       - name: Install FFmpeg for the media tests
-        run: if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) { choco install ffmpeg --version=8.1.2 --yes --no-progress }
+        run: |
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) { choco install ffmpeg --yes --no-progress }
+          (ffmpeg -hide_banner -version)[0]
       - name: Run unit tests
         run: python -m coverage run -m unittest discover -s tests -v
       # Scope and floor are set in pyproject.toml ([tool.coverage.*]): vietsub/core and vietsub/services.
@@ -105,6 +106,27 @@ jobs:
       - name: Secrets are refused without a supported secret store
         run: python -m unittest tests.test_desktop_secrets -v
 
+  ffmpeg-8:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          architecture: x64
+          cache: pip
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt -r requirements-test.txt
+      - name: Install FFmpeg 8
+        run: |
+          choco install ffmpeg --version=8.1.2 --yes --no-progress
+          $version = (ffmpeg -hide_banner -version)[0]
+          Write-Output $version
+          if ($version -notmatch 'version 8\.') { throw "Expected FFmpeg 8, found: $version" }
+      - name: Media tests on FFmpeg 8
+        run: python -m unittest tests.test_tts_parallel tests.test_tts_pitch_scope tests.test_editor_tts tests.test_audio_speed tests.test_editor_render -v
+
   desktop-ui:
     needs: unit-tests
     runs-on: windows-latest
@@ -123,7 +145,7 @@ jobs:
         run: |
           python -m pip install -r requirements.txt
           python -m playwright install chromium
-          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) { choco install ffmpeg --version=8.1.2 --yes --no-progress }
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) { choco install ffmpeg --yes --no-progress }
       - name: Exercise desktop layouts, crop and keyboard interaction
         run: python tools/workbench_qa.py --output workbench-qa
       - name: Exercise Creator Workbench handoff and cleanup

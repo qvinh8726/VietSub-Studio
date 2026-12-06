@@ -131,15 +131,17 @@ class ParallelTTSTests(unittest.TestCase):
     def run_track(self, **kwargs):
         return self.service.synthesize_srt(self.source, self.output, voice=VOICE, **kwargs)
 
-    def test_parallel_completion_order_correct_timeline_and_filter_scripts(self):
+    def test_parallel_completion_order_correct_timeline_and_inline_filter_graphs(self):
         self.service.batch_size = 3
         commands = []
         original = self.service._ffmpeg
         def record(argv):
             commands.append(argv)
-            self.assertIn("-filter_complex_script", argv)
-            script = Path(argv[argv.index("-filter_complex_script") + 1])
-            self.assertTrue(script.is_file())
+            self.assertFalse({"-filter_complex_script", "-/filter_complex"} & set(argv),
+                             "FFmpeg 9 removed -filter_complex_script; an inline graph works on every version")
+            graph = argv[argv.index("-filter_complex") + 1]
+            self.assertIn("[cue0]", graph)
+            self.assertNotIn("\n", graph)
             return original(argv)
         with patch.object(self.service, "_ffmpeg", side_effect=record):
             result = self.run_track()

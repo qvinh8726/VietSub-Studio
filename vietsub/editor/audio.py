@@ -10,6 +10,16 @@ import math
 from .alignment import atempo_chain
 
 
+def aac_args():
+    """FFmpeg's native AAC encoder with its "fast" coder, on every FFmpeg version.
+
+    FFmpeg documents it as better and much faster than the default above 64 kbit/s. It also
+    avoids a hang of FFmpeg 9.1, whose default coders loop forever on a near-silent band right
+    before an onset (FFmpeg issue 25580): exactly how a TTS voice track starts.
+    """
+    return ("-c:a", "aac", "-aac_coder", "fast")
+
+
 def audio_effects(options, *, sample_rate=48000):
     """Build a safe audio chain shared by original, instrumental and TTS tracks."""
     speed = options.get("speed", 1.0)

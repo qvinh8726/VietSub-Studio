@@ -10,7 +10,7 @@ import threading
 
 from . import process
 from .options import normalize
-from .audio import track_audio_effects
+from .audio import aac_args, track_audio_effects
 
 _ENCODERS = {}
 _ENCODER_LOCK = threading.Lock()
@@ -466,7 +466,7 @@ def _encode(task, inputs, graph, full_graph, audio_label, temporary):
         # made the video filters, not the encoder, the bottleneck (1.4-1.7x slower).
         command = [task.ffmpeg, "-hide_banner", "-y", *inputs,
                    "-filter_complex", full_graph, "-map", graph["output_label"]]
-        command += ["-map", audio_label, "-c:a", "aac", "-b:a", "192k"] if audio_label else ["-an"]
+        command += ["-map", audio_label, *aac_args(), "-b:a", "192k"] if audio_label else ["-an"]
         command += [*_encoder_args(selected), "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-metadata:s:v:0", "rotate=0", "-t", str(task.duration),
                     "-progress", "pipe:1", "-nostats", str(temporary)]
         task.update(phase="render", percent=0, fps=0, encoder=selected)

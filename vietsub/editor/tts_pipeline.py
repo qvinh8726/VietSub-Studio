@@ -216,9 +216,7 @@ def canonical_batch(service, items, directory, speed, pitch):
         outputs += ["-map", f"[cue{index}]", "-ar", str(SAMPLE_RATE), "-ac", "1", "-c:a", "pcm_s16le", "-t", "600", "-f", "wav", str(target)]
         pending.append((position, target, cached, metadata))
     if pending:
-        script = directory / "normalize.filters"
-        script.write_text(";\n".join(filters), encoding="utf-8")
-        service._ffmpeg(["-filter_complex_threads", "1", *inputs, "-filter_complex_script", str(script), *outputs])
+        service._ffmpeg(["-filter_complex_threads", "1", *inputs, "-filter_complex", ";".join(filters), *outputs])
         for position, target, cached, metadata in pending:
             check_cancel(service.cancel)
             info = _wav_info(target)
@@ -247,9 +245,8 @@ def align_batch(service, items, canonical, directory):
     labels = "".join(f"[cue{index}]" for index in range(len(items)))
     filters.append(f"{labels}amix=inputs={len(items)}:duration=longest:normalize=0,"
                    f"apad,atrim=end_sample={(end - start) * SAMPLE_RATE // 1000}[batch]")
-    script, target = directory / "align.filters", directory / "aligned.wav"
-    script.write_text(";\n".join(filters), encoding="utf-8")
-    service._ffmpeg(["-filter_complex_threads", "1", *inputs, "-filter_complex_script", str(script), "-map", "[batch]",
+    target = directory / "aligned.wav"
+    service._ffmpeg(["-filter_complex_threads", "1", *inputs, "-filter_complex", ";".join(filters), "-map", "[batch]",
                      "-ar", str(SAMPLE_RATE), "-ac", "1", "-c:a", "pcm_s16le", "-f", "wav", str(target)])
     return target, fits, start, end
 

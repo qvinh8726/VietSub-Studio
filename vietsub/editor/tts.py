@@ -40,6 +40,7 @@ import wave
 from vietsub.core import fsio
 
 from .alignment import AlignmentError, atempo_chain, cue_audio_filter, cue_windows, fit_cue, parse_srt
+from .audio import aac_args
 from .capcut_tts import (CapCutClient, ProviderUnavailable, TTSCancelled, TTSError,
                          TTSTimeout, catalog_voices, check_cancel, validate_text)
 
@@ -672,7 +673,8 @@ class TTSService:
                     os.fsync(dst.fileno())
             else:
                 form, codec = formats[extension]
-                self._ffmpeg(["-i", str(source), "-vn", "-c:a", codec, "-f", form, str(temporary)])
+                codec_args = aac_args() if codec == "aac" else ("-c:a", codec)
+                self._ffmpeg(["-i", str(source), "-vn", *codec_args, "-f", form, str(temporary)])
             if not temporary.stat().st_size:
                 raise TTSError("Audio output is empty")
             check_cancel(self.cancel)
