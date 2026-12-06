@@ -87,10 +87,13 @@ def _probe_media(path, ffprobe):
 # 144x144 with "Frame Dimension less than the minimum supported value"), so the probe
 # and the automatic choice both use a size every supported GPU accepts.
 ENCODER_PROBE_SIZE = 256
-# Measured against libx264 veryfast crf 20 on 1080x1920 vertical-reframe output: cq 23
-# gave files 1.8-2.9x larger at the same SSIM, cq 28 matches size and SSIM on detailed
-# content and stays within 1.7x on flat synthetic content.
-NVENC_CQ = 28
+# Chosen by measurement (tools/nvenc_quality.py; SSIM, PSNR and VMAF against a lossless copy,
+# frames paired by index): 23 is the highest value that is not below libx264 veryfast crf 20
+# on every clip measured, six pieces of real footage and three synthetic ones. cq 28 scored
+# lower on five of the six real clips (up to -0.011 SSIM, -1.9 dB PSNR); cq 24 matches on
+# real footage but loses 0.8 dB on a synthetic fractal. The price is size: 1.2-3.4x the
+# libx264 bitrate on the real clips. tests/test_render_quality.py keeps the setting honest.
+NVENC_CQ = 23
 
 
 def detect_encoders(ffmpeg, *, refresh=False):

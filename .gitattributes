@@ -10,3 +10,5 @@
 *.bat text eol=crlf
 *.ico binary
 *.jpg binary
+
+tests/fixtures/srt/*.srt -text

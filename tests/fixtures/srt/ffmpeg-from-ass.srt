@@ -1,0 +1,17 @@
+1
+00:00:01,000 --> 00:00:03,500
+<font size="48">Xin chào, đây là <i>phụ đề</i> thử nghiệm</font>
+
+2
+00:00:03,200 --> 00:00:06,000
+<font size="48">{\an8}Dòng ở trên cùng
+Dòng thứ hai</font>
+
+3
+00:00:06,500 --> 00:00:09,000
+<font size="48"><b>Chữ đậm</b> và <font color="#ff0000">chữ màu đỏ</font></font>
+
+4
+01:02:03,450 --> 01:02:05,000
+<font size="48">Câu ở giờ thứ hai</font>
+
