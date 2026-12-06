@@ -37,6 +37,7 @@ from vietsub.core.providers import ProviderRegistry
 from vietsub.services import providers as builtin_providers
 from vietsub.services.ocr import videocr as ocr_videocr
 from vietsub.services.ocr import runner as ocr_runner
+from vietsub.services.ocr import ahead as ocr_ahead
 from vietsub.services.translate import api_client as translate_api_client
 from vietsub.services.translate import api_translate as translate_api
 from vietsub.services.translate import gemini as translate_gemini
@@ -736,6 +737,7 @@ def request_app_shutdown():
     thread = prefetch_thread
     if thread and thread.is_alive() and thread is not current:
         thread.join(timeout=5)
+    OCR_WORKER.stop(timeout=10)
     # The worker checks shutdown_event before claiming another job; wait for it so a
     # job that starts during shutdown cannot leave VideOCR running.
     worker = queue_worker_thread
@@ -2777,7 +2779,14 @@ execute_videocr_command = ocr_runner.execute_videocr_command
 transcode_videocr_chunk = ocr_runner.transcode_videocr_chunk
 read_videocr_srt_entries = ocr_runner.read_videocr_srt_entries
 write_merged_videocr_srt = ocr_runner.write_merged_videocr_srt
+plan_videocr = ocr_runner.plan_videocr
+videocr_plan_geometry = ocr_runner.videocr_plan_geometry
+videocr_plan_key = ocr_runner.videocr_plan_key
+execute_videocr_plan = ocr_runner.execute_videocr_plan
 run_videocr = ocr_runner.run_videocr
+# One OCR worker for the session: it OCRs the next queued video while the running job translates.
+OCR_WORKER = ocr_ahead.create_worker()
+start_ocr_worker = ocr_ahead.start_worker
 
 @browser_automation
 def resolve_url_via_browser(short_url, notebook_url=""):

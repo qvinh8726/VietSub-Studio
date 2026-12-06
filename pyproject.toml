@@ -46,6 +46,7 @@ include = [
     "vietsub/desktop/platform_win.py",
     "vietsub/desktop/secrets.py",
     "vietsub/services/diagnostics.py",
+    "vietsub/services/ocr/worker.py",
     "vietsub/services/providers.py",
 ]
 typeCheckingMode = "strict"
