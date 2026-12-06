@@ -414,9 +414,13 @@ class TTSService:
         return digest.hexdigest()
 
     def _cache_voice(self, provider, voice):
-        """What identifies a voice's audio; an adapter whose output also depends on a setting (a model) extends it."""
-        identity = getattr(self.providers.get(provider), "cache_identity", None)
-        return identity(voice) if callable(identity) else voice
+        """What identifies a voice's audio; an adapter whose output also depends on a setting (a model) extends it.
+
+        Only a method its class defines counts, so a mock adapter keeps the plain voice.
+        """
+        adapter = self.providers.get(provider)
+        identity = getattr(type(adapter), "cache_identity", None)
+        return identity(adapter, voice) if callable(identity) else voice
 
     def _adapter_synthesize(self, adapter, text, voice, output):
         # One service instance belongs to one queue job. Propagate the caller's
