@@ -350,7 +350,7 @@ Giai đoạn này **chưa hoàn tất toàn bộ** 11 mục của kế hoạch. 
   2. ~~Hai bước CI mới (`coverage report`, `pyright`) trên runner GitHub.~~ Đã kiểm chứng: cả 5 job của PR #26 đều xanh.
   3. ~~Bộ đọc SRT hợp nhất trên file SRT thật và file do công cụ khác xuất ra.~~ Đã kiểm chứng: 9/9 file SRT thật trên máy này được nhận; fixture xuất từ FFmpeg và các dạng của công cụ khác có test (`tests/test_srt_foreign_tools.py`).
   4. ~~`jobs.sqlite3` khi chạy từ mã nguồn trong thư mục OneDrive.~~ Đã kiểm chứng bằng `tools/sqlite_sync_folder_check.py` ngay trong thư mục này (OneDrive đang chạy): 4 lần, không lỗi, `integrity_check` ok.
-  5. Trên máy không phải Windows, app từ chối lưu bí mật: PR hoàn tất Giai đoạn 2 thêm job CI `other-systems` chạy `tests/test_desktop_secrets.py` trên Ubuntu và macOS; kết quả xem ở CI của PR đó (máy này chỉ có Windows).
+  5. ~~Trên máy không phải Windows, app từ chối lưu bí mật.~~ Đã kiểm chứng trên runner thật của GitHub: job `other-systems` của PR #29 chạy `tests/test_desktop_secrets.py` trên `ubuntu-latest` và `macos-latest`, 7 test đạt (bỏ qua 1 test chỉ dành cho DPAPI), gồm test dùng đúng kho bí mật mà app tự chọn ở đó.
 
 ### Hoàn tất Giai đoạn 2 (PR `upgrade/v3-phase2-complete`)
 
@@ -395,8 +395,9 @@ Chưa làm, hoặc chưa kiểm được:
 1. `ResourceLocks` chưa thay các lock cũ (phần cuối của Task 9).
 2. Ba hàm `run` hạng F của `tools/workbench_qa.py`, `phase1_qa.py`, `system_qa.py` chưa tách; cổng độ phức tạp chỉ phủ `app.py`, `automate.py`, `vietsub/`.
 3. Fixture cho lượt dịch thành công chưa ghi (cần API key thật; công cụ ghi nhận key qua `VIETSUB_RECORD_API_KEY`). Trang NotebookLM chưa ghi được (cần đăng nhập Google); luồng Gemini chỉ có test với trang giả lập.
-4. Ba bước CI mới chưa từng chạy trên runner của GitHub: bài kiểm cửa sổ WebView2, job `other-systems` (Ubuntu, macOS) và các test dùng FFmpeg trong job `unit-tests`. Kết quả xem ở CI của PR.
-5. Chưa soi bằng mắt video NVENC `-cq 23`; kết luận dựa trên SSIM, PSNR và VMAF.
+4. Bài kiểm cửa sổ WebView2 mới chạy trên máy này; trên runner của GitHub nó là một bước của job `package-smoke`, kết quả xem ở CI của PR #29.
+5. **FFmpeg 9 chưa được hỗ trợ ở phần TTS** (lỗi có sẵn, lộ ra khi job `unit-tests` bắt đầu cài FFmpeg): `vietsub/editor/tts_pipeline.py` dùng `-filter_complex_script`, tuỳ chọn đã bị gỡ ở FFmpeg 9. Với FFmpeg 9.1.0 của Chocolatey, 13 test của `test_tts_parallel` và `test_tts_pitch_scope` lỗi (FFmpeg thoát với "Option not found") và 1 test phổ tần không đạt. CI ghim FFmpeg 8.1.2 cho cả `unit-tests` và `desktop-ui`. Việc cần làm ngoài Giai đoạn 2: chuyển sang `-/filter_complex` (có từ FFmpeg 7) và chạy lại các test đó trên FFmpeg 9.
+6. Chưa soi bằng mắt video NVENC `-cq 23`; kết luận dựa trên SSIM, PSNR và VMAF.
 
 ## Giai đoạn 3 — Tính năng nâng cao và giao diện
 
