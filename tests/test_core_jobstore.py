@@ -64,6 +64,53 @@ class JobStoreTests(unittest.TestCase):
         self.assertEqual(jobstore.canonical_state("awaiting_user_submit"), jobstore.ACTIVE)
         self.assertEqual(jobstore.canonical_state("uncertain"), jobstore.FAILED)
 
+    def test_replacing_a_kind_writes_only_the_difference_and_keeps_the_order_of_arrival(self):
+        first = [("a", "queued", {"n": 1}, 50.0), ("b", "running", {"n": 2}, 10.0), ("c", "success", {"n": 3}, 30.0)]
+        self.assertEqual(self.store.replace_jobs("vietsub", first), (3, 0, 0))
+        self.store.save_job("upload", "a", "scheduled", {"other": "kind"})
+        # "b" is gone, "c" changed, "d" is new; "a" is untouched and keeps its row.
+        self.now = 2000.0
+        second = [("a", "queued", {"n": 1}, 50.0), ("c", "error", {"n": 3, "error": "x"}, 30.0), ("d", "queued", {}, 5.0)]
+        self.assertEqual(self.store.replace_jobs("vietsub", second), (1, 1, 1))
+        jobs = self.store.list_jobs("vietsub", by_insertion=True)
+        self.assertEqual([(job.id, job.status, job.payload) for job in jobs],
+                         [("a", "queued", {"n": 1}), ("c", "error", {"n": 3, "error": "x"}), ("d", "queued", {})])
+        self.assertEqual([job.updated_at for job in jobs], [1000.0, 2000.0, 2000.0], "an unchanged row is not rewritten")
+        self.assertEqual([job.id for job in self.store.list_jobs("vietsub")], ["d", "c", "a"], "the default order is by creation time")
+        self.assertEqual(self.store.replace_jobs("vietsub", second), (0, 0, 0))
+        self.assertEqual(self.store.get_job("upload", "a").payload, {"other": "kind"}, "other kinds are left alone")
+        self.assertEqual(self.store.replace_jobs("vietsub", []), (0, 0, 3))
+        self.assertEqual(self.store.count_jobs("vietsub"), 0)
+
+    def test_a_replacement_that_cannot_be_stored_changes_nothing(self):
+        self.store.replace_jobs("vietsub", [("a", "queued", {"n": 1}, 1.0)])
+        for bad in ([("b", "queued", {}, 2.0), ("c", "exploded", {}, 3.0)],
+                    [("b", "queued", {"x": float("inf")}, 2.0)],
+                    [("b", "queued", {}, 2.0), ("b", "queued", {}, 2.0)]):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                self.store.replace_jobs("vietsub", bad)
+            self.assertEqual([job.id for job in self.store.list_jobs("vietsub")], ["a"])
+        self.store.save_job("vietsub", "after", "queued", {})           # the store is still usable
+
+    def test_importing_adds_only_unknown_jobs_and_records_the_marker_in_the_same_transaction(self):
+        self.store.save_job("vietsub", "kept", "success", {"from": "store"})
+        added = self.store.import_jobs(
+            "vietsub", [("old-1", "error", {"n": 1}, 1.0), ("kept", "queued", {"from": "file"}, 2.0),
+                        ("old-2", "queued", {"n": 2}, 3.0)], meta={"vietsub.legacy": "digest-1"})
+        self.assertEqual(added, 2)
+        self.assertEqual([(job.id, job.payload) for job in self.store.list_jobs("vietsub", by_insertion=True)],
+                         [("kept", {"from": "store"}), ("old-1", {"n": 1}), ("old-2", {"n": 2})])
+        self.assertEqual(self.store.get_meta("vietsub.legacy"), "digest-1")
+        with self.assertRaises(ValueError):
+            self.store.import_jobs("vietsub", [("new", "queued", {}, 1.0), ("bad", "exploded", {}, 1.0)],
+                                   meta={"vietsub.legacy": "digest-2"})
+        self.assertIsNone(self.store.get_job("vietsub", "new"))
+        self.assertEqual(self.store.get_meta("vietsub.legacy"), "digest-1", "a failed import leaves no marker")
+
+    def test_a_committed_write_is_flushed_to_disk(self):
+        # synchronous=FULL: the upload queue's "about to publish" checkpoint must survive a power loss.
+        self.assertEqual(self.store._db.execute("PRAGMA synchronous").fetchone()[0], 2)
+
     def test_after_a_restart_unfinished_jobs_become_interrupted(self):
         for job_id, status in (("done", "success"), ("run", "running"), ("wait", "queued"), ("stop", "cancelled")):
             self.store.save_job("editor", job_id, status, {})

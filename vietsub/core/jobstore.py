@@ -12,7 +12,7 @@ import os
 import sqlite3
 import threading
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -28,6 +28,8 @@ _STATES = {
 }
 TERMINAL_STATES = frozenset({DONE, FAILED, CANCELLED})
 _SELECT_JOBS = "SELECT id, kind, status, payload, created_at, updated_at FROM jobs WHERE kind = ?"
+#: One job handed to replace_jobs / import_jobs: (id, status, payload, creation time or None for "now").
+JobInput = tuple[str, str, dict[str, Any], float | None]
 
 
 def canonical_state(status: str) -> str:
@@ -119,7 +121,9 @@ class JobStore:
         self._lock = threading.RLock()
         self._db = sqlite3.connect(self.path, check_same_thread=False, isolation_level=None, timeout=busy_timeout)
         self._db.execute("PRAGMA journal_mode=WAL")
-        self._db.execute("PRAGMA synchronous=NORMAL")
+        # FULL: a committed write is on disk. The upload queue records "about to publish" before
+        # the irreversible click, and that record must survive a power loss.
+        self._db.execute("PRAGMA synchronous=FULL")
         self._db.execute("PRAGMA foreign_keys=ON")
         try:
             self._create_schema()
@@ -177,14 +181,77 @@ class JobStore:
                 "updated_at = excluded.updated_at",
                 (job_id, kind, status, encoded, now if created_at is None else created_at, now))
 
+    @staticmethod
+    def _encoded(jobs: Iterable[JobInput]) -> list[tuple[str, str, str, float | None]]:
+        """Check and serialize jobs before any of them is written."""
+        seen: set[str] = set()
+        encoded: list[tuple[str, str, str, float | None]] = []
+        for job_id, status, payload, created_at in jobs:
+            canonical_state(status)
+            if job_id in seen:
+                raise ValueError(f"Duplicate job id: {job_id!r}")
+            seen.add(job_id)
+            encoded.append((job_id, status, json.dumps(payload, ensure_ascii=False, allow_nan=False), created_at))
+        return encoded
+
+    def replace_jobs(self, kind: str, jobs: Iterable[JobInput]) -> tuple[int, int, int]:
+        """Make the jobs of ``kind`` exactly ``jobs`` in one transaction: (added, changed, deleted).
+
+        A job whose status and payload are unchanged is not rewritten, and a job keeps its row,
+        so ``list_jobs(by_insertion=True)`` returns the jobs in the order they first arrived.
+        """
+        wanted = self._encoded(jobs)
+        now = self._clock()
+        added = changed = 0
+        with self._transaction():
+            stored: dict[str, tuple[str, str]] = {
+                row[0]: (row[1], row[2])
+                for row in self._db.execute("SELECT id, status, payload FROM jobs WHERE kind = ?", (kind,))}
+            for job_id, status, payload, created_at in wanted:
+                current = stored.pop(job_id, None)
+                if current is None:
+                    self._db.execute(
+                        "INSERT INTO jobs (id, kind, status, payload, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+                        (job_id, kind, status, payload, now if created_at is None else created_at, now))
+                    added += 1
+                elif current != (status, payload):
+                    self._db.execute("UPDATE jobs SET status = ?, payload = ?, updated_at = ? WHERE kind = ? AND id = ?",
+                                     (status, payload, now, kind, job_id))
+                    changed += 1
+            for job_id in stored:
+                self._db.execute("DELETE FROM jobs WHERE kind = ? AND id = ?", (kind, job_id))
+        return added, changed, len(stored)
+
+    def import_jobs(self, kind: str, jobs: Iterable[JobInput], *, meta: Mapping[str, str] | None = None) -> int:
+        """Add the jobs whose id the kind does not have yet; returns how many were added.
+
+        ``meta`` values are stored in the same transaction, so a marker that says "this
+        file was imported" exists exactly when its jobs do.
+        """
+        wanted = self._encoded(jobs)
+        now = self._clock()
+        added = 0
+        with self._transaction():
+            for job_id, status, payload, created_at in wanted:
+                added += self._db.execute(
+                    "INSERT INTO jobs (id, kind, status, payload, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?) "
+                    "ON CONFLICT (kind, id) DO NOTHING",
+                    (job_id, kind, status, payload, now if created_at is None else created_at, now)).rowcount
+            for key, value in (meta or {}).items():
+                self._db.execute("INSERT INTO meta (key, value) VALUES (?, ?) "
+                                 "ON CONFLICT (key) DO UPDATE SET value = excluded.value", (key, value))
+        return added
+
     def get_job(self, kind: str, job_id: str) -> JobRecord | None:
         with self._lock:
             row = self._db.execute(_SELECT_JOBS + " AND id = ?", (kind, job_id)).fetchone()
         return None if row is None else _job(row)
 
     def list_jobs(self, kind: str, *, states: Iterable[str] | None = None, limit: int | None = None,
-                  offset: int = 0, newest_first: bool = False) -> list[JobRecord]:
-        order = " ORDER BY created_at DESC, rowid DESC" if newest_first else " ORDER BY created_at ASC, rowid ASC"
+                  offset: int = 0, newest_first: bool = False, by_insertion: bool = False) -> list[JobRecord]:
+        """Jobs of a kind by creation time, or with ``by_insertion`` in the order they were first stored."""
+        direction = "DESC" if newest_first else "ASC"
+        order = f" ORDER BY rowid {direction}" if by_insertion else f" ORDER BY created_at {direction}, rowid {direction}"
         with self._lock:
             rows = self._db.execute(_SELECT_JOBS + order, (kind,)).fetchall()
         records = [_job(row) for row in rows]
