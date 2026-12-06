@@ -36,6 +36,7 @@ from vietsub import glossary as translation_glossary
 from vietsub import manifest as project_manifest
 from vietsub import srt_utils
 from vietsub import updater as app_updater
+from vietsub.api.openapi import build_document as build_openapi_document
 from vietsub.core import fsio
 from vietsub.core.cache import TtlCache
 from vietsub.services.ocr import videocr as ocr_videocr
@@ -7990,6 +7991,38 @@ def handle_glossaries():
         return api_error(f"Không thể lưu từ điển: {error}", 503)
 
 
+@app.route('/api/glossaries/export', methods=['POST'])
+def export_glossaries_route():
+    """Write every glossary that has content into one JSON file in the config folder."""
+    data = request.get_json(silent=True)
+    if data != {}:
+        return api_error("Yêu cầu xuất từ điển không nhận tham số.", 400)
+    bundle = translation_glossary.export_profiles(CONFIG_DIR)
+    if not bundle["profiles"]:
+        return api_error("Chưa có bộ từ điển nào có nội dung để xuất.", 400)
+    target = Path(CONFIG_DIR) / "exports" / f"glossaries-{time.strftime('%Y%m%d-%H%M%S')}.json"
+    try:
+        fsio.write_json_atomic(target, bundle, trailing_newline=True)
+    except OSError as error:
+        return api_error(f"Không ghi được file xuất từ điển: {error}", 503)
+    return jsonify({"path": str(target), "profiles": len(bundle["profiles"])})
+
+
+@app.route('/api/glossaries/import', methods=['POST'])
+def import_glossaries_route():
+    """Add the glossaries of an exported file as new profiles; existing ones are never changed."""
+    try:
+        created = translation_glossary.import_profiles(CONFIG_DIR, request.get_json(silent=True))
+    except ValueError as error:
+        return api_error(error, 400)
+    except OSError as error:
+        return api_error(f"Không thể lưu từ điển đã nhập: {error}", 503)
+    return jsonify({
+        "imported": [{"id": profile["id"], "name": profile["name"], "entries": len(profile["entries"])} for profile in created],
+        "glossaries": translation_glossary.list_glossaries(CONFIG_DIR),
+    })
+
+
 @app.route('/api/glossaries/active', methods=['POST'])
 def set_active_glossary_route():
     data = request.get_json(silent=True)
@@ -8384,6 +8417,12 @@ def get_progress():
     except ValueError:
         after_log_index = 0
     return jsonify(progress_snapshot(after_log_index))
+
+@app.route('/api/openapi.json')
+def openapi_document():
+    """OpenAPI description of this local API, generated from the route table."""
+    return jsonify(build_openapi_document(app, APP_VERSION))
+
 
 @app.route('/api/diagnostics/export', methods=['POST'])
 def export_diagnostics():

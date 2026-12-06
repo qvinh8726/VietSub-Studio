@@ -391,7 +391,7 @@ python -m pip install -r requirements-build.txt
 .\build_portable.bat
 ```
 
-[build_portable](<build_portable.bat>) dùng [spec one-file](<VietSub Studio Portable.spec>), tạo EXE, đóng gói bằng [make_release](<tools/make_release.py>) và kiểm tra hợp đồng updater. Tên output lấy phiên bản trong source tại lúc build, không lấy từ tiêu đề README:
+[build_portable](<build_portable.bat>) dùng [file spec chung](<VietSub Studio.spec>) ở chế độ one-file (`VIETSUB_BUILD_LAYOUT=onefile`), tạo EXE, đóng gói bằng [make_release](<tools/make_release.py>) và kiểm tra hợp đồng updater. Tên output lấy phiên bản trong source tại lúc build, không lấy từ tiêu đề README:
 
 ```text
 dist_portable/VietSub Studio.exe
@@ -399,7 +399,7 @@ release/VietSub-Studio-Portable-v<version>.zip
 release/VietSub-Studio-Portable-v<version>.zip.sha256.txt
 ```
 
-[build_app](<build_app.bat>) và [spec onedir](<VietSub Studio.spec>) là lựa chọn đóng gói khác. Đọc [hướng dẫn phát hành](<RELEASING.md>) trước khi publish; tạo file ZIP tại máy không tự tạo GitHub Release.
+[build_app](<build_app.bat>) dùng cùng file spec ở chế độ onedir (`VIETSUB_BUILD_LAYOUT=onedir`), tạo một thư mục có EXE và thư viện nằm cạnh nhau. Cả hai chế độ đều không nén bằng UPX. Đọc [hướng dẫn phát hành](<RELEASING.md>) trước khi publish; tạo file ZIP tại máy không tự tạo GitHub Release.
 
 ### Bản đồ source
 

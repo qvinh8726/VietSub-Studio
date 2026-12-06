@@ -43,5 +43,24 @@ class QualityGateTests(unittest.TestCase):
         self.assertIn("-r requirements-test.txt", (ROOT / "requirements-dev.txt").read_text(encoding="utf-8"))
 
 
+class BuildRecipeTests(unittest.TestCase):
+    def test_there_is_one_spec_without_upx_and_every_build_entry_point_uses_it(self):
+        specs = sorted(path.name for path in ROOT.glob("*.spec"))
+        self.assertEqual(specs, ["VietSub Studio.spec"])
+        lines = (ROOT / specs[0]).read_text(encoding="utf-8").splitlines()
+        spec = "\n".join(line for line in lines if not line.lstrip().startswith("#"))      # code only
+        self.assertIn("USE_UPX = False", spec)
+        self.assertNotIn("upx=True", spec)
+        self.assertEqual(spec.count("upx=USE_UPX"), 2, "the EXE and the onedir COLLECT both follow the switch")
+        for layout, script in (("onefile", "build_portable.bat"), ("onedir", "build_app.bat")):
+            text = (ROOT / script).read_text(encoding="utf-8")
+            self.assertIn(f"set VIETSUB_BUILD_LAYOUT={layout}", text, script)
+            self.assertIn('"VietSub Studio.spec"', text, script)
+        self.assertIn("VIETSUB_BUILD_LAYOUT: onefile", WORKFLOW)
+        self.assertIn('"VietSub Studio.spec"', WORKFLOW)
+        for document in ("README.md", "RELEASING.md", "docs/v2.0.2-cleanup-audit.md"):
+            self.assertNotIn("Portable.spec", (ROOT / document).read_text(encoding="utf-8"), document)
+
+
 if __name__ == "__main__":
     unittest.main()

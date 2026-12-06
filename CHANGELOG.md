@@ -4,6 +4,18 @@ All notable changes to VietSub Studio are documented here.
 
 ## [Unreleased]
 
+### Từ điển
+
+- Thiết lập → Dịch thuật & Từ điển có hai nút "Xuất ra file" và "Nhập từ file…" để chép các bộ từ điển sang máy khác. Nhập chỉ thêm bộ mới (tên trùng được đánh số), không bao giờ sửa bộ đang có; file sai thì không có gì được lưu.
+
+### Tự động hoá
+
+- Thêm mô tả OpenAPI của API cục bộ, sinh từ bảng route: `GET /api/openapi.json` và bản lưu `docs/openapi.json` (83 đường dẫn, 94 thao tác). Tài liệu liệt kê đường dẫn, phương thức, tham số và header token; chưa mô tả nội dung request và response.
+
+### Đóng gói
+
+- Chỉ còn một file spec (`VietSub Studio.spec`) cho cả hai kiểu đóng gói, chọn bằng `VIETSUB_BUILD_LAYOUT=onefile` hoặc `onedir`. Tắt nén UPX để giảm cảnh báo nhầm của phần mềm diệt virus và để kết quả build không phụ thuộc việc máy build có cài UPX hay không.
+
 ### Thiết lập
 
 - Thêm nút "Xuất gói chẩn đoán": tạo file ZIP trong thư mục cấu hình gồm phiên bản app và công cụ, thiết lập không nhạy cảm và phần cuối nhật ký đã che bí mật, để gửi kèm khi báo lỗi.
