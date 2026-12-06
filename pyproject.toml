@@ -40,12 +40,16 @@ include = [
     "vietsub/core/fsio.py",
     "vietsub/core/jobstore.py",
     "vietsub/core/queue_filter.py",
+    "vietsub/core/providers.py",
+    "vietsub/core/ratelimit.py",
     "vietsub/core/resources.py",
     "vietsub/core/subtitle_ops.py",
     "vietsub/core/ui_language.py",
     "vietsub/desktop/platform_win.py",
     "vietsub/desktop/secrets.py",
     "vietsub/services/diagnostics.py",
+    "vietsub/services/ocr/worker.py",
+    "vietsub/services/providers.py",
 ]
 typeCheckingMode = "strict"
 pythonVersion = "3.12"

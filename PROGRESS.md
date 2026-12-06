@@ -435,17 +435,29 @@ Nhánh PR: `upgrade/v3-phase3`, xếp chồng lên `upgrade/v3-phase2`. Giai đo
 - 982 test Python đạt (bỏ qua 7), 229 test Node đạt; cổng lint và pyright đạt.
 - **[CHƯA KIỂM CHỨNG]** việc mở Explorer trỏ tới file sau khi tạo (trong lần thử tôi thay `explorer.exe` bằng lệnh vô hại để không bật cửa sổ trên máy).
 
+### GĐ3 Phiên 2A — Provider registry, OCR worker thường trú, dịch song song
+
+Nhánh PR: `feat/v3-phase3-engine`, tách từ `main` sau khi gộp #29 (`363caae`). Chỉ ba mục này.
+
+- **Provider registry.** Mới `vietsub/core/providers.py` (strict): `ProviderSpec` (loại, id, nhãn, khả năng, giới hạn gọi, giá trị mặc định), protocol `OcrProvider` và `TranslationProvider`, `ProviderRegistry` tra theo loại và id. Khai báo đủ sáu loại (nguồn, OCR, ASR, dịch, TTS, đăng); phiên này đăng ký VideOCR và bốn backend dịch (`vietsub/services/providers.py`). Bước OCR và bước dịch của quy trình gọi provider qua registry thay vì rẽ nhánh theo tên. `SUPPORTED_TRANSLATION_PROVIDERS` và `TRANSLATION_PROVIDER_PRESETS` sinh từ registry, giá trị không đổi (có test giữ). `AppContext` có thêm `providers`. Id provider không có trong registry nay báo lỗi thay vì ngầm đi qua API; 2 test của `test_storage_publish.py` dùng id `"openai"` không tồn tại đã đổi sang `"custom"`.
+- **Dịch song song có giới hạn tốc độ và retry.** Mới `vietsub/core/ratelimit.py` (strict): `RateLimit` và `RequestGate` (số request đang chạy, số request bắt đầu mỗi phút, khoảng nghỉ chung). `translate_srt_via_api` dịch song song các đoạn chưa có trong `.parts`, theo giới hạn của provider: DeepSeek và OpenRouter 4 request cùng lúc (DeepSeek cho 500 request đồng thời mỗi tài khoản; OpenRouter không giới hạn theo phút với model trả phí), model `:free` của OpenRouter 2 cùng lúc và 20 request/phút, API tuỳ chỉnh 2, máy chủ localhost 1. Gặp 429 hoặc 503, mọi đoạn của job chờ hết khoảng nghỉ (theo `Retry-After` nếu có) và số request cùng lúc giảm một nửa cho phần còn lại của job. Retry từng đoạn giữ như cũ (3 lần, 2/4/8 giây). Một đoạn lỗi thì đoạn chưa bắt đầu không chạy nữa, đoạn đang gửi chạy xong và được lưu, nên chạy lại chỉ dịch phần thiếu; lỗi trả ra là huỷ nếu có huỷ, nếu không là lỗi của đoạn sớm nhất. Luồng phụ nhận cờ huỷ và chế độ log của job. Cấu hình không ghi giới hạn thì dịch tuần tự như trước.
+- **OCR worker thường trú.** VideOCR không có chế độ server (đã xem `videocr-cli.exe --help` của bản cài trên máy: mỗi lần chạy là một tiến trình cho một video, PaddleOCR khởi động lại ở mỗi lượt), nên không giữ được model giữa các video. Thứ thường trú là một luồng OCR sống suốt phiên (`vietsub/services/ocr/worker.py`, strict; nối với app ở `ocr/ahead.py`): trong lúc job hiện tại dịch, GPU rảnh, luồng này OCR trước video kế tiếp của hàng đợi (khi video đã có trên đĩa) vào file tạm. Tới bước OCR, job đó dùng lại kết quả nếu khoá trùng. Khoá gồm kích thước và SHA-256 của 1 MiB đầu và cuối video (không theo đường dẫn, vì video được chuyển vào thư mục dự án), ngôn ngữ, crop, độ phân giải, cờ GPU, model, số khung bỏ qua, thời lượng và bản VideOCR. Lượt chạy trước cùng khoá đang dở thì job chờ và hiện tiến độ của lượt đó; khác khoá thì lượt đó bị dừng trước khi job tự chạy, nên không bao giờ có hai VideOCR cùng lúc. Lượt chạy trước cũng dừng khi job rời hàng đợi hoặc app đóng; log của nó chỉ vào file nhật ký (tiền tố `[PREFETCH]`). `run_videocr` tách thành `plan_videocr` (đọc thiết lập một lần), `videocr_plan_key` và `execute_videocr_plan`.
+- **Kiểm bằng VideOCR thật trên máy này** (RTX 5060, clip 8 giây): lượt OCR trước chạy trong luồng thường trú mất 63,4 giây (phần lớn là PaddleOCR khởi động), 15 dòng tiến độ thật tới bộ theo dõi; bước OCR của job sau đó mất 0,14 giây và không chạy VideOCR (cùng nội dung, khác đường dẫn); một lượt cho khoá khác dừng trong 0,19 giây khi job cần GPU, không còn tiến trình `videocr-cli.exe`.
+- Test mới: `test_core_providers.py` (11), `test_core_ratelimit.py` (4), `test_translate_parallel.py` (6), `test_ocr_worker.py` (15). Chạy cục bộ, chỉ trên phần liên quan: 36 test mới đạt (lặp 5 lần, không chập chờn); cùng các module bị ảnh hưởng (`test_app`, `test_manifest`, `test_storage_publish`, `test_contracts`, `test_services_layout`, `test_core_context`, hàng đợi, VideOCR…) là 461 test đạt, bỏ qua 2; ruff và bandit không có phát hiện mới; pyright strict 0 lỗi trên 15 module (thêm 4); cổng độ phức tạp đạt. Bộ test đầy đủ và bản EXE để CI của PR chạy.
+- **[CHƯA KIỂM CHỨNG]** một hàng đợi thật nhiều video (tải, OCR trước, dịch) trong cửa sổ app; tranh chấp GPU khi OCR trước chạy cùng lúc với render NVENC của Auto Pipeline (`ResourceLocks` nhóm "gpu" vẫn chưa nối, xem Giai đoạn 2); dịch song song với API key thật.
+- **Chưa làm** trong ba mục này: đưa provider nguồn, TTS, đăng vào registry (vẫn dùng registry riêng: `vietsub/sources/registry.py`, `TTSService.register`, `uploader/adapters.py`); chỉnh số request song song trong Thiết lập.
+
 ### Tổng kết Giai đoạn 3
 
 Giai đoạn 3 của kế hoạch rất rộng. **Phần lớn chưa làm.** Tôi chỉ làm ba mục kiểm chứng được trọn vẹn trên máy này; bảng dưới ghi đúng thực trạng.
 
 | Mục của kế hoạch | Kết quả |
 |---|---|
-| Protocol và registry cho provider (nguồn, OCR, ASR, dịch, TTS, đăng) | **Chưa làm** |
+| Protocol và registry cho provider (nguồn, OCR, ASR, dịch, TTS, đăng) | Một phần (Phiên 2A): registry và protocol; OCR và dịch đã đăng ký, nguồn/TTS/đăng chưa |
 | Preset nhà cung cấp dịch thành file dữ liệu | **Chưa làm** |
-| OCR worker thường trú | **Chưa làm** (cần VideOCR thật để thiết kế và thử) |
+| OCR worker thường trú | Xong (Phiên 2A): luồng OCR thường trú, OCR trước video kế tiếp trong lúc dịch |
 | `AsrProvider` cục bộ (kiểu Whisper) | **Chưa làm** |
-| Dịch song song, giới hạn tốc độ, cache, ngữ cảnh, ước tính chi phí | **Chưa làm** |
+| Dịch song song, giới hạn tốc độ, cache, ngữ cảnh, ước tính chi phí | Một phần (Phiên 2A): song song, giới hạn tốc độ, retry. Cache, ngữ cảnh, ước tính chi phí chưa làm |
 | Tham số hoá ngôn ngữ đích | **Chưa làm** |
 | Xuất SRT, VTT, ASS, song ngữ | Một phần: WebVTT và SRT song ngữ. ASS độc lập chưa có |
 | Hậu kỳ: tách, gộp, giãn theo tốc độ đọc, xem diff, áp dụng từng phần | Một phần: tách và gộp (chỉ API), giãn theo tốc độ đọc và dời mốc (API + giao diện). Xem diff và áp dụng từng phần chưa có |
@@ -521,7 +533,7 @@ Giai đoạn 4 **mới làm được một phần nhỏ**. Bảng dưới ghi đ
 
 - Giai đoạn 1: xong 13/13 task (PR #25).
 - Giai đoạn 2: PR #26 (phần nền) và PR `upgrade/v3-phase2-complete` (phần còn lại). Còn hai việc chưa làm: `ResourceLocks` thay các lock cũ, và tách 3 hàm `run` hạng F của script QA trong `tools/`.
-- Giai đoạn 3: một phần nhỏ (PR #27). Công cụ phụ đề, công tắc cập nhật, gói chẩn đoán.
+- Giai đoạn 3: một phần (PR #27 và Phiên 2A). Công cụ phụ đề, công tắc cập nhật, gói chẩn đoán; provider registry, OCR worker thường trú, dịch song song.
 - Giai đoạn 4: một phần nhỏ (PR #28). Một file spec, tắt UPX, OpenAPI, xuất và nhập từ điển.
 
-`app.py` còn 4.658 dòng (từ 9.348 ở v2.1.0): route và điều phối đã ra `vietsub/api` và `vietsub/services`. Các hạng mục lớn nhất chưa làm: provider registry, OCR worker thường trú, ASR, dịch song song, TTS chính thức, i18n, trình sửa SRT ảo hoá, tìm kiếm hàng đợi, installer và winget, MCP, Plugin SDK.
+`app.py` còn 4.658 dòng (từ 9.348 ở v2.1.0): route và điều phối đã ra `vietsub/api` và `vietsub/services`. Các hạng mục lớn nhất chưa làm: ASR, TTS chính thức, i18n, trình sửa SRT ảo hoá, tìm kiếm hàng đợi, installer và winget, MCP, Plugin SDK.
