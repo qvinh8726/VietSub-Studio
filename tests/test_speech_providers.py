@@ -12,7 +12,13 @@ import urllib.error
 from pathlib import Path
 from unittest.mock import patch
 
-from vietsub.core.providers import ProviderRegistry, ProviderSpec
+from vietsub.core.providers import (
+    Factory,
+    ProviderFactory,
+    ProviderRegistry,
+    ProviderSpec,
+    UnknownProvider,
+)
 from vietsub.editor import capcut_tts, providers, tts
 from vietsub.editor import options as editor_options
 from vietsub.services.tts import azure_speech, elevenlabs, http
@@ -47,47 +53,36 @@ def reply(status=200, body=b"", headers=None):
 
 
 class RegistryTests(unittest.TestCase):
-    def test_specs_describe_bounds_and_create_lazily(self):
-        registry = ProviderRegistry("demo")
+    def test_factories_build_lazily_and_check_the_protocol(self):
+        registry = ProviderRegistry()
         built = []
-        registry.register(ProviderSpec("first_one", "First", official=True, local=False, requires_key=True,
-                                       default_workers=2, max_workers=4, workers_setting="first_workers"),
-                          lambda **options: built.append(options) or "adapter")
+        spec = ProviderSpec(kind="tts", id="first_one", label="First", capabilities=frozenset({"official"}))
+        registry.register(Factory(spec, lambda **options: built.append(options) or "adapter"))
         self.assertEqual(built, [], "nothing is built at registration")
-        self.assertEqual(registry.names(), ("first_one",))
-        self.assertEqual(registry.create("first_one", key="value"), "adapter")
+        self.assertEqual(registry.ids("tts"), ("first_one",))
+        self.assertEqual(registry.get("tts", "first_one", ProviderFactory).create(key="value"), "adapter")
         self.assertEqual(built, [{"key": "value"}])
-        spec = registry.spec("first_one")
-        self.assertEqual(spec.workers({}), 2)
-        self.assertEqual(spec.workers({"first_workers": 4}), 4)
-        for bad in (0, 5, True, "3"):
-            with self.subTest(bad=bad), self.assertRaises(ValueError):
-                spec.workers({"first_workers": bad})
-        self.assertEqual(registry.describe(), [{"name": "first_one", "label": "First", "official": True,
-                                                "local": False, "requires_key": True, "max_workers": 4}])
-
-    def test_bad_declarations_and_unknown_names_are_refused(self):
-        registry = ProviderRegistry("demo")
-        registry.register(ProviderSpec("only", "Only", official=False, local=True, requires_key=False), dict)
         with self.assertRaises(ValueError):
-            registry.register(ProviderSpec("only", "Again", official=False, local=True, requires_key=False), dict)
-        for name in ("", "Upper", "x", "has-dash"):
-            with self.subTest(name=name), self.assertRaises(ValueError):
-                ProviderSpec(name, "Label", official=False, local=True, requires_key=False)
-        with self.assertRaises(ValueError):
-            ProviderSpec("too_many", "Label", official=False, local=True, requires_key=False, default_workers=3, max_workers=2)
-        for name in ("missing", None, 3):
-            with self.subTest(name=name), self.assertRaises(ValueError):
-                registry.spec(name)
+            registry.register(Factory(spec, dict))
+        with self.assertRaises(UnknownProvider):
+            registry.get("tts", "missing", ProviderFactory)
 
     def test_tts_registry_is_the_one_list_of_providers(self):
-        self.assertEqual(providers.TTS_PROVIDERS.names(), ("capcut_internal", "edge_tts", "elevenlabs", "azure_speech"))
-        official = [spec.name for spec in providers.TTS_PROVIDERS.specs() if spec.official]
+        self.assertEqual(providers.tts_names(), ("capcut_internal", "edge_tts", "elevenlabs", "azure_speech"))
+        official = [spec.id for spec in providers.TTS_PROVIDERS.specs("tts") if "official" in spec.capabilities]
         self.assertEqual(official, ["elevenlabs", "azure_speech"])
-        for name in providers.TTS_PROVIDERS.names():
+        for name in providers.tts_names():
             self.assertEqual(editor_options.normalize({"tts_provider": name})["tts_provider"], name)
         with self.assertRaises(ValueError):
             editor_options.normalize({"tts_provider": "openai"})
+        eleven = providers.tts_spec("elevenlabs")
+        self.assertEqual(providers.describe(eleven), {"name": "elevenlabs", "label": "ElevenLabs", "official": True,
+                                                      "local": False, "requires_key": True, "max_workers": 10})
+        self.assertEqual(providers.configured_workers(eleven, {}), 2)
+        self.assertEqual(providers.configured_workers(eleven, {"editor_tts_elevenlabs_workers": 10}), 10)
+        for bad in (0, 11, True, "3"):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                providers.configured_workers(eleven, {"editor_tts_elevenlabs_workers": bad})
 
 
 class HttpTests(unittest.TestCase):

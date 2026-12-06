@@ -9,8 +9,8 @@ from flask import Blueprint, jsonify, request
 from vietsub.api.accepts import accepts
 from vietsub.api.schema import Body, Field
 from vietsub.core.context import HOST as host
+from vietsub.services.asr import registry as asr_registry
 from vietsub.services.asr import settings as asr_settings
-from vietsub.services.asr.registry import ASR_PROVIDERS, DEFAULT_PROVIDER
 from vietsub.services.tts import settings as tts_settings
 
 bp = Blueprint("audio", __name__)
@@ -36,9 +36,9 @@ AUDIO_SETTINGS_BODY = Body({
 
 
 def _view(config):
-    from vietsub.editor.providers import TTS_PROVIDERS
-    return {"asr": {**asr_settings.view(config), "providers": ASR_PROVIDERS.describe()},
-            "tts": {**tts_settings.view(config), "providers": TTS_PROVIDERS.describe()}}
+    from vietsub.editor.providers import describe_all
+    return {"asr": {**asr_settings.view(config), "providers": asr_registry.describe()},
+            "tts": {**tts_settings.view(config), "providers": describe_all()}}
 
 
 @bp.route("/api/audio/settings", methods=["GET", "POST"])
@@ -71,6 +71,6 @@ def audio_settings():
 def asr_status():
     """Whether the selected Python runtime has faster-whisper, and the speech recognition settings."""
     config = host.load_app_config()
-    engine = ASR_PROVIDERS.create(DEFAULT_PROVIDER, settings=asr_settings.from_config(config),
-                                  runtime_python=config.get("editor_runtime_python") or None)
+    engine = asr_registry.create(asr_registry.DEFAULT_PROVIDER, settings=asr_settings.from_config(config),
+                                 runtime_python=config.get("editor_runtime_python") or None)
     return jsonify({**engine.availability(), "settings": asr_settings.view(config)})

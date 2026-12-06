@@ -5,6 +5,8 @@ import functools
 from collections.abc import Callable, Mapping
 from typing import Any, Protocol
 
+from vietsub.core.providers import ProviderRegistry
+
 
 class AppContext(Protocol):
     """What EditorAPI and UploaderAPI need from the host application, and nothing else.
@@ -65,6 +67,9 @@ class AppContext(Protocol):
     # Resource cleanup helpers
     close_quietly: Callable[..., Any]
     close_in_background: Callable[..., Any]
+
+    # OCR and translation backends by kind and id
+    providers: ProviderRegistry
 
     # The other feature APIs; None until the host has registered them.
     editor_api: Any

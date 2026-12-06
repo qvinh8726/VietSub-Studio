@@ -72,8 +72,8 @@ class AdaptiveThrottle:
 
 
 def safe_workers(service, provider):
-    from .providers import TTS_PROVIDERS
-    maximum = TTS_PROVIDERS.spec(provider).max_workers if provider in TTS_PROVIDERS.names() else 8
+    from .providers import max_workers, tts_names, tts_spec
+    maximum = max_workers(tts_spec(provider)) if provider in tts_names() else 8
     value = service.workers.get(provider, 1)
     if type(value) is not int or not 1 <= value <= maximum:
         raise ValueError(f"TTS workers for {provider} must be an integer from 1 to {maximum}")
@@ -92,8 +92,8 @@ def fetch_cues(service, cues, voice, provider, speed, pitch, allow_fallback, *, 
     stop, events, local = threading.Event(), Queue(), threading.local()
     cancel = CombinedCancel(service.cancel, stop)
     executor = ThreadPoolExecutor(max_workers=maximum, thread_name_prefix="tts-cue")
-    from .providers import TTS_PROVIDERS
-    label = TTS_PROVIDERS.spec(provider).label if provider in TTS_PROVIDERS.names() else provider
+    from .providers import tts_names, tts_spec
+    label = tts_spec(provider).label if provider in tts_names() else provider
     completed, next_index = 0, 0
     pending, results = {}, {}
 

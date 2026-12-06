@@ -1,6 +1,8 @@
 """Running VideOCR: locating the CLI, building its command, long videos in segments, cancel and timeout."""
 import ast
 import copy
+import hashlib
+import json
 import math
 import os
 import shutil
@@ -223,6 +225,10 @@ def execute_videocr_command(cmd, output_srt, *, allow_empty=False, timeout_secon
                 # A long video is scanned in segments; each one covers its own part of the step.
                 start, end = getattr(host.workflow_context, "ocr_span", None) or (0.0, 1.0)
                 host.report_step_progress(start + (end - start) * fraction, 1)
+                # The resident OCR worker keeps the progress of a run made ahead of time.
+                observer = getattr(host.workflow_context, "ocr_progress_observer", None)
+                if observer is not None:
+                    observer(start + (end - start) * fraction)
 
     completed = False
     try:
@@ -389,16 +395,16 @@ def write_merged_videocr_srt(entries, output_srt):
     return output_srt
 
 
-def run_videocr(
-    video_path,
-    ocr_lang="ch",
-    output_srt=None,
-    crop_coords=None,
-    use_saved_crop=True,
-    video_resolution=None,
-):
-    host.check_cancel_requested()
-    host.workflow_context.ocr_span = None       # a cancelled segmented run must not leave its span behind
+#: Bytes read from each end of a video for the key of its OCR result.
+KEY_SAMPLE_BYTES = 1024 * 1024
+
+
+def plan_videocr(video_path, ocr_lang="ch", crop_coords=None, use_saved_crop=True, video_resolution=None):
+    """Read once what one VideOCR run depends on: the CLI, crop, resolution, speed settings and duration.
+
+    run_videocr executes exactly this plan, and the resident OCR worker compares the keys of
+    plans (videocr_plan_key) to know whether a result made ahead of time still applies.
+    """
     videocr_cli = host.resolve_videocr_cli()
     if not os.path.isfile(videocr_cli):
         raise FileNotFoundError(f"Không tìm thấy VideOCR CLI tại: {videocr_cli}")
@@ -406,18 +412,6 @@ def run_videocr(
     host.log_to_app("Cấu hình toạ độ nhận diện chữ phụ đề...")
     coords = host.get_saved_crop_coords() if use_saved_crop else host.validate_crop_coords(crop_coords)
     res = host.validate_video_resolution(video_resolution) if video_resolution else host.get_video_resolution(video_path)
-    # Bind the exact geometry used by this OCR invocation to its workflow thread.
-    # Reading Settings again after OCR could pick a different default crop.
-    host.workflow_context.ocr_geometry = {
-        "crop_coords": copy.deepcopy(coords) if res else None,
-        "video_resolution": {"width": res[0], "height": res[1]} if res else None,
-    }
-    video_dir = os.path.dirname(video_path)
-    video_name_no_ext = os.path.splitext(os.path.basename(video_path))[0]
-    output_srt = output_srt or os.path.join(video_dir, video_name_no_ext + ".raw.srt")
-    os.makedirs(os.path.dirname(os.path.abspath(output_srt)), exist_ok=True)
-    if os.path.exists(output_srt):
-        os.remove(output_srt)
     pixel_crop = None
     if coords and res:
         width, height = res
@@ -455,120 +449,211 @@ def run_videocr(
         frames_to_skip = None
     if frames_to_skip is not None:
         host.log_to_app(f"OCR bỏ qua {frames_to_skip} khung hình giữa mỗi lần quét.")
+    return {
+        "video_path": video_path,
+        "cli": videocr_cli,
+        "ocr_lang": ocr_lang,
+        "coords": copy.deepcopy(coords),
+        "resolution": res,
+        "pixel_crop": pixel_crop,
+        "use_gpu": use_gpu,
+        "use_server_model": use_server_model,
+        "normalize_to_simplified": normalize_to_simplified,
+        "frames_to_skip": frames_to_skip,
+        "duration": host.get_video_duration_seconds(video_path),
+    }
 
-    duration = host.get_video_duration_seconds(video_path)
-    if duration and duration > host.VIDEOCR_CHUNK_THRESHOLD_SECONDS:
-        chunk_count = math.ceil(duration / host.VIDEOCR_CHUNK_SECONDS)
-        host.log_to_app(
-            f"Video dài {host.format_videocr_time(duration)}; chia thành {chunk_count} đoạn "
-            "để tránh VideOCR tích quá nhiều frame rồi bị crash."
-        )
-        entries = []
-        normalize_remaining_chunks = False
-        # ignore_cleanup_errors: a segment still held by a dying process must not
-        # replace the real error (cancel, timeout) with a PermissionError.
-        with tempfile.TemporaryDirectory(
-            prefix="VietSub-VideOCR-", ignore_cleanup_errors=True
-        ) as temporary_dir:
-            for chunk_index in range(chunk_count):
-                host.check_cancel_requested()
-                host.workflow_context.ocr_span = (chunk_index / chunk_count, (chunk_index + 1) / chunk_count)
-                start_seconds = chunk_index * host.VIDEOCR_CHUNK_SECONDS
-                end_seconds = min(duration, start_seconds + host.VIDEOCR_CHUNK_SECONDS)
-                chunk_timeout = host.videocr_timeout_seconds(end_seconds - start_seconds)
-                chunk_label = (
-                    f"{host.format_videocr_time(start_seconds)} - "
-                    f"{host.format_videocr_time(math.ceil(end_seconds))}"
+
+def videocr_plan_geometry(plan):
+    """The crop and resolution a plan OCRs with, as the project records them."""
+    res = plan["resolution"]
+    return {
+        "crop_coords": copy.deepcopy(plan["coords"]) if res else None,
+        "video_resolution": {"width": res[0], "height": res[1]} if res else None,
+    }
+
+
+def videocr_plan_key(plan):
+    """Identity of the subtitles a plan produces: the same key means the same inputs. Empty if unreadable."""
+    try:
+        with open(plan["video_path"], "rb") as video:
+            size = os.fstat(video.fileno()).st_size
+            sample = hashlib.sha256(video.read(KEY_SAMPLE_BYTES))
+            if size > KEY_SAMPLE_BYTES:
+                video.seek(max(KEY_SAMPLE_BYTES, size - KEY_SAMPLE_BYTES))
+                sample.update(video.read(KEY_SAMPLE_BYTES))
+        cli = os.stat(plan["cli"])
+    except OSError:
+        return ""
+    identity = {
+        **{name: value for name, value in plan.items() if name not in {"video_path", "cli"}},
+        "video": [size, sample.hexdigest()],
+        "cli": [os.path.normcase(os.path.abspath(plan["cli"])), cli.st_size, cli.st_mtime_ns],
+        "segments": [host.VIDEOCR_CHUNK_THRESHOLD_SECONDS, host.VIDEOCR_CHUNK_SECONDS],
+    }
+    encoded = json.dumps(identity, sort_keys=True, ensure_ascii=False, default=str).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()[:32]
+
+
+def _command_options(plan):
+    return {
+        "use_gpu": plan["use_gpu"],
+        "use_server_model": plan["use_server_model"],
+        "normalize_to_simplified": plan["normalize_to_simplified"],
+        "frames_to_skip": plan["frames_to_skip"],
+    }
+
+
+def _run_videocr_segments(plan, output_srt):
+    video_path, ocr_lang, duration = plan["video_path"], plan["ocr_lang"], plan["duration"]
+    coords, res, pixel_crop = plan["coords"], plan["resolution"], plan["pixel_crop"]
+    chunk_count = math.ceil(duration / host.VIDEOCR_CHUNK_SECONDS)
+    host.log_to_app(
+        f"Video dài {host.format_videocr_time(duration)}; chia thành {chunk_count} đoạn "
+        "để tránh VideOCR tích quá nhiều frame rồi bị crash."
+    )
+    entries = []
+    normalize_remaining_chunks = False
+    # ignore_cleanup_errors: a segment still held by a dying process must not
+    # replace the real error (cancel, timeout) with a PermissionError.
+    with tempfile.TemporaryDirectory(
+        prefix="VietSub-VideOCR-", ignore_cleanup_errors=True
+    ) as temporary_dir:
+        for chunk_index in range(chunk_count):
+            host.check_cancel_requested()
+            host.workflow_context.ocr_span = (chunk_index / chunk_count, (chunk_index + 1) / chunk_count)
+            start_seconds = chunk_index * host.VIDEOCR_CHUNK_SECONDS
+            end_seconds = min(duration, start_seconds + host.VIDEOCR_CHUNK_SECONDS)
+            chunk_timeout = host.videocr_timeout_seconds(end_seconds - start_seconds)
+            chunk_label = (
+                f"{host.format_videocr_time(start_seconds)} - "
+                f"{host.format_videocr_time(math.ceil(end_seconds))}"
+            )
+            host.log_to_app(f"OCR đoạn {chunk_index + 1}/{chunk_count} ({chunk_label})...")
+            chunk_entries = None
+            if not normalize_remaining_chunks:
+                direct_srt = os.path.join(temporary_dir, f"chunk-{chunk_index + 1:03d}.srt")
+                direct_cmd = host.build_videocr_command(
+                    video_path,
+                    direct_srt,
+                    ocr_lang,
+                    pixel_crop=pixel_crop,
+                    **_command_options(plan),
+                    time_start=start_seconds,
+                    time_end=end_seconds,
                 )
-                host.log_to_app(f"OCR đoạn {chunk_index + 1}/{chunk_count} ({chunk_label})...")
-                chunk_entries = None
-                if not normalize_remaining_chunks:
-                    direct_srt = os.path.join(temporary_dir, f"chunk-{chunk_index + 1:03d}.srt")
-                    direct_cmd = host.build_videocr_command(
-                        video_path,
-                        direct_srt,
-                        ocr_lang,
-                        pixel_crop=pixel_crop,
-                        use_gpu=use_gpu,
-                        use_server_model=use_server_model,
-                        normalize_to_simplified=normalize_to_simplified,
-                        frames_to_skip=frames_to_skip,
-                        time_start=start_seconds,
-                        time_end=end_seconds,
+                try:
+                    host.execute_videocr_command(
+                        direct_cmd, direct_srt, allow_empty=True, timeout_seconds=chunk_timeout
                     )
-                    try:
-                        host.execute_videocr_command(
-                            direct_cmd, direct_srt, allow_empty=True, timeout_seconds=chunk_timeout
-                        )
-                        chunk_entries = host.read_videocr_srt_entries(direct_srt)
-                    except host.VideoOCRProcessError as error:
-                        normalize_remaining_chunks = True
-                        host.log_to_app(
-                            f"VideOCR đọc không ổn định đoạn {chunk_label} ({error}). "
-                            "Video có thể đã đổi độ phân giải giữa chừng; các đoạn còn lại sẽ được "
-                            "chuẩn hoá sang H.264 trước khi OCR.",
-                            "error",
-                        )
-                if chunk_entries is None:
-                    normalized_video = os.path.join(
-                        temporary_dir, f"chunk-{chunk_index + 1:03d}.normalized.mp4"
+                    chunk_entries = host.read_videocr_srt_entries(direct_srt)
+                except host.VideoOCRProcessError as error:
+                    normalize_remaining_chunks = True
+                    host.log_to_app(
+                        f"VideOCR đọc không ổn định đoạn {chunk_label} ({error}). "
+                        "Video có thể đã đổi độ phân giải giữa chừng; các đoạn còn lại sẽ được "
+                        "chuẩn hoá sang H.264 trước khi OCR.",
+                        "error",
                     )
-                    host.transcode_videocr_chunk(
-                        video_path,
-                        normalized_video,
-                        start_seconds,
-                        end_seconds,
-                        normalized_crop=coords,
-                        pixel_crop=pixel_crop,
-                        resolution=res,
-                    )
-                    normalized_srt = os.path.join(
-                        temporary_dir, f"chunk-{chunk_index + 1:03d}.normalized.srt"
-                    )
-                    normalized_cmd = host.build_videocr_command(
-                        normalized_video,
+            if chunk_entries is None:
+                normalized_video = os.path.join(
+                    temporary_dir, f"chunk-{chunk_index + 1:03d}.normalized.mp4"
+                )
+                host.transcode_videocr_chunk(
+                    video_path,
+                    normalized_video,
+                    start_seconds,
+                    end_seconds,
+                    normalized_crop=coords,
+                    pixel_crop=pixel_crop,
+                    resolution=res,
+                )
+                normalized_srt = os.path.join(
+                    temporary_dir, f"chunk-{chunk_index + 1:03d}.normalized.srt"
+                )
+                normalized_cmd = host.build_videocr_command(
+                    normalized_video,
+                    normalized_srt,
+                    ocr_lang,
+                    pixel_crop=None,
+                    **_command_options(plan),
+                )
+                try:
+                    host.execute_videocr_command(
+                        normalized_cmd,
                         normalized_srt,
-                        ocr_lang,
-                        pixel_crop=None,
-                        use_gpu=use_gpu,
-                        use_server_model=use_server_model,
-                        normalize_to_simplified=normalize_to_simplified,
-                        frames_to_skip=frames_to_skip,
+                        allow_empty=True,
+                        timeout_seconds=chunk_timeout,
                     )
-                    try:
-                        host.execute_videocr_command(
-                            normalized_cmd,
-                            normalized_srt,
-                            allow_empty=True,
-                            timeout_seconds=chunk_timeout,
-                        )
-                        chunk_entries = host.read_videocr_srt_entries(
-                            normalized_srt,
-                            offset_milliseconds=round(start_seconds * 1000),
-                        )
-                    finally:
-                        if os.path.exists(normalized_video):
-                            try:
-                                os.remove(normalized_video)
-                            except OSError:
-                                pass
-                entries.extend(chunk_entries)
-                host.log_to_app(f"Đã hoàn tất OCR đoạn {chunk_index + 1}/{chunk_count}.")
-        host.write_merged_videocr_srt(entries, output_srt)
-    else:
-        host.log_to_app("Khởi động tiến trình VideOCR CLI...")
-        cmd = host.build_videocr_command(
-            video_path,
-            output_srt,
-            ocr_lang,
-            pixel_crop=pixel_crop,
-            use_gpu=use_gpu,
-            use_server_model=use_server_model,
-            normalize_to_simplified=normalize_to_simplified,
-            frames_to_skip=frames_to_skip,
-        )
-        # Without ffprobe the duration is unknown, so the generous 4-hour limit applies.
-        host.execute_videocr_command(cmd, output_srt, timeout_seconds=host.videocr_timeout_seconds(duration))
+                    chunk_entries = host.read_videocr_srt_entries(
+                        normalized_srt,
+                        offset_milliseconds=round(start_seconds * 1000),
+                    )
+                finally:
+                    if os.path.exists(normalized_video):
+                        try:
+                            os.remove(normalized_video)
+                        except OSError:
+                            pass
+            entries.extend(chunk_entries)
+            host.log_to_app(f"Đã hoàn tất OCR đoạn {chunk_index + 1}/{chunk_count}.")
+    host.write_merged_videocr_srt(entries, output_srt)
+
+
+def execute_videocr_plan(plan, output_srt):
+    """Run VideOCR for a plan into output_srt: once, or segment by segment for a long video."""
+    duration = plan["duration"]
+    if duration and duration > host.VIDEOCR_CHUNK_THRESHOLD_SECONDS:
+        _run_videocr_segments(plan, output_srt)
+        return output_srt
+    host.log_to_app("Khởi động tiến trình VideOCR CLI...")
+    cmd = host.build_videocr_command(
+        plan["video_path"],
+        output_srt,
+        plan["ocr_lang"],
+        pixel_crop=plan["pixel_crop"],
+        **_command_options(plan),
+    )
+    # Without ffprobe the duration is unknown, so the generous 4-hour limit applies.
+    host.execute_videocr_command(cmd, output_srt, timeout_seconds=host.videocr_timeout_seconds(duration))
+    return output_srt
+
+
+def run_videocr(
+    video_path,
+    ocr_lang="ch",
+    output_srt=None,
+    crop_coords=None,
+    use_saved_crop=True,
+    video_resolution=None,
+):
+    host.check_cancel_requested()
+    host.workflow_context.ocr_span = None       # a cancelled segmented run must not leave its span behind
+    plan = host.plan_videocr(video_path, ocr_lang, crop_coords, use_saved_crop, video_resolution)
+    # Bind the exact geometry used by this OCR invocation to its workflow thread.
+    # Reading Settings again after OCR could pick a different default crop.
+    host.workflow_context.ocr_geometry = host.videocr_plan_geometry(plan)
+    video_dir = os.path.dirname(video_path)
+    video_name_no_ext = os.path.splitext(os.path.basename(video_path))[0]
+    output_srt = output_srt or os.path.join(video_dir, video_name_no_ext + ".raw.srt")
+    os.makedirs(os.path.dirname(os.path.abspath(output_srt)), exist_ok=True)
+    if os.path.exists(output_srt):
+        os.remove(output_srt)
+    # The resident OCR worker may have OCRed this video while the previous job translated.
+    with host.OCR_WORKER.foreground(
+        lambda: host.videocr_plan_key(plan),
+        check_cancel=host.check_cancel_requested,
+        on_wait=lambda: host.log_to_app("Video này đang được OCR trước; chờ lượt OCR đó xong..."),
+        on_progress=lambda fraction: host.report_step_progress(fraction, 1),
+    ) as staged:
+        if staged:
+            with open(staged, "rb") as staged_file:
+                staged_srt = staged_file.read()
+            fsio.write_bytes_atomic(output_srt, staged_srt, make_parents=False, **host.legacy_write_options(output_srt))
+            host.report_step_progress(1, 1)
+            host.log_to_app("Dùng kết quả OCR đã chạy trước cho video này (cùng file video, cùng thiết lập OCR).")
+        else:
+            host.execute_videocr_plan(plan, output_srt)
 
     host.workflow_context.ocr_span = None
     host.log_to_app(f"Quét phụ đề thành công: {output_srt}")

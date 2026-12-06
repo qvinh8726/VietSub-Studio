@@ -1,13 +1,22 @@
-"""Translating an SRT through a chat-completions API: chunks, retries, validation and the resume cache."""
+"""Translating an SRT through a chat-completions API: parallel chunks, rate limits, retries, the resume cache."""
+import contextlib
 import hashlib
 import json
 import os
 import shutil
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from vietsub import glossary as translation_glossary
 from vietsub.core.context import HOST as host
+from vietsub.core.ratelimit import MAX_CONCURRENCY, RateLimit, RequestGate
 from vietsub.sources import local as local_source
+
+#: Per-thread workflow state that a translation worker takes over from the job's thread.
+INHERITED_CONTEXT = ("cancel_event", "quiet", "detached")
+#: Answers that ask the whole job to slow down, not only the request that got them.
+SLOW_DOWN_STATUSES = frozenset({429, 503})
 
 
 def infer_translation_video_path(srt_path):
@@ -49,6 +58,8 @@ def translate_api_chunk(runtime_config, source_srt, chunk_index, chunk_count):
             ),
         },
     ]
+    # Shared by the chunks of one job that translate in parallel (see translate_pending_chunks).
+    gate = runtime_config.get("request_gate")
     for attempt in range(1, host.TRANSLATION_API_MAX_ATTEMPTS + 1):
         host.check_cancel_requested()
         host.log_to_app(
@@ -57,16 +68,17 @@ def translate_api_chunk(runtime_config, source_srt, chunk_index, chunk_count):
         )
         label = runtime_config["label"]
         try:
-            use_stream = not runtime_config.get("stream_unsupported")
-            try:
-                response = host.request_translation_completion(runtime_config, messages, stream=use_stream)
-            except host.TranslationApiError as error:
-                if not (use_stream and error.stream_unsupported):
-                    raise
-                # Remember the rejection so later chunks of this job go straight to JSON.
-                runtime_config["stream_unsupported"] = True
-                host.log_to_app(f"{label} không hỗ trợ streaming; chuyển sang JSON đầy đủ.", "error")
-                response = host.request_translation_completion(runtime_config, messages, stream=False)
+            with gate.slot(host.check_cancel_requested) if gate else contextlib.nullcontext():
+                use_stream = not runtime_config.get("stream_unsupported")
+                try:
+                    response = host.request_translation_completion(runtime_config, messages, stream=use_stream)
+                except host.TranslationApiError as error:
+                    if not (use_stream and error.stream_unsupported):
+                        raise
+                    # Remember the rejection so later chunks of this job go straight to JSON.
+                    runtime_config["stream_unsupported"] = True
+                    host.log_to_app(f"{label} không hỗ trợ streaming; chuyển sang JSON đầy đủ.", "error")
+                    response = host.request_translation_completion(runtime_config, messages, stream=False)
             translated = host.extract_api_translated_srt(response, source_srt, source_lang=source_lang)
             host.log_to_app(f"Đã dịch xong đoạn {chunk_index}/{chunk_count}.")
             return translated
@@ -80,6 +92,9 @@ def translate_api_chunk(runtime_config, source_srt, chunk_index, chunk_count):
                 min(attempt - 1, len(host.TRANSLATION_API_RETRY_DELAYS) - 1)
             ]
             delay = max(planned_delay, error.retry_after or 0)
+            if gate is not None and (error.status in SLOW_DOWN_STATUSES or error.retry_after):
+                # Every chunk of the job waits, and fewer run at once from now on.
+                gate.back_off(delay)
             host.log_to_app(
                 f"API lỗi ở đoạn {chunk_index}/{chunk_count}; thử lại sau {delay} giây: {error}",
                 "error",
@@ -127,10 +142,85 @@ def translation_cache_fingerprint(runtime_config):
     return hashlib.sha256(encoded).hexdigest()[:12]
 
 
+def read_cached_chunk(part_path, source_chunk, source_lang, chunk_index, chunk_count):
+    """The translation of a chunk saved by an earlier run, or None when there is none or it no longer fits."""
+    if not os.path.isfile(part_path):
+        return None
+    try:
+        with open(part_path, "r", encoding="utf-8-sig") as cached_file:
+            translated = host.normalize_translated_srt(source_chunk, cached_file.read().strip(), source_lang=source_lang)
+    except (OSError, UnicodeError, ValueError):
+        return None
+    host.log_to_app(f"Dùng lại đoạn dịch đã lưu {chunk_index}/{chunk_count}.")
+    return translated
+
+
+def translate_chunks_in_parallel(indexes, translate_one, workers):
+    """Yield (index, translation) as chunks finish, ``workers`` at a time.
+
+    A failed chunk stops the chunks that have not started; the ones in flight finish and
+    are saved, so a rerun resumes after them. The error raised is a cancellation if there
+    was one, else the failure of the earliest chunk.
+    """
+    context = host.workflow_context
+    inherited = {name: getattr(context, name) for name in INHERITED_CONTEXT if hasattr(context, name)}
+    stopped = threading.Event()
+
+    def run(index):
+        if stopped.is_set():
+            return None
+        for name, value in inherited.items():
+            setattr(host.workflow_context, name, value)
+        try:
+            return translate_one(index)
+        except BaseException:
+            stopped.set()
+            raise
+
+    errors = {}
+    with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="vietsub-translate") as pool:
+        futures = {pool.submit(run, index): index for index in indexes}
+        try:
+            for future in as_completed(futures):
+                error = future.exception()
+                if error is not None:
+                    if not errors:
+                        host.log_to_app(
+                            f"Đoạn {futures[future]} dịch lỗi; chờ các đoạn đang gửi xong rồi dừng "
+                            "(đoạn đã xong được giữ lại cho lần chạy sau).",
+                            "error",
+                        )
+                    errors[futures[future]] = error
+                elif (translated := future.result()) is not None:
+                    yield futures[future], translated
+        finally:
+            stopped.set()
+    if errors:
+        cancelled = [error for error in errors.values() if isinstance(error, host.WorkflowCancelled)]
+        raise cancelled[0] if cancelled else errors[min(errors)]
+
+
+def translate_pending_chunks(runtime_config, indexes, translate_one):
+    """Yield (index, translation) for each chunk of ``indexes``, in parallel when the provider allows it."""
+    workers = max(1, min(int(runtime_config.get("max_concurrency") or 1), len(indexes), MAX_CONCURRENCY))
+    per_minute = float(runtime_config.get("requests_per_minute") or 0)
+    if workers > 1 or per_minute:
+        runtime_config["request_gate"] = RequestGate(RateLimit(workers, per_minute))
+    if workers == 1:
+        for index in indexes:
+            yield index, translate_one(index)
+        return
+    host.log_to_app(
+        f"Dịch song song {len(indexes)} đoạn, tối đa {workers} request cùng lúc tới {runtime_config['label']}."
+    )
+    yield from host.translate_chunks_in_parallel(indexes, translate_one, workers)
+
+
 def translate_srt_via_api(srt_path, runtime_config, output_srt=None, source_lang="ch"):
     host.check_cancel_requested()
-    # A per-job copy: it carries the source language and remembers whether the
-    # gateway rejected streaming, without changing the caller's settings dict.
+    # A per-job copy: it carries the source language, the request gate shared by the
+    # job's chunks and whether the gateway rejected streaming, without changing the
+    # caller's settings dict.
     runtime_config = {**runtime_config, "source_lang": source_lang or "ch"}
     with open(srt_path, "r", encoding="utf-8-sig") as source_file:
         srt_content = source_file.read().strip()
@@ -154,35 +244,34 @@ def translate_srt_via_api(srt_path, runtime_config, output_srt=None, source_lang
     output_translated_srt = host.translation_output_path(srt_path, output_srt)
     parts_dir = output_translated_srt + ".parts"
     os.makedirs(parts_dir, exist_ok=True)
-    translated_chunks = []
     config_hash = host.translation_cache_fingerprint(runtime_config)
+    chunk_count = len(translation_chunks)
+    part_paths = [
+        os.path.join(
+            parts_dir,
+            f"part-{chunk_index:04d}-{hashlib.sha256(source_chunk.encode('utf-8')).hexdigest()[:16]}-{config_hash}.srt",
+        )
+        for chunk_index, source_chunk in enumerate(translation_chunks, 1)
+    ]
+
+    def translate_one(chunk_index):
+        translated = host.translate_api_chunk(runtime_config, translation_chunks[chunk_index - 1], chunk_index, chunk_count)
+        host.write_text_atomic(part_paths[chunk_index - 1], translated)
+        return translated
+
     try:
-        for chunk_index, source_chunk in enumerate(translation_chunks, 1):
-            source_hash = hashlib.sha256(source_chunk.encode("utf-8")).hexdigest()[:16]
-            part_path = os.path.join(
-                parts_dir,
-                f"part-{chunk_index:04d}-{source_hash}-{config_hash}.srt",
-            )
-            translated = None
-            if os.path.isfile(part_path):
-                try:
-                    with open(part_path, "r", encoding="utf-8-sig") as cached_file:
-                        translated = host.normalize_translated_srt(
-                            source_chunk, cached_file.read().strip(), source_lang=source_lang
-                        )
-                    host.log_to_app(f"Dùng lại đoạn dịch đã lưu {chunk_index}/{len(translation_chunks)}.")
-                except (OSError, UnicodeError, ValueError):
-                    translated = None
-            if translated is None:
-                translated = host.translate_api_chunk(
-                    runtime_config,
-                    source_chunk,
-                    chunk_index,
-                    len(translation_chunks),
-                )
-                host.write_text_atomic(part_path, translated)
-            translated_chunks.append(translated)
-            host.report_step_progress(chunk_index, len(translation_chunks))
+        translated_chunks = [
+            host.read_cached_chunk(part_path, source_chunk, source_lang, chunk_index, chunk_count)
+            for chunk_index, (part_path, source_chunk) in enumerate(zip(part_paths, translation_chunks), 1)
+        ]
+        pending = [chunk_index for chunk_index, chunk in enumerate(translated_chunks, 1) if chunk is None]
+        done = chunk_count - len(pending)
+        if done:
+            host.report_step_progress(done, chunk_count)
+        for chunk_index, translated in host.translate_pending_chunks(runtime_config, pending, translate_one):
+            translated_chunks[chunk_index - 1] = translated
+            done += 1
+            host.report_step_progress(done, chunk_count)
 
         translated_srt = host.normalize_translated_srt(
             srt_content,

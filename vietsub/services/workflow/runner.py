@@ -161,7 +161,7 @@ def _ocr_step(project, resume_step, ocr_lang, crop_coords, use_saved_crop, video
         host.update_progress(result={**project, "raw_srt": raw_srt})
         return raw_srt
     host.workflow_context.ocr_geometry = None
-    raw_srt = host.run_videocr(
+    raw_srt = host.PROVIDERS.ocr("videocr").recognize(
         project["video"],
         ocr_lang=ocr_lang,
         output_srt=project["raw_srt"],
@@ -176,28 +176,14 @@ def _ocr_step(project, resume_step, ocr_lang, crop_coords, use_saved_crop, video
     return raw_srt
 
 
-def _translate_step(project, raw_srt, translation_config, notebook_url, ocr_lang):
+def _translate_step(project, raw_srt, translation_config, ocr_lang):
     host.update_progress(step="translate")
-    if translation_config["provider"] == "notebook":
-        gemini_kwargs = {
-            "output_srt": project["translated_srt"],
-            "translation_instructions": translation_config["translation_instructions"],
-            "source_lang": ocr_lang,
-        }
-        if translation_config.get("glossary_hash"):
-            gemini_kwargs["glossary"] = translation_config.get("glossary")
-        translated_srt = host.translate_srt_via_gemini_edge(
-            raw_srt,
-            notebook_url,
-            **gemini_kwargs,
-        )
-    else:
-        translated_srt = host.translate_srt_via_api(
-            raw_srt,
-            translation_config,
-            output_srt=project["translated_srt"],
-            source_lang=ocr_lang,
-        )
+    translated_srt = host.PROVIDERS.translation(translation_config["provider"]).translate_srt(
+        raw_srt,
+        translation_config,
+        output_srt=project["translated_srt"],
+        source_lang=ocr_lang,
+    )
     host.update_progress(result={"translated_srt": translated_srt})
     return translated_srt
 
@@ -283,7 +269,7 @@ def run_workflow_thread(
         host.note_video_duration(run.project["video"])
 
         raw_srt = _ocr_step(run.project, resume_step, ocr_lang, crop_coords, use_saved_crop, video_resolution, config)
-        translated_srt = _translate_step(run.project, raw_srt, translation_config, notebook_url, ocr_lang)
+        translated_srt = _translate_step(run.project, raw_srt, translation_config, ocr_lang)
         _finalize(run, raw_srt, translated_srt, config, translation_config)
         _clean_source_video(run)
         host.update_progress(result=run.project)

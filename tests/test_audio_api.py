@@ -239,7 +239,7 @@ class AutoEditTranscribeTests(unittest.TestCase):
             translated.write_text(VI, encoding="utf-8")
             project = {"project_dir": str(root), "assets": {"video": str(video), "translated_srt": str(translated)}}
             updates = []
-            with patch.object(asr_registry.ASR_PROVIDERS, "create", return_value=FakeEngine()):
+            with patch.object(asr_registry, "create", return_value=FakeEngine()):
                 result = renderer.execute("a" * 32, project, {}, "asr", ffmpeg=FFMPEG, ffprobe=FFPROBE, fonts_dir=None,
                                           cancel=threading.Event(), update=lambda **values: updates.append(values),
                                           capcut_config={"asr_model": "tiny"})

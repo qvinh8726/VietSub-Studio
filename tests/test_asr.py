@@ -298,9 +298,9 @@ class ServiceTests(unittest.TestCase):
             service.transcribe_media(self.media, output, ffmpeg=None, settings=settings.AsrSettings())
 
     def test_the_registry_builds_the_default_engine(self):
-        engine = registry.ASR_PROVIDERS.create(registry.DEFAULT_PROVIDER, settings=settings.AsrSettings(), runtime_python="py")
+        engine = registry.create(registry.DEFAULT_PROVIDER, settings=settings.AsrSettings(), runtime_python="py")
         self.assertIsInstance(engine, faster_whisper.FasterWhisperProvider)
-        self.assertEqual(registry.ASR_PROVIDERS.describe()[0]["local"], True)
+        self.assertEqual(registry.describe()[0]["local"], True)
 
 
 if __name__ == "__main__":

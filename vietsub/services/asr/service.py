@@ -17,6 +17,7 @@ from typing import Any
 from vietsub.core import srt_utils, transcript
 from vietsub.core.providers import ProgressCallback
 
+from . import registry
 from .base import (
     AsrError,
     AsrProvider,
@@ -26,7 +27,7 @@ from .base import (
     last_line,
     run_process,
 )
-from .registry import ASR_PROVIDERS, DEFAULT_PROVIDER
+from .registry import DEFAULT_PROVIDER
 from .settings import AsrSettings
 
 SAMPLE_RATE = 16000
@@ -64,7 +65,7 @@ def transcribe_media(media: str | PathLike[str], output_srt: str | PathLike[str]
         raise AsrError("Không tìm thấy video nguồn để nhận dạng giọng nói.")
     if not ffmpeg:
         raise AsrUnavailable("Nhận dạng giọng nói cần FFmpeg trong PATH.")
-    recognizer = engine or ASR_PROVIDERS.create(provider, settings=settings, runtime_python=runtime_python)
+    recognizer = engine or registry.create(provider, settings=settings, runtime_python=runtime_python)
     started = time.monotonic()
     with tempfile.TemporaryDirectory(prefix="vietsub-asr-audio-") as directory:
         audio = Path(directory) / "speech.wav"

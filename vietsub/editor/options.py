@@ -5,7 +5,7 @@ import re
 
 from vietsub.manifest import crop_box
 
-from .providers import TTS_PROVIDERS
+from .providers import tts_names
 
 FONTS = ("Be Vietnam Pro", "Noto Sans SC", "JetBrains Mono")
 PRESETS = ("standard", "anime", "social")
@@ -106,7 +106,7 @@ SCHEMA = (
     ("encoder", Choice("auto", "libx264", "h264_nvenc")),
     ("audio_mode", Choice("original", "mute", "instrumental")),
     ("audio_format", Choice("wav", "mp3")),
-    ("tts_provider", Choice(*TTS_PROVIDERS.names())),
+    ("tts_provider", Choice(*tts_names())),
     ("blur_strength", Number(1, 40)),
     ("padding_px", Number(0, 100)),
     ("solid_opacity", Number(0, 1)),

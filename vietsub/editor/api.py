@@ -22,7 +22,7 @@ from vietsub.core import fsio, subtitle_ops
 from vietsub.core.context import AppContext
 from .jobs import EditorJobs, INTERRUPTED_ERROR, TERMINAL
 from .options import DEFAULTS, FONTS, PRESETS, SUBTITLE_ANIMATIONS, normalize
-from .providers import CREDENTIALS, TTS_PROVIDERS
+from .providers import CREDENTIALS, TTS_PROVIDERS, describe, requires_key, tts_names, tts_spec
 from . import renderer, runtime
 
 ACTIONS = ("render", "tts", "extract_audio", "audio_preview", "asr")
@@ -95,8 +95,8 @@ class EditorAPI:
 
     def _tts_config(self, config, provider):
         """The settings plus the decrypted key of an official provider, for one task: never saved."""
-        spec = TTS_PROVIDERS.spec(provider)
-        if not spec.requires_key:
+        spec = tts_spec(provider)
+        if not requires_key(spec):
             return config
         from vietsub.services.tts import settings as tts_settings
         key = tts_settings.credential(config, provider, self.ctx.unprotect_secret)
@@ -107,8 +107,8 @@ class EditorAPI:
     def _tts_providers(self, config):
         from vietsub.services.tts import settings as tts_settings
         saved = tts_settings.saved_keys(config)
-        return [{**spec.describe(), "configured": not spec.requires_key or spec.name in saved}
-                for spec in TTS_PROVIDERS.specs()]
+        return [{**describe(spec), "configured": not requires_key(spec) or spec.id in saved}
+                for spec in TTS_PROVIDERS.specs("tts")]
 
     def _signed(self, task):
         task = copy.deepcopy(task)
@@ -911,7 +911,7 @@ class EditorAPI:
         def voices():
             from .providers import service as create_tts_service
             provider = request.args.get("provider", "capcut_internal")
-            if provider not in TTS_PROVIDERS.names():
+            if provider not in tts_names():
                 raise ValueError("TTS provider không hợp lệ.")
             language = request.args.get("language", "vi")
             if provider == "capcut_internal":
