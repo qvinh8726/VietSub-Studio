@@ -63,69 +63,99 @@ def translation_language_stats(srt_content):
     return cjk_count, word_count, cjk_lines, len(texts)
 
 
+class _CueTexts:
+    """The cue texts of one SRT with the counts the language checks share."""
+
+    def __init__(self, srt_content):
+        self.texts = [text for _, _, text in parse_srt_blocks(srt_content)]
+        self.joined = "\n".join(self.texts)
+        self.cjk, self.words, _, self.lines = translation_language_stats(srt_content)
+
+    def count(self, pattern):
+        return len(pattern.findall(self.joined))
+
+    def lines_with(self, pattern):
+        return sum(bool(pattern.search(text)) for text in self.texts)
+
+
+def _keeps_source_script(translated, pattern, *, source_count, minimum, bilingual_ratio, echo_ratio):
+    """Whether a translation is still mostly in the source script, or mixes it in line after line."""
+    count = translated.count(pattern)
+    ratio = count / max(1, translated.words)
+    line_ratio = translated.lines_with(pattern) / max(1, translated.lines)
+    bilingual = count >= max(minimum, int(source_count * 0.2)) and (ratio >= bilingual_ratio or line_ratio >= 0.30)
+    return ratio >= echo_ratio or bilingual
+
+
+def _is_english_source(source, source_lang, other_script_counts):
+    if source_lang == "en":
+        return True
+    return (source_lang is None
+            and source.count(VIETNAMESE_DIACRITIC_PATTERN) == 0
+            and not any(other_script_counts)
+            and len(re.findall(r"[A-Za-z]{2,}", source.joined)) >= 4)
+
+
+def _echoes_english(source, translated):
+    """Whether most comparable lines came back word for word, or a long text has no Vietnamese at all."""
+    comparable = [
+        (" ".join(src.lower().split()), " ".join(dst.lower().split()))
+        for src, dst in zip(source.texts, translated.texts)
+        if len(re.findall(r"[A-Za-z]", src)) >= 4
+    ]
+    if not comparable:
+        return False
+    identical = sum(1 for src, dst in comparable if src == dst)
+    translated_vi = translated.count(VIETNAMESE_DIACRITIC_PATTERN)
+    translated_alpha = len(re.findall(r"[A-Za-zÀ-ỹ]", translated.joined))
+    too_much_echo = (
+        (len(comparable) >= 2 and identical / len(comparable) >= 0.75)
+        or (
+            len(comparable) == 1
+            and identical == 1
+            and len(re.findall(r"[A-Za-z]{2,}", comparable[0][0])) >= 4
+        )
+    )
+    long_without_vietnamese = (
+        len(comparable) >= 6 and translated_alpha >= 120 and translated_vi == 0
+    )
+    return too_much_echo or long_without_vietnamese
+
+
 def validate_translation_language(source_srt, translated_srt, source_lang=None):
     """Reject unchanged or bilingual source output before it reaches the result file."""
     if source_lang == "vi":
         return translated_srt
 
-    source_blocks = parse_srt_blocks(source_srt)
-    translated_blocks = parse_srt_blocks(translated_srt)
-    source_texts = [text for _, _, text in source_blocks]
-    translated_texts = [text for _, _, text in translated_blocks]
-    source_joined = "\n".join(source_texts)
-    translated_joined = "\n".join(translated_texts)
-    source_text = re.sub(r"\s+", "", source_joined)
-    translated_text = re.sub(r"\s+", "", translated_joined)
-    unchanged = bool(source_text) and source_text == translated_text
-
-    source_cjk, source_words, _, _ = translation_language_stats(source_srt)
-    translated_cjk, translated_words, translated_cjk_lines, translated_lines = (
-        translation_language_stats(translated_srt)
-    )
+    source, translated = _CueTexts(source_srt), _CueTexts(translated_srt)
+    source_text = re.sub(r"\s+", "", source.joined)
+    unchanged = bool(source_text) and source_text == re.sub(r"\s+", "", translated.joined)
 
     # Japanese (Kana; may also include Kanji)
-    source_kana = len(KANA_CHAR_PATTERN.findall(source_joined))
-    if source_kana >= 4 and (source_kana / max(1, source_words) >= 0.15 or source_lang == "ja"):
-        translated_kana = len(KANA_CHAR_PATTERN.findall(translated_joined))
-        translated_kana_lines = sum(bool(KANA_CHAR_PATTERN.search(text)) for text in translated_texts)
-        kana_ratio = translated_kana / max(1, translated_words)
-        kana_line_ratio = translated_kana_lines / max(1, translated_lines)
-        kana_bilingual = (
-            translated_kana >= max(6, int(source_kana * 0.2))
-            and (kana_ratio >= 0.08 or kana_line_ratio >= 0.30)
+    source_kana = source.count(KANA_CHAR_PATTERN)
+    japanese_source = source_kana >= 4 and (source_kana / max(1, source.words) >= 0.15 or source_lang == "ja")
+    if japanese_source and (unchanged or _keeps_source_script(
+            translated, KANA_CHAR_PATTERN, source_count=source_kana, minimum=6, bilingual_ratio=0.08, echo_ratio=0.15)):
+        raise ValueError(
+            "Model vẫn trả về tiếng Nhật hoặc song ngữ Nhật-Việt; "
+            "hãy chạy lại bước dịch hoặc chọn model dịch mạnh hơn."
         )
-        if unchanged or kana_ratio >= 0.15 or kana_bilingual:
-            raise ValueError(
-                "Model vẫn trả về tiếng Nhật hoặc song ngữ Nhật-Việt; "
-                "hãy chạy lại bước dịch hoặc chọn model dịch mạnh hơn."
-            )
 
     # Korean (Hangul)
-    source_hangul = len(HANGUL_CHAR_PATTERN.findall(source_joined))
-    if source_hangul >= 4 and (source_hangul / max(1, source_words) >= 0.25 or source_lang == "ko"):
-        translated_hangul = len(HANGUL_CHAR_PATTERN.findall(translated_joined))
-        translated_hangul_lines = sum(bool(HANGUL_CHAR_PATTERN.search(text)) for text in translated_texts)
-        hangul_ratio = translated_hangul / max(1, translated_words)
-        hangul_line_ratio = translated_hangul_lines / max(1, translated_lines)
-        hangul_bilingual = (
-            translated_hangul >= max(6, int(source_hangul * 0.2))
-            and (hangul_ratio >= 0.10 or hangul_line_ratio >= 0.30)
+    source_hangul = source.count(HANGUL_CHAR_PATTERN)
+    korean_source = source_hangul >= 4 and (source_hangul / max(1, source.words) >= 0.25 or source_lang == "ko")
+    if korean_source and (unchanged or _keeps_source_script(
+            translated, HANGUL_CHAR_PATTERN, source_count=source_hangul, minimum=6, bilingual_ratio=0.10,
+            echo_ratio=0.25)):
+        raise ValueError(
+            "Model vẫn trả về tiếng Hàn hoặc song ngữ Hàn-Việt; "
+            "hãy chạy lại bước dịch hoặc chọn model dịch mạnh hơn."
         )
-        if unchanged or hangul_ratio >= 0.25 or hangul_bilingual:
-            raise ValueError(
-                "Model vẫn trả về tiếng Hàn hoặc song ngữ Hàn-Việt; "
-                "hãy chạy lại bước dịch hoặc chọn model dịch mạnh hơn."
-            )
 
     # Chinese (CJK)
-    if source_cjk >= 4 and source_cjk / max(1, source_words) >= 0.25:
-        translated_ratio = translated_cjk / max(1, translated_words)
-        translated_line_ratio = translated_cjk_lines / max(1, translated_lines)
-        bilingual = (
-            translated_cjk >= max(8, int(source_cjk * 0.2))
-            and (translated_ratio >= 0.12 or translated_line_ratio >= 0.30)
-        )
-        if unchanged or translated_ratio >= 0.35 or bilingual:
+    if source.cjk >= 4 and source.cjk / max(1, source.words) >= 0.25:
+        if unchanged or _keeps_source_script(translated, CJK_CHAR_PATTERN, source_count=source.cjk,
+                                             minimum=8, bilingual_ratio=0.12, echo_ratio=0.35):
             raise ValueError(
                 "Model vẫn trả về tiếng Trung hoặc song ngữ Trung-Việt; "
                 "hãy chạy lại bước dịch hoặc chọn model dịch mạnh hơn."
@@ -133,45 +163,12 @@ def validate_translation_language(source_srt, translated_srt, source_lang=None):
         return translated_srt
 
     # English (or Latin-script untranslated echo when source has no CJK/Kana/Hangul/Vietnamese diacritics)
-    source_vi = len(VIETNAMESE_DIACRITIC_PATTERN.findall(source_joined))
-    source_latin_words = len(re.findall(r"[A-Za-z]{2,}", source_joined))
-    is_english_source = (
-        source_lang == "en"
-        or (
-            source_lang is None
-            and source_vi == 0
-            and source_cjk == 0
-            and source_kana == 0
-            and source_hangul == 0
-            and source_latin_words >= 4
+    if (_is_english_source(source, source_lang, (source.cjk, source_kana, source_hangul))
+            and _echoes_english(source, translated)):
+        raise ValueError(
+            "Model vẫn trả về nguyên văn tiếng Anh hoặc chưa dịch sang tiếng Việt; "
+            "hãy chạy lại bước dịch hoặc chọn model dịch mạnh hơn."
         )
-    )
-    if is_english_source:
-        comparable = [
-            (" ".join(src.lower().split()), " ".join(dst.lower().split()))
-            for src, dst in zip(source_texts, translated_texts)
-            if len(re.findall(r"[A-Za-z]", src)) >= 4
-        ]
-        if comparable:
-            identical = sum(1 for src, dst in comparable if src == dst)
-            translated_vi = len(VIETNAMESE_DIACRITIC_PATTERN.findall(translated_joined))
-            translated_alpha = len(re.findall(r"[A-Za-zÀ-ỹ]", translated_joined))
-            too_much_echo = (
-                (len(comparable) >= 2 and identical / len(comparable) >= 0.75)
-                or (
-                    len(comparable) == 1
-                    and identical == 1
-                    and len(re.findall(r"[A-Za-z]{2,}", comparable[0][0])) >= 4
-                )
-            )
-            long_without_vietnamese = (
-                len(comparable) >= 6 and translated_alpha >= 120 and translated_vi == 0
-            )
-            if too_much_echo or long_without_vietnamese:
-                raise ValueError(
-                    "Model vẫn trả về nguyên văn tiếng Anh hoặc chưa dịch sang tiếng Việt; "
-                    "hãy chạy lại bước dịch hoặc chọn model dịch mạnh hơn."
-                )
 
     return translated_srt
 

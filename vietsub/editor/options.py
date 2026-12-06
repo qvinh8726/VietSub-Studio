@@ -23,79 +23,138 @@ DEFAULTS = {
     "speed": 1.0, "change_audio_pitch": False, "pitch_semitones": 0.0,
     "tts_speed": 1.0, "tts_pitch": 0.0, "tts_fallback": True,
 }
-CHOICES = {
-    "mask_mode": ("none", "boxblur", "delogo", "solid_bar"),
-    "subtitle_preset": PRESETS, "font": FONTS, "subtitle_position": ("crop", "bottom", "top"),
-    "subtitle_animation": SUBTITLE_ANIMATIONS,
-    "banner_position": ("top", "bottom"),
-    "watermark_corner": ("top_right", "top_left", "bottom_right", "bottom_left"),
-    "reframe": ("original", "vertical"), "encoder": ("auto", "libx264", "h264_nvenc"),
-    "audio_mode": ("original", "mute", "instrumental"), "audio_format": ("wav", "mp3"),
-    "tts_provider": ("capcut_internal", "edge_tts"),
-}
-NUMBERS = {
-    "blur_strength": (1, 40), "padding_px": (0, 100), "solid_opacity": (0, 1),
-    "font_size": (12, 120), "outline": (0, 10), "shadow": (0, 10),
-    "watermark_opacity": (0, 1), "bgm_volume": (0, 2),
-    "tts_speed": (.5, 2), "tts_pitch": (-12, 12),
-    "speed": (.5, 2), "pitch_semitones": (-12, 12),
-}
-BOOLEANS = ("subtitle_enabled", "watermark_enabled", "tts_enabled", "tts_fallback", "change_audio_pitch", "ducking_enabled")
-
 
 # Presence of this alias selects TTS-only pitch. Old saved/requested options
 # without it retain their global-audio contract; fresh projects use the new mode.
 PITCH_ALIAS = "tts_change_pitch"
 
 
-def normalize(value=None, *, inherited_crop=None, base=None):
-    if value is None:
-        value = {}
-    supported = set(DEFAULTS) | {PITCH_ALIAS}
-    if not isinstance(value, dict) or set(value) - supported:
-        raise ValueError("Tuỳ chọn Auto Edit không hợp lệ hoặc chứa trường không hỗ trợ.")
-    if base is not None and not isinstance(base, dict):
-        raise ValueError("Cấu hình editor đã lưu không phải object; giữ nguyên manifest để khôi phục.")
-    saved = {key: val for key, val in (base or {}).items() if key in supported}
-    for source in (saved, value):
-        if PITCH_ALIAS in source:
-            if type(source[PITCH_ALIAS]) is not bool:
-                raise ValueError(f"{PITCH_ALIAS} phải là boolean.")
-            if "change_audio_pitch" in source and source["change_audio_pitch"] is not source[PITCH_ALIAS]:
-                raise ValueError("tts_change_pitch và change_audio_pitch phải khớp nhau.")
-    result = {**copy.deepcopy(DEFAULTS), "crop_box": inherited_crop, **saved, **value}
+class Choice:
+    """One of a fixed set of strings."""
+
+    def __init__(self, *choices):
+        self.choices = choices
+
+    def check(self, key, value):
+        if not isinstance(value, str) or value not in self.choices:
+            raise ValueError(f"{key}: giá trị không được hỗ trợ.")
+
+
+class Number:
+    """A finite int or float inside a closed range."""
+
+    def __init__(self, minimum, maximum):
+        self.minimum, self.maximum = minimum, maximum
+
+    def check(self, key, value):
+        try:
+            valid = type(value) in (int, float) and math.isfinite(value) and self.minimum <= value <= self.maximum
+        except OverflowError:
+            valid = False
+        if not valid:
+            raise ValueError(f"{key} phải là số hữu hạn từ {self.minimum} đến {self.maximum}.")
+
+
+class Boolean:
+    def check(self, key, value):
+        if type(value) is not bool:
+            raise ValueError(f"{key} phải là boolean.")
+
+
+class Whole:
+    """An int from an explicit set of values; ``message`` is the complete error text."""
+
+    def __init__(self, allowed, message):
+        self.allowed, self.message = allowed, message
+
+    def check(self, key, value):
+        if type(value) is not int or value not in self.allowed:
+            raise ValueError(self.message)
+
+
+class Color:
+    def check(self, key, value):
+        if not isinstance(value, str) or not re.fullmatch(r"#[0-9a-fA-F]{6}", value):
+            raise ValueError(f"{key} phải là màu #RRGGBB.")
+
+
+class Text:
+    """A string up to ``limit`` characters without control characters other than newline and tab."""
+
+    def __init__(self, limit):
+        self.limit = limit
+
+    def check(self, key, value):
+        if (not isinstance(value, str) or len(value) > self.limit or "\x00" in value
+                or any(ord(c) < 32 and c not in "\n\t" for c in value)):
+            raise ValueError(f"{key}: chuỗi không hợp lệ hoặc quá dài.")
+
+
+# Every option except crop_box (normalized by the manifest module) and the pitch alias, with the
+# rule its merged value must satisfy. The order is the order in which problems are reported.
+SCHEMA = (
+    ("mask_mode", Choice("none", "boxblur", "delogo", "solid_bar")),
+    ("subtitle_preset", Choice(*PRESETS)),
+    ("font", Choice(*FONTS)),
+    ("subtitle_position", Choice("crop", "bottom", "top")),
+    ("subtitle_animation", Choice(*SUBTITLE_ANIMATIONS)),
+    ("banner_position", Choice("top", "bottom")),
+    ("watermark_corner", Choice("top_right", "top_left", "bottom_right", "bottom_left")),
+    ("reframe", Choice("original", "vertical")),
+    ("encoder", Choice("auto", "libx264", "h264_nvenc")),
+    ("audio_mode", Choice("original", "mute", "instrumental")),
+    ("audio_format", Choice("wav", "mp3")),
+    ("tts_provider", Choice("capcut_internal", "edge_tts")),
+    ("blur_strength", Number(1, 40)),
+    ("padding_px", Number(0, 100)),
+    ("solid_opacity", Number(0, 1)),
+    ("font_size", Number(12, 120)),
+    ("outline", Number(0, 10)),
+    ("shadow", Number(0, 10)),
+    ("watermark_opacity", Number(0, 1)),
+    ("bgm_volume", Number(0, 2)),
+    ("tts_speed", Number(.5, 2)),
+    ("tts_pitch", Number(-12, 12)),
+    ("speed", Number(.5, 2)),
+    ("pitch_semitones", Number(-12, 12)),
+    ("subtitle_enabled", Boolean()),
+    ("watermark_enabled", Boolean()),
+    ("tts_enabled", Boolean()),
+    ("tts_fallback", Boolean()),
+    ("change_audio_pitch", Boolean()),
+    ("ducking_enabled", Boolean()),
+    ("output_height", Whole((720, 1280, 1920), "Chiều cao khung dọc phải là 720, 1280 hoặc 1920.")),
+    ("subtitle_max_words_per_chunk", Whole(range(2, 9), "subtitle_max_words_per_chunk phải là số nguyên từ 2 đến 8.")),
+    ("solid_color", Color()),
+    ("text_color", Color()),
+    ("back_color", Color()),
+    ("subtitle_highlight_color", Color()),
+    ("banner_text", Text(200)),
+    ("tts_voice", Text(200)),
+    ("watermark_path", Text(2048)),
+)
+
+
+def _check_pitch_alias(source):
+    if PITCH_ALIAS not in source:
+        return
+    if type(source[PITCH_ALIAS]) is not bool:
+        raise ValueError(f"{PITCH_ALIAS} phải là boolean.")
+    if "change_audio_pitch" in source and source["change_audio_pitch"] is not source[PITCH_ALIAS]:
+        raise ValueError("tts_change_pitch và change_audio_pitch phải khớp nhau.")
+
+
+def _link_pitch_alias(result, saved, value):
     if PITCH_ALIAS in result:
         # A partial update may use either spelling. Keep both aliases in sync.
         linked = value.get(PITCH_ALIAS, value.get("change_audio_pitch", result[PITCH_ALIAS]))
         result[PITCH_ALIAS] = result["change_audio_pitch"] = linked
     elif not ({"change_audio_pitch", "pitch_semitones"} & (set(saved) | set(value))):
         result[PITCH_ALIAS] = False
-    result["crop_box"] = crop_box(result["crop_box"])
-    for key, choices in CHOICES.items():
-        if not isinstance(result[key], str) or result[key] not in choices:
-            raise ValueError(f"{key}: giá trị không được hỗ trợ.")
-    for key, (minimum, maximum) in NUMBERS.items():
-        number = result[key]
-        try:
-            valid = type(number) in (int, float) and math.isfinite(number) and minimum <= number <= maximum
-        except OverflowError:
-            valid = False
-        if not valid:
-            raise ValueError(f"{key} phải là số hữu hạn từ {minimum} đến {maximum}.")
-    for key in BOOLEANS:
-        if type(result[key]) is not bool:
-            raise ValueError(f"{key} phải là boolean.")
-    if type(result["output_height"]) is not int or result["output_height"] not in (720, 1280, 1920):
-        raise ValueError("Chiều cao khung dọc phải là 720, 1280 hoặc 1920.")
-    if type(result["subtitle_max_words_per_chunk"]) is not int or not 2 <= result["subtitle_max_words_per_chunk"] <= 8:
-        raise ValueError("subtitle_max_words_per_chunk phải là số nguyên từ 2 đến 8.")
-    for key in ("solid_color", "text_color", "back_color", "subtitle_highlight_color"):
-        if not isinstance(result[key], str) or not re.fullmatch(r"#[0-9a-fA-F]{6}", result[key]):
-            raise ValueError(f"{key} phải là màu #RRGGBB.")
-    for key, limit in (("banner_text", 200), ("tts_voice", 200), ("watermark_path", 2048)):
-        text = result[key]
-        if not isinstance(text, str) or len(text) > limit or "\x00" in text or any(ord(c) < 32 and c not in "\n\t" for c in text):
-            raise ValueError(f"{key}: chuỗi không hợp lệ hoặc quá dài.")
+
+
+def _apply_dependent_rules(result, value):
+    """Rules that involve more than one option."""
     if result["crop_box"] is None and result["mask_mode"] != "none":
         # An old full-frame OCR export may have no crop; do not blur the whole video.
         if "mask_mode" in value:
@@ -105,4 +164,24 @@ def normalize(value=None, *, inherited_crop=None, base=None):
         raise ValueError("Hãy chọn giọng đọc trước khi bật TTS.")
     if result["watermark_enabled"] and not result["watermark_path"]:
         raise ValueError("Hãy chọn ảnh PNG trước khi bật watermark.")
+
+
+def normalize(value=None, *, inherited_crop=None, base=None):
+    """``value`` over the saved ``base`` over the defaults, checked against SCHEMA."""
+    if value is None:
+        value = {}
+    supported = set(DEFAULTS) | {PITCH_ALIAS}
+    if not isinstance(value, dict) or set(value) - supported:
+        raise ValueError("Tuỳ chọn Auto Edit không hợp lệ hoặc chứa trường không hỗ trợ.")
+    if base is not None and not isinstance(base, dict):
+        raise ValueError("Cấu hình editor đã lưu không phải object; giữ nguyên manifest để khôi phục.")
+    saved = {key: val for key, val in (base or {}).items() if key in supported}
+    for source in (saved, value):
+        _check_pitch_alias(source)
+    result = {**copy.deepcopy(DEFAULTS), "crop_box": inherited_crop, **saved, **value}
+    _link_pitch_alias(result, saved, value)
+    result["crop_box"] = crop_box(result["crop_box"])
+    for key, rule in SCHEMA:
+        rule.check(key, result[key])
+    _apply_dependent_rules(result, value)
     return result
