@@ -45,7 +45,7 @@ from vietsub.sources import registry as source_registry
 from vietsub.sources import sessions as session_sites
 from vietsub.sources import web as web_source
 from vietsub.sources import ytdlp_source
-from vietsub.sources.base import DownloadCancelledError, SourceError, find_urls, url_host
+from vietsub.sources.base import DownloadCancelledError, SourceError, url_host
 
 SOURCE_DIR = os.path.dirname(os.path.abspath(__file__))
 RESOURCE_DIR = getattr(sys, "_MEIPASS", SOURCE_DIR)
@@ -90,11 +90,13 @@ EXPLORER_EXE = os.path.join(WINDOWS_DIRECTORY, "explorer.exe")
 TASKKILL_EXE = os.path.join(WINDOWS_DIRECTORY, "System32", "taskkill.exe")
 NO_WINDOW_FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
 
-SIDECAR_BIN = os.path.join(LOCALAPPDATA, "Programs", "Douzy", "resources", "sidecar", "win32-x64", "douyin-dl-sidecar.exe")
-DOUZY_CONFIG = os.path.join(APPDATA, "douyin-downloader-desktop", "config.yml")
 DOUZY_DB = os.path.join(APPDATA, "douyin-downloader-desktop", "dy_downloader.db")
 
-VIDEOCR_CLI = r"C:\Program Files\VideOCR\videocr-cli.exe"
+VIDEOCR_CLI_NAME = "videocr-cli.exe"
+DEFAULT_VIDEOCR_CLI = r"C:\Program Files\VideOCR\videocr-cli.exe"
+# Tests and portable setups may point VIDEOCR_CLI elsewhere; resolve_videocr_cli()
+# then uses exactly that path and skips the automatic search.
+VIDEOCR_CLI = DEFAULT_VIDEOCR_CLI
 VIDEOCR_CONFIG = os.path.join(APPDATA, "VideOCR", "videocr_gui_config.ini")
 
 # Profile of the v1.6.0 Edge automation browser; only used to recognize (and close) it.
@@ -131,13 +133,6 @@ VIDEOCR_PROCESS_TIMEOUT_SECONDS = 30 * 60
 VIDEOCR_UNKNOWN_SPAN_TIMEOUT_SECONDS = 4 * 60 * 60
 VIDEOCR_TRANSCODE_TIMEOUT_SECONDS = 15 * 60
 PROCESS_FAILURE_TAIL_LINES = 20
-# A Douzy download only times out when its job payload stops changing.
-DOUZY_STALL_TIMEOUT_SECONDS = 5 * 60
-DOUZY_MAX_DOWNLOAD_SECONDS = 6 * 60 * 60
-DOUZY_VOLATILE_FIELD_WORDS = {
-    "time", "timestamp", "ts", "at", "updated", "heartbeat", "elapsed",
-    "eta", "remaining", "now", "date", "uptime", "clock",
-}
 TRANSLATION_CHUNK_THRESHOLD_SECONDS = 45 * 60
 TRANSLATION_CHUNK_TARGET_SECONDS = 30 * 60
 TRANSLATION_CHUNK_MAX_BLOCKS = 400
@@ -236,6 +231,9 @@ WINDOWS_RESERVED_NAMES = {
     *(f"COM{number}" for number in range(1, 10)),
     *(f"LPT{number}" for number in range(1, 10)),
 }
+# Native window colour shown before the page paints; must equal --surface-0 in
+# static/style.css, otherwise the dark UI opens with a light flash.
+WINDOW_BACKGROUND_COLOR = "#111214"
 API_TOKEN = secrets.token_urlsafe(32)
 API_TOKEN_HEADER = "X-VietSub-Token"
 redaction.register_secret(API_TOKEN, pinned=True)
@@ -793,37 +791,11 @@ def source_type_for_url(url, default="douyin"):
         return default
 
 
-def validate_douyin_url(value):
-    if not isinstance(value, str):
-        raise ValueError("Link Douyin không hợp lệ.")
-    # ASCII-only URL matching: Chinese text glued to a share link is not part of it.
-    candidates = find_urls(value.strip()) or [value.strip()]
-    for candidate in candidates:
-        # Share messages commonly put Chinese punctuation immediately after the URL.
-        candidate = candidate.rstrip(".,;:!?)]}，。！？、")
-        parsed = urlparse(candidate)
-        host = (parsed.hostname or "").lower()
-        if parsed.scheme not in {"http", "https"}:
-            continue
-        if host != "douyin.com" and not host.endswith(".douyin.com"):
-            continue
-        if parsed.path and parsed.path != "/":
-            return candidate
-    raise ValueError("Không tìm thấy link video Douyin trong nội dung đã dán.")
-
-
-def get_video_id(video_url):
-    match = re.search(r"/(?:video|note)/(\d+)", urlparse(video_url).path)
-    if not match:
-        raise ValueError("Không tìm thấy ID video trong link Douyin đã giải mã.")
-    return match.group(1)
-
-
 def stop_process(proc, name):
     """Stop a child process and, on Windows, every process it started.
 
     Popen.terminate() and kill() only end the direct child on Windows, so
-    VideOCR, FFmpeg or Douzy helpers could keep running and hold the GPU or files.
+    VideOCR or FFmpeg helpers could keep running and hold the GPU or files.
     A child that ignores the request is logged instead of raising, so the
     original error (cancel, timeout) is not replaced.
     """
@@ -989,7 +961,7 @@ def request_app_shutdown():
     if thread and thread.is_alive() and thread is not current:
         thread.join(timeout=5)
     # The worker checks shutdown_event before claiming another job; wait for it so a
-    # job that starts during shutdown cannot leave VideOCR or Douzy running.
+    # job that starts during shutdown cannot leave VideOCR running.
     worker = queue_worker_thread
     if worker and worker.is_alive() and worker is not current:
         worker.join(timeout=15)
@@ -1254,6 +1226,7 @@ def load_app_config(strict=False):
         "desktop_shortcut_initialized": False,
         "source_cookies_protected": {},
         "cookies_file": "",
+        "videocr_path": "",
     }
     if not os.path.exists(CONFIG_PATH):
         return default_config
@@ -1462,17 +1435,6 @@ def schedule_app_exit(delay_seconds=1.5, shutdown_timeout=10.0):
 
     Thread(target=exit_after_response, daemon=True).start()
 
-def get_douzy_download_dir():
-    if not os.path.exists(DOUZY_CONFIG):
-        return ""
-    try:
-        with open(DOUZY_CONFIG, "r", encoding="utf-8") as f:
-            for line in f:
-                if line.startswith("path:"):
-                    return line.split(":", 1)[1].strip().strip('"\'')
-    except (OSError, UnicodeError):
-        pass
-    return ""
 
 def write_durable_log(message):
     try:
@@ -1647,8 +1609,36 @@ def shutdown_automation_browser():
         return False
 
 
+# Chromium writes the port it picked for --remote-debugging-port=0 into this file of
+# its --user-data-dir. Browsers started by v2.1.0 and older used the fixed legacy port.
+DEVTOOLS_ACTIVE_PORT_FILE = "DevToolsActivePort"
+
+
+def read_devtools_active_port(profile):
+    """Port of the browser running on this app-owned profile, or None."""
+    try:
+        with open(os.path.join(profile, DEVTOOLS_ACTIVE_PORT_FILE), "r", encoding="ascii", errors="replace") as handle:
+            first_line = handle.readline().strip()
+    except OSError:
+        return None
+    return int(first_line) if first_line.isdigit() and 0 < int(first_line) < 65536 else None
+
+
+def clear_devtools_active_port(profile):
+    """Forget a previous run's port before a new browser starts on the profile."""
+    try:
+        os.remove(os.path.join(profile, DEVTOOLS_ACTIVE_PORT_FILE))
+    except FileNotFoundError:
+        pass
+
+
 def get_browser_debug_port():
-    return BROWSER_DEBUG_PORT
+    """Random port of the app's own browser; the legacy fixed port when none is recorded."""
+    try:
+        port = read_devtools_active_port(browser_profile_dir(get_browser_kind()))
+    except (OSError, ValueError):
+        port = None
+    return port or BROWSER_DEBUG_PORT
 
 
 def browser_debug_url(path=""):
@@ -2117,21 +2107,21 @@ def minimize_browser_window():
         pass
 
 
-def make_room_on_debug_port(label, port):
-    """Close an older automation browser of this app on the port; refuse anything else."""
+def make_room_on_debug_port(port):
+    """Close an older automation browser of this app that still answers on the port.
+
+    Anything else there is left alone: the new browser picks its own free port, so
+    another program's DevTools endpoint (for example on the legacy fixed port) is
+    neither needed nor touched.
+    """
     owner = get_debug_port_owner()
     profile = command_line_profile((owner or {}).get("command_line"))
-    if owner and profile and is_app_browser_profile(profile):
-        log_to_app(f"Đóng trình duyệt tự động hoá cũ ({owner.get('name') or 'không rõ'}) đang giữ cổng {port}...")
-        close_debug_browser(owner)
-        if wait_for_debug_port(lambda payload: payload is None, round(5 / browser_source.POLL_SECONDS)):
-            return
+    if not (owner and profile and is_app_browser_profile(profile)):
+        return
+    log_to_app(f"Đóng trình duyệt tự động hoá cũ ({owner.get('name') or 'không rõ'}) đang giữ cổng {port}...")
+    close_debug_browser(owner)
+    if not wait_for_debug_port(lambda payload: payload is None, round(5 / browser_source.POLL_SECONDS)):
         raise BrowserStartError(f"Không đóng được trình duyệt tự động hoá cũ đang giữ cổng {port}.")
-    name = (owner or {}).get("name") or "một chương trình khác"
-    raise BrowserStartError(
-        f"Cổng điều khiển {port} đang được {name} dùng, nên app chưa mở được {label}. "
-        f"Hãy đóng chương trình đó (hoặc tắt chế độ remote debugging của nó) rồi thử lại."
-    )
 
 
 @browser_lifecycle.leased()
@@ -2177,32 +2167,36 @@ def ensure_browser_running(background=None, config=None, *, headless=None, start
                 raise BrowserStartError(f"Chưa đóng được {label} để đổi chế độ; hãy thử lại.")
             browser_lifecycle.forget()
         if read_debug_payload() is not None:
-            make_room_on_debug_port(label, port)
+            make_room_on_debug_port(port)
         executable = resolve_browser_executable(config)
         if not executable:
             raise BrowserStartError(missing_browser_message(kind))
         profile = browser_profile_dir(kind)
         if browser_profile_in_use(profile):
             raise BrowserStartError(
-                f"{label} của VietSub Studio đang mở nhưng chưa bật cổng điều khiển {port}. "
+                f"{label} của VietSub Studio đang mở nhưng app không kết nối được cổng điều khiển của nó. "
                 f"Hãy đóng cửa sổ {label} đó rồi thử lại."
             )
         if background is None:
             background = bool(config.get("edge_background", True))
         os.makedirs(profile, exist_ok=True)
+        clear_devtools_active_port(profile)
         log_to_app(f"Đang mở {label} {'headless' if headless else 'hiển thị'} với profile riêng của app: {profile}")
         process = subprocess.Popen(
-            browser_source.launch_command(executable, profile, port=port, background=background,
+            # Port 0: the browser picks a free loopback port and records it in its profile.
+            browser_source.launch_command(executable, profile, port=0, background=background,
                                           headless=headless, start_url=start_url),
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             close_fds=True,
         )
-        if not wait_for_debug_port(lambda payload: is_valid_browser_debug_payload(payload, kind),
+        if not wait_for_debug_port(lambda payload: read_devtools_active_port(profile) is not None
+                                   and is_valid_browser_debug_payload(payload, kind),
                                    BROWSER_COLD_START_POLLS):
             raise BrowserStartError(
-                f"{label} đã mở nhưng cổng điều khiển {port} không phản hồi sau "
+                f"{label} đã mở nhưng cổng điều khiển không phản hồi sau "
                 f"{browser_source.COLD_START_SECONDS} giây. Hãy đóng cửa sổ {label} của app rồi thử lại."
             )
+        port = get_browser_debug_port()
         if not check_browser_status(fresh=True):
             raise BrowserStartError(f"Cổng {port} đã phản hồi nhưng không thuộc {label} của VietSub Studio.")
         instance = owned_browser_instance(config)
@@ -2357,9 +2351,8 @@ def show_edge_for_login(notebook_url):
             page.bring_to_front()
     return True
 
-# Legacy Douzy sidecar integration (v1.5.x). Since v1.6.0 nothing calls the sidecar
-# functions below: downloads go through vietsub.sources. They stay for the existing
-# compatibility tests and for reading an old Douzy library, and can be removed later.
+
+
 def queue_process_output(stream, output_queue):
     try:
         for line in iter(stream.readline, ""):
@@ -2376,195 +2369,6 @@ def queue_process_output(stream, output_queue):
                     pass
     finally:
         stream.close()
-
-
-def start_douzy_sidecar():
-    check_cancel_requested()
-    if not os.path.exists(SIDECAR_BIN):
-        raise FileNotFoundError(f"Không tìm thấy sidecar Douzy tại: {SIDECAR_BIN}")
-    if not os.path.exists(DOUZY_CONFIG):
-        raise FileNotFoundError(f"Không tìm thấy file config Douzy tại: {DOUZY_CONFIG}")
-
-    token = str(uuid.uuid4())
-    env = os.environ.copy()
-    env["DOUYIN_SIDECAR_TOKEN"] = token
-    env["DOUYIN_SIDECAR_MODE"] = "free"
-    env["PYTHONIOENCODING"] = "utf-8"
-    env["PYTHONUTF8"] = "1"
-
-    log_to_app("Đang khởi chạy ngầm sidecar Douzy...")
-    proc = subprocess.Popen(
-        [SIDECAR_BIN, "--serve", "--serve-port", "0", "--config", DOUZY_CONFIG],
-        env=env,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-        encoding="utf-8",
-        errors="ignore",
-        creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
-    )
-    register_active_process("sidecar Douzy", proc)
-
-    output_queue = Queue(maxsize=1_000)
-    Thread(target=queue_process_output, args=(proc.stdout, output_queue), daemon=True).start()
-    recent_output = []
-    deadline = time.monotonic() + 15
-    port = None
-    try:
-        while time.monotonic() < deadline:
-            check_cancel_requested()
-            try:
-                line = output_queue.get(timeout=max(0.0, min(0.25, deadline - time.monotonic())))
-                recent_output.append(line.strip())
-                recent_output = recent_output[-20:]
-                match = re.match(r"^DOUYIN_SIDECAR_READY port=(\d+)", line.strip())
-                if match:
-                    port = int(match.group(1))
-                    break
-            except Empty:
-                pass
-
-            if proc.poll() is not None:
-                details = "\n".join(recent_output)
-                raise RuntimeError(f"Sidecar dừng đột ngột (code {proc.returncode}). {details}")
-
-        if port is None:
-            raise TimeoutError("Sidecar Douzy khởi động quá thời gian chờ (15s).")
-    except BaseException:
-        if proc.poll() is None:
-            try:
-                stop_process(proc, "sidecar Douzy")
-            except Exception:
-                pass
-        unregister_active_process("sidecar Douzy", proc)
-        raise
-
-    log_to_app(f"Sidecar Douzy đã chạy trên port {port} (PID: {proc.pid})")
-    return proc, port, token
-
-def trigger_download(port, token, video_url, scope="single"):
-    check_cancel_requested()
-    log_to_app(f"Gửi yêu cầu tải video đến sidecar...")
-    url = f"http://127.0.0.1:{port}/api/v1/download"
-    req_data = json.dumps({"url": video_url, "scope": scope}).encode("utf-8")
-
-    req = urllib.request.Request(url, data=req_data)
-    req.add_header("Content-Type", "application/json")
-    req.add_header("Authorization", f"Bearer {token}")
-
-    with urllib.request.urlopen(req, timeout=15) as response:
-        res = json.loads(response.read().decode("utf-8"))
-        job_id = res.get("job_id")
-        if not job_id:
-            raise RuntimeError(f"Gửi lệnh tải thất bại: {res}")
-        log_to_app(f"Đã tạo lệnh tải thành công. ID Job: {job_id}")
-        return job_id
-
-def is_volatile_douzy_field(key):
-    # Split snake_case and camelCase names, e.g. "updatedAt" -> ["updated", "at"].
-    words = re.findall(r"[a-z]+", re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", str(key)).lower())
-    return any(word in DOUZY_VOLATILE_FIELD_WORDS for word in words)
-
-
-def douzy_job_signature(job):
-    """Text form of a sidecar job payload without fields that change with the clock."""
-
-    def without_timing(value):
-        if isinstance(value, dict):
-            return {
-                str(key): without_timing(item)
-                for key, item in value.items()
-                if not is_volatile_douzy_field(key)
-            }
-        if isinstance(value, list):
-            return [without_timing(item) for item in value]
-        return value
-
-    return json.dumps(without_timing(job), sort_keys=True, ensure_ascii=False, default=str)
-
-
-def poll_download_job(port, token, job_id):
-    log_to_app("Đang chờ quá trình tải video hoàn tất...")
-    url = f"http://127.0.0.1:{port}/api/v1/jobs/{job_id}"
-    req = urllib.request.Request(url)
-    req.add_header("Authorization", f"Bearer {token}")
-
-    started_at = time.monotonic()
-    last_change_at = started_at
-    last_signature = None
-    consecutive_failures = 0
-    last_status = None
-    while True:
-        check_cancel_requested()
-        now = time.monotonic()
-        if now - started_at > DOUZY_MAX_DOWNLOAD_SECONDS:
-            raise TimeoutError("Tải video vượt quá giới hạn 6 giờ; đã dừng sidecar Douzy.")
-        if now - last_change_at > DOUZY_STALL_TIMEOUT_SECONDS:
-            raise TimeoutError(
-                "Douzy không báo tiến độ mới trong 5 phút; lượt tải có thể đã bị treo. "
-                "Hãy kiểm tra mạng rồi chạy lại."
-            )
-
-        try:
-            with urllib.request.urlopen(req, timeout=15) as response:
-                job = json.loads(response.read().decode("utf-8"))
-                consecutive_failures = 0
-                # Any change outside timing-only fields counts as progress.
-                signature = douzy_job_signature(job)
-                if signature != last_signature:
-                    last_signature = signature
-                    last_change_at = time.monotonic()
-                status = job.get("status")
-                if status != last_status:
-                    log_to_app(f"Trạng thái tải: {status}...")
-                    last_status = status
-                if status == "success":
-                    return job
-                elif status in ["failed", "cancelled"]:
-                    err = job.get("error", "Lỗi không xác định")
-                    raise RuntimeError(f"Tải video thất bại: {err}")
-        except urllib.error.HTTPError:
-            raise
-        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as e:
-            consecutive_failures += 1
-            if consecutive_failures >= 3:
-                raise RuntimeError(f"Mất kết nối sidecar Douzy: {e}") from e
-            log_to_app(f"Kết nối sidecar lỗi, đang thử lại ({consecutive_failures}/3): {e}", "error")
-            time.sleep(2)
-            continue
-
-        time.sleep(1.0)
-
-def get_downloaded_video_file(start_time_epoch, video_id, allow_existing=False):
-    log_to_app("Truy vấn đường dẫn lưu video từ cơ sở dữ liệu...")
-    if not os.path.exists(DOUZY_DB):
-        raise FileNotFoundError(f"Không tìm thấy file database tại: {DOUZY_DB}")
-
-    conn = sqlite3.connect(DOUZY_DB, timeout=2)
-    try:
-        query = "SELECT file_path FROM aweme WHERE aweme_id = ?"
-        parameters = [video_id]
-        if not allow_existing:
-            query += " AND download_time >= ?"
-            parameters.append(int(start_time_epoch))
-        query += " ORDER BY download_time DESC LIMIT 1"
-        cursor = conn.execute(query, parameters)
-        row = cursor.fetchone()
-        cursor.close()
-    finally:
-        conn.close()
-
-    if not row:
-        raise FileNotFoundError("Không tìm thấy bản ghi Douzy của đúng video vừa tải.")
-
-    stored_path = row[0]
-    video_file = resolve_video_file_path(stored_path)
-
-    if not os.path.exists(video_file):
-        raise FileNotFoundError(f"Không tìm thấy file video tại: {video_file}")
-
-    log_to_app(f"Đã tìm thấy file video: {video_file}")
-    return video_file
 
 
 def resolve_video_file_path(stored_path):
@@ -2753,25 +2557,6 @@ def prepare_project_thumbnail(source_video, video_id, project_dir, project_name)
     return ""
 
 
-def wait_for_downloaded_video_file(start_time_epoch, video_id, allow_existing=False, timeout=20):
-    deadline = time.monotonic() + timeout
-    last_error = None
-    while time.monotonic() < deadline:
-        check_cancel_requested()
-        try:
-            return get_downloaded_video_file(start_time_epoch, video_id, allow_existing=allow_existing)
-        except FileNotFoundError as error:
-            last_error = error
-            time.sleep(1)
-        except sqlite3.OperationalError as error:
-            if "locked" not in str(error).lower() and "busy" not in str(error).lower():
-                raise
-            last_error = error
-            log_to_app("Database Douzy đang bận, chờ ghi xong rồi thử lại.")
-            time.sleep(1)
-    raise last_error or TimeoutError("Douzy chưa ghi xong thông tin video tải về.")
-
-
 def allocate_project_directory(output_root, project_name):
     os.makedirs(output_root, exist_ok=True)
     for suffix in range(1, 1000):
@@ -2863,16 +2648,6 @@ def path_is_within(path, directory):
         return False
 
 
-def should_move_douzy_source(source_video):
-    """Legacy (v1.5.x) rule for Douzy downloads; v1.6 copies or links old Douzy files instead."""
-    download_root = get_douzy_download_dir()
-    source_dir = os.path.dirname(os.path.abspath(source_video))
-    return (
-        path_is_within(source_video, download_root)
-        and not os.path.isfile(os.path.join(source_dir, "project.json"))
-    )
-
-
 def get_download_cache_dir(config=None):
     """Folder where downloaded videos wait until their project is finished.
 
@@ -2933,36 +2708,6 @@ def project_asset_destination(source_path, source_video, project):
                 )
             return destination
     return os.path.join(project["project_dir"], filename)
-
-
-def update_douzy_video_path(video_id, destination_video):
-    if not video_id or not os.path.isfile(DOUZY_DB):
-        return False
-    try:
-        conn = sqlite3.connect(DOUZY_DB, timeout=3)
-        try:
-            cursor = conn.execute(
-                "UPDATE aweme SET file_path = ? WHERE id = "
-                "(SELECT id FROM aweme WHERE aweme_id = ? ORDER BY download_time DESC LIMIT 1)",
-                (destination_video, video_id),
-            )
-            conn.commit()
-            if cursor.rowcount != 1:
-                log_to_app("Douzy không có đúng một bản ghi để cập nhật đường dẫn video.", "error")
-                return False
-            row = conn.execute(
-                "SELECT file_path FROM aweme WHERE aweme_id = ? ORDER BY download_time DESC LIMIT 1",
-                (video_id,),
-            ).fetchone()
-            updated = bool(row and os.path.normcase(os.path.abspath(row[0])) == os.path.normcase(os.path.abspath(destination_video)))
-            if not updated:
-                log_to_app("Douzy chưa xác nhận đường dẫn video mới sau khi cập nhật.", "error")
-            return updated
-        finally:
-            conn.close()
-    except (OSError, sqlite3.Error, TypeError, ValueError) as error:
-        log_to_app(f"Không thể cập nhật đường dẫn mới trong lịch sử Douzy: {error}", "error")
-        return False
 
 
 def replace_source_video_references(old_path, new_path):
@@ -3055,9 +2800,6 @@ def finalize_project_assets(project, video_id=""):
     project["video"] = moved_video
     project["source_video"] = moved_video
     project["move_source_video"] = False
-    # Only a file that Douzy itself downloaded has a Douzy history record to update.
-    if path_is_within(source_video, get_douzy_download_dir()):
-        update_douzy_video_path(video_id, moved_video)
     replace_source_video_references(source_video, moved_video)
     log_to_app(f"Đã gom video và các file đi kèm vào: {project['project_dir']}")
     return project
@@ -3441,7 +3183,7 @@ def build_videocr_command(
     time_end=None,
 ):
     cmd = [
-        VIDEOCR_CLI,
+        resolve_videocr_cli(),
         "--video_path", video_path,
         "--output", output_srt,
         "--lang", ocr_lang,
@@ -3466,6 +3208,70 @@ def build_videocr_command(
     cmd += ["--use_server_model", use_server_model]
     cmd += ["--normalize_to_simplified_chinese", normalize_to_simplified]
     return cmd
+
+
+def videocr_candidate_paths():
+    """Usual VideOCR install locations, most likely first (no filesystem access)."""
+    roots = [
+        os.environ.get("ProgramFiles") or r"C:\Program Files",
+        os.environ.get("ProgramFiles(x86)") or r"C:\Program Files (x86)",
+        os.path.join(LOCALAPPDATA, "Programs"),
+        LOCALAPPDATA,
+    ]
+    candidates = [os.path.join(root, "VideOCR", VIDEOCR_CLI_NAME) for root in roots if root]
+    on_path = shutil.which(os.path.splitext(VIDEOCR_CLI_NAME)[0])
+    if on_path:
+        candidates.append(on_path)
+    unique = []
+    for candidate in candidates:
+        normalized = os.path.normcase(os.path.abspath(candidate))
+        if normalized not in {os.path.normcase(item) for item in unique}:
+            unique.append(os.path.abspath(candidate))
+    return unique
+
+
+def validate_videocr_path(value):
+    """Return the absolute videocr-cli.exe for a chosen folder or file, or raise ValueError."""
+    if not isinstance(value, str) or not value.strip() or "\x00" in value:
+        raise ValueError("Đường dẫn VideOCR không hợp lệ.")
+    path = os.path.expandvars(value.strip().strip('"'))
+    if not os.path.isabs(path):
+        raise ValueError("Đường dẫn VideOCR phải là đường dẫn tuyệt đối.")
+    path = os.path.abspath(path)
+    if os.path.isdir(path):
+        path = os.path.join(path, VIDEOCR_CLI_NAME)
+    if os.path.basename(path).lower() != VIDEOCR_CLI_NAME:
+        raise ValueError(f"Hãy chọn thư mục cài VideOCR hoặc file {VIDEOCR_CLI_NAME}.")
+    if not os.path.isfile(path):
+        raise ValueError(f"Không tìm thấy {VIDEOCR_CLI_NAME} tại: {path}")
+    return path
+
+
+def resolve_videocr_cli(config=None):
+    """Path of the VideOCR CLI to run: the saved choice, else the first install found.
+
+    The result may not exist; callers report it in their "not found" message.
+    """
+    if VIDEOCR_CLI != DEFAULT_VIDEOCR_CLI:
+        return VIDEOCR_CLI
+    if config is None:
+        try:
+            config = load_app_config()
+        except OSError:
+            config = {}
+    configured = str(config.get("videocr_path") or "")
+    if configured and os.path.isfile(configured):
+        return configured
+    return next((path for path in videocr_candidate_paths() if os.path.isfile(path)), DEFAULT_VIDEOCR_CLI)
+
+
+def videocr_settings_fields(config):
+    resolved = resolve_videocr_cli(config)
+    return {
+        "videocr_path": str(config.get("videocr_path") or ""),
+        "videocr_resolved_path": resolved,
+        "videocr_found": os.path.isfile(resolved),
+    }
 
 
 def videocr_timeout_seconds(span_seconds):
@@ -3700,8 +3506,9 @@ def run_videocr(
     video_resolution=None,
 ):
     check_cancel_requested()
-    if not os.path.isfile(VIDEOCR_CLI):
-        raise FileNotFoundError(f"Không tìm thấy VideOCR CLI tại: {VIDEOCR_CLI}")
+    videocr_cli = resolve_videocr_cli()
+    if not os.path.isfile(videocr_cli):
+        raise FileNotFoundError(f"Không tìm thấy VideOCR CLI tại: {videocr_cli}")
     validate_ocr_lang(ocr_lang)
     log_to_app("Cấu hình toạ độ nhận diện chữ phụ đề...")
     coords = get_saved_crop_coords() if use_saved_crop else validate_crop_coords(crop_coords)
@@ -5342,14 +5149,6 @@ def resolve_douyin_aweme_id(request, notebook_url=""):
     return found[1]
 
 
-def resolve_video_request(video_url, notebook_url):
-    """Compatibility wrapper (v1.5.x): (source_url, is_short_url, aweme_id) for a Douyin link."""
-    request = detect_video_source(video_url)
-    if request.site != "douyin":
-        raise ValueError("Link này không phải video Douyin.")
-    return request.url, request.short_link, resolve_douyin_aweme_id(request, notebook_url)
-
-
 def get_js_runtime():
     """yt-dlp js_runtimes setting for Deno or Node 22+ in PATH (cached for 10 minutes)."""
     now = time.monotonic()
@@ -6925,7 +6724,7 @@ def coordinate_prefetch_before_job(job):
 def missing_runtime_dependencies(source_types):
     source_types = set(source_types or ())
     missing = []
-    if not os.path.isfile(VIDEOCR_CLI):
+    if not os.path.isfile(resolve_videocr_cli()):
         missing.append("VideOCR")
     try:
         translation_config = get_translation_runtime_config(require_ready=True)
@@ -7769,7 +7568,7 @@ def add_response_security_headers(response):
     response.headers.setdefault(
         "Content-Security-Policy",
         "default-src 'self'; img-src 'self' data:; media-src 'self' blob:; "
-        "style-src 'self' 'unsafe-inline'; script-src 'self'; "
+        "style-src 'self'; script-src 'self'; "
         "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'",
     )
     return response
@@ -7983,9 +7782,9 @@ def health():
     js_runtime_name = next(iter(js_runtime), "") if js_runtime else ""
     checks = {
         "videocr": {
-            "ok": os.path.isfile(VIDEOCR_CLI),
+            "ok": os.path.isfile(resolve_videocr_cli()),
             "required": True,
-            "detail": r"Cài VideOCR tại C:\Program Files\VideOCR.",
+            "detail": "Cài VideOCR, hoặc chọn thư mục đã cài trong Thiết lập > Chung & Hệ thống.",
         },
         "ffprobe": {
             "ok": bool(resolve_ffprobe_executable()),
@@ -8382,6 +8181,14 @@ def clear_queue_finished():
         return api_error(error, 409)
     return jsonify({"ok": True})
 
+def apply_videocr_setting(config, data):
+    if "videocr_path" not in data:
+        return
+    value = data["videocr_path"]
+    # An empty value clears the choice and returns to the automatic search.
+    config["videocr_path"] = "" if value is None or (isinstance(value, str) and not value.strip()) else validate_videocr_path(value)
+
+
 def apply_browser_settings(config, data):
     """Validate the automation browser choice; the custom kind needs an existing .exe."""
     if "browser_kind" not in data and "browser_path" not in data:
@@ -8513,6 +8320,7 @@ def apply_settings_update(data):
         if config.get("auto_edit_after_translate") is not True:
             config["auto_queue_publish"] = False
         apply_browser_settings(config, data)
+        apply_videocr_setting(config, data)
         if "source_cookies" in data:
             apply_source_cookie_updates(config, data["source_cookies"])
         if "cookies_file" in data:
@@ -8535,6 +8343,7 @@ def apply_settings_update(data):
         **storage_settings_fields(config),
         **pipeline_settings_fields(config),
         **browser_settings_fields(config),
+        **videocr_settings_fields(config),
     })
 
 
@@ -8596,7 +8405,6 @@ def handle_settings():
         except ValueError:
             translation_instructions = TRANSLATION_DEFAULT_INSTRUCTIONS
         crop = get_saved_crop_coords()
-        down_dir = get_douzy_download_dir()
         try:
             effective_output_dir = validate_output_dir(config.get("output_dir", ""))
         except ValueError:
@@ -8611,7 +8419,6 @@ def handle_settings():
                 pass
         return jsonify({
             "crop_coords": crop,
-            "download_dir": down_dir,
             "notebook_url": config.get("notebook_url"),
             "translation_provider": translation_provider,
             "translation_api_base_url": translation_api_base_url,
@@ -8636,6 +8443,7 @@ def handle_settings():
             "output_dir": config.get("output_dir", ""),
             "default_output_dir": get_default_output_directory(),
             "output_dir_synced": is_cloud_synced_path(effective_output_dir),
+            **videocr_settings_fields(config),
             "edge_background": bool(config.get("edge_background", True)),
             **workbench_settings_fields(config),
             **storage_settings_fields(config),
@@ -9192,6 +9000,19 @@ class DesktopApi:
         )
         return os.path.abspath(selected[0]) if selected else ""
 
+    def select_videocr_directory(self, initial_directory=""):
+        directory = initial_directory if isinstance(initial_directory, str) and os.path.isdir(initial_directory) else ""
+        if not directory:
+            directory = os.path.dirname(resolve_videocr_cli())
+            if not os.path.isdir(directory):
+                directory = os.environ.get("ProgramFiles") or ""
+        selected = self._window.create_file_dialog(
+            self._webview.FileDialog.FOLDER,
+            directory=directory,
+            allow_multiple=False,
+        )
+        return os.path.abspath(selected[0]) if selected else ""
+
     def choose_local_video(self):
         """Native file dialog: the chosen MP4/MKV is previewed in place (no upload, no copy)."""
         try:
@@ -9255,7 +9076,7 @@ def run_desktop_app():
             width=1320,
             height=880,
             min_size=(960, 680),
-            background_color="#f5f1e8",
+            background_color=WINDOW_BACKGROUND_COLOR,
         )
         desktop_api._window = window
         native_ready = Event()

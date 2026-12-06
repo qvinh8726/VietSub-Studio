@@ -388,7 +388,7 @@
             const requestId = previewRequestId;
             const button = byId('prepare-btn');
             button.disabled = true;
-            button.innerHTML = '<span style="display:inline-flex;gap:8px;align-items:center"><i class="spinner"></i> Đang tải preview</span>';
+            button.innerHTML = '<span class="btn-busy-label"><i class="spinner"></i> Đang tải preview</span>';
             startDownloadWatch();
             try {
                 const data = await fetchJson('/api/previews', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({url}), timeoutMs: 0 });
@@ -473,7 +473,7 @@
             const requestId = previewRequestId;
             const button = byId('local-video-btn');
             button.disabled = true;
-            button.innerHTML = '<span style="display:inline-flex;gap:8px;align-items:center"><i class="spinner"></i> Đang nạp video</span>';
+            button.innerHTML = '<span class="btn-busy-label"><i class="spinner"></i> Đang nạp video</span>';
             byId('preview-status').value = 'Đang tải video lên app…';
             const form = new FormData(); form.append('video', file);
             try {
@@ -1225,6 +1225,7 @@
                 byId('setting-output').placeholder = data.default_output_dir || 'Documents\\VietSub Studio';
                 const syncWarning = data.output_dir_synced ? ' ⚠ Thư mục này đang được OneDrive đồng bộ: mỗi video xuất sẽ bị upload lên cloud và có thể chậm hơn — cân nhắc chọn thư mục ngoài OneDrive.' : '';
                 byId('output-help').textContent = `Để trống sẽ lưu tại ${data.default_output_dir}. Mỗi project có folder riêng chứa đủ video, SRT và thumbnail.${syncWarning}`;
+                paintVideocrPath(data);
                 byId('setting-crop').value = data.crop_coords ? JSON.stringify(data.crop_coords) : 'Toàn khung hình';
                 byId('ocr-lang').value = data.ocr_lang || 'ch';
                 sourceSessionSites = Array.isArray(data.source_session_sites) ? data.source_session_sites : [];
@@ -1940,6 +1941,35 @@
             } catch (error) { showToast(error.message || String(error), 'error'); }
         }
 
+        function paintVideocrPath(data) {
+            const input = byId('setting-videocr-path'), help = byId('videocr-path-help');
+            input.value = typeof data.videocr_path === 'string' ? data.videocr_path : '';
+            const resolved = typeof data.videocr_resolved_path === 'string' ? data.videocr_resolved_path : '';
+            help.dataset.state = data.videocr_found ? '' : 'error';
+            help.textContent = data.videocr_found
+                ? `${input.value ? 'Đang dùng' : 'Đã tự tìm thấy'}: ${resolved}`
+                : 'Chưa tìm thấy videocr-cli.exe. Cài VideOCR hoặc bấm "Chọn thư mục…" để chỉ tới nơi đã cài.';
+        }
+
+        async function saveVideocrPath(value) {
+            try {
+                const data = await fetchJson('/api/settings', {method: 'POST', body: JSON.stringify({videocr_path: value})});
+                paintVideocrPath(data); loadHealth();
+                showToast(data.videocr_found ? 'Đã cập nhật đường dẫn VideOCR.' : 'Chưa tìm thấy VideOCR.', data.videocr_found ? 'success' : 'error');
+            } catch (error) { showToast(error.message || String(error), 'error'); }
+        }
+
+        async function chooseVideocrDirectory() {
+            if (!window.pywebview || !window.pywebview.api) {
+                showToast('Nút chọn thư mục hoạt động trong app VietSub Studio.', 'error');
+                return;
+            }
+            try {
+                const selected = await window.pywebview.api.select_videocr_directory(byId('setting-videocr-path').value.trim());
+                if (selected) await saveVideocrPath(selected);
+            } catch (error) { showToast(error.message || String(error), 'error'); }
+        }
+
         async function loadHealth() {
             const list = byId('diagnostics-list'); list.innerHTML = '<span>Đang kiểm tra…</span>';
             try {
@@ -2227,6 +2257,8 @@
             byId('test-api-btn').onclick=testTranslationApi; byId('clear-api-key-btn').onclick=clearTranslationApiKey;
             byId('setting-ocr-speed').addEventListener('change', saveSettings); byId('setting-frames-skip').addEventListener('change', saveSettings);
             byId('choose-output-btn').onclick=chooseOutputDirectory;
+            byId('choose-videocr-btn').onclick=chooseVideocrDirectory;
+            byId('detect-videocr-btn').onclick=()=>saveVideocrPath('');
             byId('setting-edge-background').addEventListener('change', saveSettings); byId('show-edge-btn').onclick=showEdgeLogin;
             byId('setting-browser-kind').addEventListener('change', () => {
                 updateBrowserSettingsUI();

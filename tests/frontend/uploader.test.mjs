@@ -290,6 +290,27 @@ test('invalid MP4 and a late media response cannot replace a new project or trig
     slow.resolve({id: 'media-a', name: 'ok.mp4', size_bytes: 1, metadata: {}, video_url: '/api/uploader/media/media-a/video?signature=test'}); await pending.done;
     assert.equal(h.uploader.state().job_id, 'job-new'); assert.equal(h.uploader.state().media_id, ''); assert.match(h.elements['uploader-media-status'].textContent, /Không tự thay project/);
 });
+test('queue rows translate phases, format the schedule and keep the task code behind a copy button', async () => {
+    const code = 'ab12'.repeat(8);
+    const scheduled = queueTask({id: code, status: 'scheduled', phase: 'waiting', scheduled_at: 1796016840, upload_mode: 'assisted'});
+    const unknown = queueTask({id: 'upload-b', status: 'running', phase: 'internal_new_phase', percent: 12});
+    const h = harness({initialJobs: [scheduled, unknown]});
+    const copied = []; h.window.navigator = {clipboard: {writeText: async text => { copied.push(text); }}};
+    await h.init();
+    const paragraph = start => h.find('uploader-publish-jobs', el => el.tagName === 'P' && el.textContent.startsWith(start));
+    assert.equal(paragraph('Hẹn đăng').textContent, 'Hẹn đăng lúc 12:34 30/11/2026 (giờ Việt Nam). App và máy tính phải đang chạy.');
+    assert.match(paragraph('Chờ tới lượt').textContent, /^Chờ tới lượt · 0% · /);
+    assert.ok(paragraph('12% · '), 'an unknown phase code is omitted, never shown raw');
+    for (const raw of [code, 'waiting', 'internal_new_phase', '1796016840']) {
+        assert.equal(h.find('uploader-publish-jobs', el => typeof el.textContent === 'string' && el.textContent.includes(raw)), undefined, raw);
+    }
+    await h.action('uploader-publish-jobs', 'Sao chép mã');
+    assert.deepEqual(copied, [code]);
+    assert.equal(h.elements['uploader-status'].textContent, 'Đã sao chép mã tác vụ.');
+    h.window.navigator = undefined;
+    await h.action('uploader-publish-jobs', 'Sao chép mã');
+    assert.equal(h.elements['uploader-status'].textContent, 'Không sao chép được mã tác vụ.');
+});
 test('queue progress/errors are backend-only, screenshot links stay exact and local, retry/cancel show duplicate warnings', async () => {
     const uncertain = queueTask({status: 'uncertain', phase: 'verify', percent: 73, error: 'Could not verify', screenshot_url: '/api/uploader/queue/upload-a/screenshot?signature=test', result_url: 'https://remote.invalid/post'});
     const h = harness({initialJobs: [uncertain], handler: (url, options) => {

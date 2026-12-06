@@ -53,7 +53,7 @@ def public_numbers():
 
 def experimental_payload_signer(ssml, extra_info, device):
     message = (f"appid:{device['aid']}&did:{device['device_id']}&creditDisable:false&ssml:"
-               + hashlib.md5(ssml.encode('utf-8')).hexdigest())
+               + hashlib.md5(ssml.encode('utf-8'), usedforsecurity=False).hexdigest())
     if extra_info is not None:
         message += f"&extraInfo:{extra_info}"
     data = message.encode('utf-8')

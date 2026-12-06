@@ -896,12 +896,28 @@ class QueueAndProjectTests(SandboxedCacheTestCase):
             str(source), "Dự án", AWEME_ID, output_dir=str(self.root / "out"),
             defer_video_move=True, include_thumbnail=True,
         )
+        # An old Douzy library that knows this video id is only ever read, never rewritten.
+        database = self.root / "douzy.db"
+        connection = sqlite3.connect(database)
+        try:
+            connection.execute(
+                "CREATE TABLE aweme (id INTEGER PRIMARY KEY, aweme_id TEXT, download_time INTEGER, "
+                "file_path TEXT, title TEXT, metadata TEXT)"
+            )
+            connection.execute(
+                "INSERT INTO aweme (aweme_id, download_time, file_path, title) VALUES (?, ?, ?, ?)",
+                (AWEME_ID, 100, str(source), "Video Douzy cũ"),
+            )
+            connection.commit()
+        finally:
+            connection.close()
+        before = database.read_bytes()
         with (
-            patch.object(app, "update_douzy_video_path") as update_douzy,
+            patch.object(app, "DOUZY_DB", str(database)),
             patch.object(app, "replace_source_video_references"),
         ):
             app.finalize_project_assets(project, AWEME_ID)
-        update_douzy.assert_not_called()
+        self.assertEqual(database.read_bytes(), before)
         project_dir = Path(project["project_dir"])
         self.assertEqual(Path(project["video"]).read_bytes(), MP4_BYTES)
         self.assertTrue((project_dir / "Dự án.thumbnail.jpg").is_file())

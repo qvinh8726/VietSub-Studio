@@ -3,7 +3,6 @@ from pathlib import Path
 import shutil
 import tempfile
 import threading
-import time
 import unittest
 from unittest.mock import patch
 
@@ -98,12 +97,15 @@ class SRTProgressTests(unittest.TestCase):
         self.assertIsNone(self.service._track_fallback, "fallback is scoped to this track only")
 
     def test_unresponsive_poll_hits_hard_deadline_then_edge_finishes_track(self):
-        release, returned = threading.Event(), threading.Event()
+        entered, release, returned = threading.Event(), threading.Event(), threading.Event()
         class StuckQuery:
             def open(self, request, timeout):
                 if '/query?' in request.full_url:
+                    entered.set()
                     try:
-                        release.wait(2)  # Deliberately ignores the supplied HTTP timeout.
+                        # Deliberately ignores the supplied HTTP timeout. The bound only ends
+                        # the test when the worker wrongly waits for this read.
+                        release.wait(30)
                         return Response(completed(status="running"))
                     finally:
                         returned.set()
@@ -111,18 +113,18 @@ class SRTProgressTests(unittest.TestCase):
         adapter = capcut_tts.CapCutClient(transport=StuckQuery(), payload_signer=lambda *args: "test",
                                           task_timeout=.08)
         self.service.register("capcut_internal", adapter)
-        started = time.monotonic()
         try:
             result = self.run_track()
-            elapsed = time.monotonic() - started
+            # No wall-clock threshold: the track is finished while the read is still blocked.
+            self.assertTrue(entered.wait(5), "the stuck query was never issued")
+            self.assertFalse(returned.is_set(), "a blocked HTTP read must not hold the queued SRT worker")
             self.assertEqual(result["provider"], "edge_tts")
-            self.assertLess(elapsed, 1, "a blocked HTTP read must not hold the queued SRT worker")
             self.assertEqual(len(self.edge.calls), 2)
             self.assertTrue(any(e["stage"] == "tts_fallback" and "TTSTimeout" in e["message"] for e in self.events))
             self.assertEqual(self.events[-1]["percent"], 100)
         finally:
             release.set()
-            self.assertTrue(returned.wait(1))
+            self.assertTrue(returned.wait(5))
 
     def test_unknown_state_and_rate_limit_retry_once_then_edge(self):
         for failure in (completed(status="unexpected_state"), 429, 503):

@@ -183,13 +183,35 @@ def _watermark_label(value):
     raise ValueError("watermark_input must be a nonzero video input index, e.g. 1 or '1:v'")
 
 
+def _background_blur(out_width: int, out_height: int, radius: int) -> str:
+    """Filter chain that turns the cropped cover source into the blurred canvas.
+
+    A blur is a low-pass filter, so it is computed on a reduced copy and scaled
+    back up: the full-resolution 4:4:4 boxblur was the dominant render cost
+    (0.43x realtime for 1080x1920). The reduction follows the radius so a weak
+    blur keeps its detail: 1/4 from radius 4, 1/2 from radius 2, else full size.
+    """
+    blur = "boxblur=luma_radius={0}:luma_power=2:chroma_radius={0}:chroma_power=2"
+    factor = 4 if radius >= 4 else 2 if radius >= 2 else 1
+    while factor > 1 and min(out_width, out_height) // factor < 32:
+        factor //= 2
+    if factor == 1:
+        return f"scale={out_width}:{out_height}:flags=bicubic,setsar=1,{blur.format(radius)}"
+    small_width = max(2, out_width // factor // 2 * 2)
+    small_height = max(2, out_height // factor // 2 * 2)
+    small_radius = min(max(1, round(radius / factor)), min(small_width, small_height) // 2)
+    return (f"scale={small_width}:{small_height}:flags=bilinear,setsar=1,{blur.format(small_radius)},"
+            f"scale={out_width}:{out_height}:flags=bilinear,setsar=1")
+
+
 def build_video_graph(width, height, options, *, ass_path=None, watermark_input=None, fonts_dir=None):
     """Return ``{filter_complex, output_label, width, height}`` without I/O.
 
     ``output_label`` is ``'[vout]'``, ready for FFmpeg ``-map``. width/height
     describe the actual even output canvas. Original mode retains all source
     pixels (an odd right/bottom edge is padded); vertical mode fits the entire
-    source above a blurred cover background, max 1080x1920. output_height is
+    source above a blurred cover background, max 1080x1920 (the blur itself is
+    computed on a reduced copy, see _background_blur). output_height is
     rounded down to a multiple of 32 for an exact, encoder-safe 9:16 frame.
 
     Masking requires crop_box. Selected subtitles or a nonblank banner require
@@ -246,8 +268,7 @@ def build_video_graph(width, height, options, *, ass_path=None, watermark_input=
         graph.extend([
             f"[{current}]split=2[bgsource][fgsource]",
             f"[bgsource]crop={bg_width}:{bg_height}:(iw-ow)/2:(ih-oh)/2,"
-            f"scale={out_width}:{out_height}:flags=bicubic,setsar=1,"
-            f"boxblur=luma_radius={radius}:luma_power=2:chroma_radius={radius}:chroma_power=2[bg]",
+            f"{_background_blur(out_width, out_height, radius)}[bg]",
             f"[fgsource]scale={layout['foreground_width']}:{layout['foreground_height']}:flags=lanczos,setsar=1[fg]",
             f"[bg][fg]overlay=x={layout['x']}:y={layout['y']}:format=auto:eof_action=repeat[reframed]",
         ])

@@ -280,6 +280,45 @@ test('saves use CSRF header, normalized flat options and preserve edits made dur
     assert.equal(h.elements['editor-font-size'].value, '72'); assert.equal(h.editor.state().dirty, true);
 });
 
+test('task stage shows translated phases and never a raw phase code', async () => {
+    const phases = [task({status: 'running', phase: 'render', percent: 12}), task({status: 'running', phase: 'brand_new_phase', percent: 40}),
+        task({status: 'success', phase: 'done', percent: 100, output_url: '/api/editor/jobs/task-a/output?token=test', output_path: 'project/out.mp4'})];
+    let reads = 0;
+    const h = harness({handler: (url, options) => {
+        if (url === '/api/editor/jobs' && options.method === 'POST') return task();
+        if (url === '/api/editor/jobs/task-a') return phases[Math.min(reads++, phases.length - 1)];
+    }});
+    await h.init(); await h.receive();
+    await h.elements['editor-render-btn'].emit('click').done;
+    await h.runTimer(700);
+    assert.equal(h.elements['editor-task-stage'].textContent, 'Đang xử lý · Render video');
+    await h.runTimer(1000);
+    assert.equal(h.elements['editor-task-stage'].textContent, 'Đang xử lý');
+    await h.runTimer(1000);
+    assert.equal(h.elements['editor-task-stage'].textContent, 'Hoàn tất');
+});
+
+test('task panel names the encoder in use beside the frame rate', async () => {
+    const phases = [task({status: 'running', phase: 'render', percent: 12, fps: 61.5, encoder: 'h264_nvenc'}),
+        task({status: 'running', phase: 'render', percent: 40, fps: 20, encoder: 'libx264'}),
+        task({status: 'running', phase: 'render', percent: 60, fps: 20, encoder: '<b>other</b>'})];
+    let reads = 0;
+    const h = harness({handler: (url, options) => {
+        if (url === '/api/editor/jobs' && options.method === 'POST') return task();
+        if (url === '/api/editor/jobs/task-a') return phases[Math.min(reads++, phases.length - 1)];
+    }});
+    await h.init(); await h.receive();
+    await h.elements['editor-render-btn'].emit('click').done;
+    await h.runTimer(700);
+    assert.equal(h.elements['editor-task-fps'].textContent, '61.5 fps · GPU NVENC');
+    assert.equal(h.elements['editor-task-fps'].title, 'Bộ mã hoá đang dùng: h264_nvenc');
+    await h.runTimer(1000);
+    assert.equal(h.elements['editor-task-fps'].textContent, '20 fps · CPU x264');
+    await h.runTimer(1000);
+    assert.equal(h.elements['editor-task-fps'].textContent, '20 fps');
+    assert.equal(h.elements['editor-task-fps'].title, '');
+});
+
 test('task polling updates only task/output nodes and never loses an unsaved draft or source player', async () => {
     let reads = 0;
     const h = harness({handler: (url, options) => {
