@@ -1,0 +1,57 @@
+{
+ "app_outcome": {
+  "error": {
+   "retryable": false,
+   "status": 401
+  }
+ },
+ "authenticated": false,
+ "provider": "deepseek",
+ "recorded_at": "2026-12-06",
+ "request": {
+  "body": {
+   "max_tokens": 64,
+   "messages": [
+    {
+     "content": "Translate to Vietnamese.",
+     "role": "system"
+    },
+    {
+     "content": "你好",
+     "role": "user"
+    }
+   ],
+   "model": "deepseek-v4-pro",
+   "response_format": {
+    "type": "text"
+   },
+   "stream": false,
+   "temperature": 0.1,
+   "thinking": {
+    "type": "disabled"
+   }
+  },
+  "headers": {
+   "Accept": "application/json",
+   "Authorization": "Bearer <redacted>",
+   "Content-type": "application/json",
+   "User-agent": "VietSub-Studio/2.1.0"
+  },
+  "method": "POST",
+  "url": "https://api.deepseek.com/chat/completions"
+ },
+ "response": {
+  "body": {
+   "error": {
+    "code": "authentication_error",
+    "message": "Authentication Fails, Your api key: ****<redacted> is invalid (request_id: e645fbda-d3f6-44ce-9aa4-0de801fe5142)",
+    "param": null,
+    "type": "authentication_error"
+   }
+  },
+  "headers": {
+   "content-type": "application/json"
+  },
+  "status": 401
+ }
+}

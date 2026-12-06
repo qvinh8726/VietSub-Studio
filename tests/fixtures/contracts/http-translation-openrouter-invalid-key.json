@@ -1,0 +1,51 @@
+{
+ "app_outcome": {
+  "error": {
+   "retryable": false,
+   "status": 401
+  }
+ },
+ "authenticated": false,
+ "provider": "openrouter",
+ "recorded_at": "2026-12-06",
+ "request": {
+  "body": {
+   "max_tokens": 64,
+   "messages": [
+    {
+     "content": "Translate to Vietnamese.",
+     "role": "system"
+    },
+    {
+     "content": "你好",
+     "role": "user"
+    }
+   ],
+   "model": "deepseek/deepseek-chat",
+   "stream": false,
+   "temperature": 0.1
+  },
+  "headers": {
+   "Accept": "application/json",
+   "Authorization": "Bearer <redacted>",
+   "Content-type": "application/json",
+   "Http-referer": "https://github.com/qvinh8726/VietSub-Studio",
+   "User-agent": "VietSub-Studio/2.1.0",
+   "X-title": "VietSub Studio"
+  },
+  "method": "POST",
+  "url": "https://openrouter.ai/api/v1/chat/completions"
+ },
+ "response": {
+  "body": {
+   "error": {
+    "code": 401,
+    "message": "Invalid API key: this is not an OpenRouter API key. OpenRouter keys start with \"sk-or-\". If you use an OpenAI or Anthropic SDK, check that it is not picking up OPENAI_API_KEY or ANTHROPIC_API_KEY instead of your OpenRouter key"
+   }
+  },
+  "headers": {
+   "content-type": "application/json"
+  },
+  "status": 401
+ }
+}
