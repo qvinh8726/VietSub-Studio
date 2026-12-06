@@ -6,7 +6,7 @@ import sqlite3
 import time
 import uuid
 
-from flask import Blueprint, jsonify, request, send_file
+from flask import Blueprint, Response, jsonify, request, send_file
 
 from vietsub import manifest as project_manifest
 from vietsub import storage
@@ -184,12 +184,18 @@ def handle_queue():
             client_revision = int(request.args.get("revision", "-1"))
         except ValueError:
             client_revision = -1
+        try:
+            offset, limit = host.queue_paging(request.args)
+        except ValueError as error:
+            return host.api_error(error, 400)
         with host.queue_state_lock:
             current_revision = host.queue_revision
             active_job_id = host.current_job_id
-        jobs = None if client_revision == current_revision else host.queue_snapshot()
+        page = host.queue_page(offset, limit)
+        if client_revision == current_revision:
+            page["jobs"] = None         # the client's list is current; it only needs the totals
         return jsonify({
-            "jobs": jobs,
+            **page,
             "revision": current_revision,
             "running": host.workflow_lock.locked(),
             "current_job_id": active_job_id,
@@ -215,6 +221,27 @@ def handle_queue():
         return host.api_error(error, 400)
     except RuntimeError as error:
         return host.api_error(error, 409)
+
+
+@bp.route('/api/events')
+def stream_events():
+    """Server-sent events: queue changes and the live progress of the running job."""
+    def whole(name, default):
+        raw = request.args.get(name, default)
+        if not raw.removeprefix("-").isascii() or not raw.removeprefix("-").isdigit():
+            raise ValueError(f"{name} phải là số nguyên.")
+        return int(raw)
+
+    try:
+        after, revision = whole("after", "0"), whole("revision", "-1")
+        if after < 0:
+            raise ValueError("after không được âm.")
+    except ValueError as error:
+        return host.api_error(error, 400)
+    response = Response(host.event_stream(after, revision), mimetype="text/event-stream")
+    response.headers["Cache-Control"] = "no-cache"
+    response.headers["X-Accel-Buffering"] = "no"
+    return response
 
 
 @bp.route('/api/queue/bulk-delete', methods=['POST'])

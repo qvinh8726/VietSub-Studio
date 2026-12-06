@@ -600,6 +600,39 @@ def queue_snapshot():
     return [host.serialize_job(job) for job in jobs]
 
 
+#: The most jobs one page of the queue may hold.
+MAX_PAGE_SIZE = 500
+
+
+def queue_paging(arguments):
+    """(offset, limit) asked for by a request; limit None means the whole queue. Raises ValueError."""
+    def whole(name, default, minimum, maximum):
+        raw = arguments.get(name)
+        if raw is None:
+            return default
+        if not (raw.isascii() and raw.isdigit()) or not minimum <= int(raw) <= maximum:
+            raise ValueError(f"{name} phải là số nguyên từ {minimum} đến {maximum}.")
+        return int(raw)
+
+    return whole("offset", 0, 0, 10 ** 9), whole("limit", None, 1, MAX_PAGE_SIZE)
+
+
+def queue_page(offset=0, limit=None):
+    """One page of the queue for the UI, with what its controls need to know about the whole queue."""
+    # Copy under the lock, then serialize outside it so file checks never block the queue worker.
+    with host.queue_state_lock:
+        jobs = host.workflow_jobs
+        counts = {}
+        for job in jobs:
+            counts[job["status"]] = counts.get(job["status"], 0) + 1
+        queued_sources = sorted({job.get("source_type", "douyin") for job in jobs if job["status"] == "queued"})
+        total = len(jobs)
+        selected = jobs[offset:] if limit is None else jobs[offset:offset + limit]
+        page = [{**job, "result": dict(job.get("result") or {})} for job in selected]
+    return {"jobs": [host.serialize_job(job) for job in page], "total": total, "offset": offset, "limit": limit,
+            "counts": counts, "queued_sources": queued_sources}
+
+
 def enqueue_workflow(
     video_url,
     ocr_lang,

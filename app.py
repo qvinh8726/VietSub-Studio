@@ -4079,6 +4079,8 @@ remove_managed_source_if_unused = workflow_queue.remove_managed_source_if_unused
 prune_orphaned_local_videos = workflow_queue.prune_orphaned_local_videos
 initialize_queue_state = workflow_queue.initialize_queue_state
 queue_snapshot = workflow_queue.queue_snapshot
+queue_paging = workflow_queue.queue_paging
+queue_page = workflow_queue.queue_page
 enqueue_workflow = workflow_queue.enqueue_workflow
 queue_workflow = workflow_queue.queue_workflow
 

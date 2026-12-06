@@ -691,6 +691,20 @@
         }
       }
     },
+    "/api/events": {
+      "get": {
+        "operationId": "vietsub_stream_events_get",
+        "summary": "Server-sent events: queue changes and the live progress of the running job",
+        "tags": [
+          "VietSub"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        }
+      }
+    },
     "/api/glossaries": {
       "get": {
         "operationId": "settings_handle_glossaries_get",
