@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import vm from 'node:vm';
+import {loadStrings} from './i18n-loader.mjs';
 
 const source = readFileSync(new URL('../../static/editor.js', import.meta.url), 'utf8');
 const workbench = readFileSync(new URL('../../static/workbench.js', import.meta.url), 'utf8');
@@ -133,6 +134,7 @@ function harness({ handler, capabilities = caps(), withWorkbench = false, storag
             return { ok: true, status: 200, json: async () => data ?? {} };
         },
     });
+    loadStrings(context);
     if (withWorkbench) vm.runInContext(workbench, context, { filename: 'static/workbench.js' });
     vm.runInContext(source, context, { filename: 'static/editor.js' });
     const editor = window.VietSubEditor;

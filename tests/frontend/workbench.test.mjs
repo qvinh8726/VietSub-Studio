@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
 import vm from 'node:vm';
+import {loadStrings} from './i18n-loader.mjs';
 
 const source = readFileSync(new URL('../../static/workbench.js', import.meta.url), 'utf8');
 const appSource = readFileSync(new URL('../../static/app.js', import.meta.url), 'utf8');
@@ -115,6 +116,7 @@ function harness({stored = null, storageThrows = false, request, fetch, withApp 
         setInterval(fn) { timers.set(++timerId, fn); return timerId; }, clearInterval: id => timers.delete(id),
         fetch: fetch || (async () => ({ok: true, status: 200, json: async () => ({})})),
     });
+    loadStrings(context);
     vm.runInContext(source, context, {filename: 'static/workbench.js'});
     if (withApp) vm.runInContext(appSource, context, {filename: 'static/app.js'});
     const wb = window.VietSubWorkbench;
@@ -620,8 +622,10 @@ test('v2.0.3 M-09 & L-02 frontend fixes preserve empty SVG, clear stage dimensio
     assert.equal(h.elements['video-stage'].style.height, '');
 
     h.run("queueJobs = []; renderQueue()");
-    assert.match(h.elements['queue-list'].innerHTML, /class="queue-empty-icon"/);
-    assert.match(h.elements['queue-list'].innerHTML, /<svg/);
+    const empty = h.elements['queue-list'].children[0];
+    assert.equal(empty.className, 'queue-empty');
+    assert.equal(empty.children[0].className, 'queue-empty-icon');
+    assert.match(empty.children[0].innerHTML, /<svg/);
 
     h.run("showResult({project_dir:'p',video:'p.mp4',raw_srt:'r.srt',translated_srt:'v.srt',publish_metadata:'p.json'},false)");
     assert.equal(h.elements['res-publish'].textContent, 'p.json');

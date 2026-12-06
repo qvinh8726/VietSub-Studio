@@ -6,6 +6,8 @@ const {test} = require('node:test');
 const vm = require('node:vm');
 
 const editorSource = readFileSync(path.join(__dirname, '../static/editor.js'), 'utf8');
+// Interface strings load before the app scripts, as in index.html.
+const stringSources = ['static/i18n.js', 'static/locales/vi.js'].map(name => [name, readFileSync(path.join(__dirname, '..', name), 'utf8')]);
 const template = readFileSync(path.join(__dirname, '../templates/index.html'), 'utf8');
 const plain = value => JSON.parse(JSON.stringify(value));
 const settle = async () => { for (let i = 0; i < 30; i++) await Promise.resolve(); };
@@ -39,7 +41,7 @@ function harness({saved = savedTts, handler, storage = new Map(), capcut = true}
         const attrs = {};
         return Object.assign(eventTarget(), {id, tagName: tag.toUpperCase(), attributes: attrs, dataset: {}, children: [],
             hidden: false, disabled: false, checked: false, value: '', type: '', textContent: '', labels: [],
-            style: {}, duration: NaN, videoWidth: 0, videoHeight: 0,
+            style: {setProperty(key, value) { this[key] = value; }}, duration: NaN, videoWidth: 0, videoHeight: 0,
             setAttribute(key, value) { attrs[key] = String(value); }, getAttribute: key => attrs[key] ?? null,
             removeAttribute(key) { delete attrs[key]; if (key === 'src') delete this.src; },
             appendChild(child) { this.children.push(child); child.parentElement = this; return child; },
@@ -90,6 +92,7 @@ function harness({saved = savedTts, handler, storage = new Map(), capcut = true}
             return {ok: true, status: 200, json: async () => data ?? {}};
         },
     });
+    for (const [filename, code] of stringSources) vm.runInContext(code, context, {filename});
     vm.runInContext(editorSource, context, {filename: 'static/editor.js'});
     const editor = window.VietSubEditor;
     const set = (id, value) => { const control = elements[id]; if (control.type === 'checkbox') control.checked = value; else control.value = String(value); return control; };

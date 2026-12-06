@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 import { File } from 'node:buffer';
 import { test } from 'node:test';
 import vm from 'node:vm';
+import {loadStrings} from './i18n-loader.mjs';
 
 const APP_JS = readFileSync(new URL('../../static/app.js', import.meta.url), 'utf8');
 
@@ -50,7 +51,7 @@ function makeElement(id = '') {
     return el;
 }
 
-function loadApp({ fetch, confirm = () => true, pywebview, workbench, editor } = {}) {
+function loadApp({ fetch, confirm = () => true, pywebview, workbench, editor, language = '', location, history } = {}) {
     const elements = {}, docListeners = {}, windowListeners = {}, dispatchedEvents = [];
     const document = {
         getElementById(id) { return (elements[id] ??= makeElement(id)); },
@@ -68,6 +69,7 @@ function loadApp({ fetch, confirm = () => true, pywebview, workbench, editor } =
         addEventListener(type, listener) { (windowListeners[type] ??= []).push(listener); },
         emit(type, event = {}) { return Promise.all((windowListeners[type] || []).map(fn => fn(event))); },
         matchMedia: () => ({ matches: true }), confirm, scrollTo() {}, pywebview, VietSubWorkbench: workbench, VietSubEditor: editor,
+        location, history,
     };
     const safeTimeout = (fn, delay, ...args) => { const t = setTimeout(fn, delay, ...args); t.unref?.(); return t; };
     const safeInterval = (fn, delay, ...args) => { const t = setInterval(fn, delay, ...args); t.unref?.(); return t; };
@@ -75,6 +77,7 @@ function loadApp({ fetch, confirm = () => true, pywebview, workbench, editor } =
         document, window, fetch, console, Headers, AbortController, FormData, URL, File, CustomEvent, TextDecoder,
         setTimeout: safeTimeout, clearTimeout, setInterval: safeInterval, clearInterval, JSON, Date, Math,
     });
+    loadStrings(context, language);
     vm.runInContext(APP_JS, context, { filename: 'static/app.js' });
     return { context, elements, document, window, dispatchedEvents, run: code => vm.runInContext(code, context) };
 }
@@ -1003,4 +1006,156 @@ test('a progress event shows the real percent and the remaining time, and a queu
     assert.equal(requests.filter(url => url.includes('/api/queue')).length, 0, 'an up-to-date client does not reload');
     await app.run("handleStreamEvent('queue', {revision: 6})");
     assert.equal(requests.filter(url => url.includes('/api/queue')).length, 1);
+});
+
+// A fake /api/queue that filters like the server: q, status and source narrow the jobs; totals stay whole-queue.
+function filteringQueue(jobs, requests = []) {
+    return async url => {
+        url = String(url);
+        requests.push(url);
+        if (!url.startsWith('/api/queue?')) return jsonResponse({status: 'idle', step: 'resolve', logs: [], next_log_index: 0, result: {}});
+        const query = new URL(url, 'http://local').searchParams;
+        const text = (query.get('q') || '').toLowerCase(), status = query.get('status'), source = query.get('source');
+        const matching = jobs.filter(job => (!text || job.project_name.toLowerCase().includes(text))
+            && (!status || job.status === status) && (!source || job.source_type === source));
+        const offset = Number(query.get('offset') || 0), limit = Number(query.get('limit') || 50);
+        const counts = {}, sourceCounts = {};
+        for (const job of jobs) { counts[job.status] = (counts[job.status] || 0) + 1; sourceCounts[job.source_type] = (sourceCounts[job.source_type] || 0) + 1; }
+        return jsonResponse({jobs: matching.slice(offset, offset + limit), total: jobs.length, matched: matching.length, offset, limit,
+            counts, source_counts: sourceCounts, queued_sources: [], revision: 3, running: false, current_job_id: ''});
+    };
+}
+const filterJobs = () => [
+    {id: 'a', status: 'success', project_name: 'Tiên Hiệp 1', source_type: 'douyin', step: 'done', ocr_lang: 'ch', result: {}},
+    {id: 'b', status: 'error', project_name: 'Tiên Hiệp 2', source_type: 'youtube', step: 'ocr', ocr_lang: 'ch', result: {}},
+    {id: 'c', status: 'success', project_name: 'Kiếm Lai', source_type: 'local', step: 'done', ocr_lang: 'ch', result: {}},
+    {id: 'd', status: 'queued', project_name: 'Đấu La', source_type: 'douyin', step: 'resolve', ocr_lang: 'ch', result: {}},
+];
+
+test('queue search and filters are applied by the server, start again from page 1 and drop the selection', async () => {
+    const requests = [];
+    const app = loadApp({fetch: filteringQueue(filterJobs(), requests)});
+    app.run('wireQueueFilter()');
+    app.run('healthReadiness = {local: true, douyin: true, sources: {douyin: true}}; eventStreamActive = true;');
+    await app.run('loadQueue()');
+    assert.equal(app.elements['queue-filter-bar'].hidden, false);
+    assert.equal(app.elements['queue-count'].textContent, 4);
+    app.run("queuePage = 1; selectedQueueIds.add('d');");
+
+    const search = app.elements['queue-search'];
+    search.value = '  Tiên Hiệp ';
+    await search.dispatch('keydown', {key: 'Enter', preventDefault() {}});
+    assert.match(requests.at(-1), /^\/api\/queue\?revision=-1&offset=0&limit=50&q=Ti%C3%AAn%20Hi%E1%BB%87p$/);
+    assert.deepEqual(plain(app.run('queueJobs.map(job => job.id)')), ['a', 'b']);
+    assert.equal(app.run('selectedQueueIds.size'), 0, 'a job hidden by the filter is never left selected');
+    assert.equal(app.elements['queue-count'].textContent, '2/4');
+    assert.equal(app.elements['queue-filter-clear'].hidden, false);
+
+    const status = app.elements['queue-filter-status'];
+    status.value = 'error';
+    await status.dispatch('change');
+    assert.ok(requests.at(-1).endsWith('&q=Ti%C3%AAn%20Hi%E1%BB%87p&status=error'), requests.at(-1));
+    assert.deepEqual(plain(app.run('queueJobs.map(job => job.id)')), ['b']);
+
+    await app.elements['queue-filter-clear'].onclick();
+    assert.ok(requests.at(-1).endsWith('&offset=0&limit=50'), requests.at(-1));
+    assert.equal(search.value, '');
+    assert.equal(status.value, '');
+    assert.equal(app.elements['queue-count'].textContent, 4);
+    assert.equal(app.elements['queue-filter-clear'].hidden, true);
+});
+
+test('with a filter, the selection shortcuts and the delete request only cover the jobs that are shown', async () => {
+    const app = loadApp({fetch: filteringQueue(filterJobs())});
+    app.run('healthReadiness = {local: true, douyin: true, sources: {douyin: true}}; eventStreamActive = true;');
+    await app.run('loadQueue()');
+    app.run("setQueueSelection('finished')");
+    assert.deepEqual(plain(app.run('[...selectedQueueIds]')), ['a', 'b', 'c']);
+    await app.run("setQueueFilter({source: 'douyin'})");
+    app.run("setQueueSelection('finished')");
+    assert.deepEqual(plain(app.run('[...selectedQueueIds]')), ['a']);
+    app.run("setQueueSelection('all')");
+    assert.deepEqual(plain(app.run('bulkPayload().ids')), ['a', 'd']);
+    await flush();
+});
+
+test('no match shows a way back, and the filter bar only hides when the whole queue is empty', async () => {
+    const app = loadApp({fetch: filteringQueue(filterJobs())});
+    app.run('healthReadiness = {local: true, douyin: true, sources: {douyin: true}}; eventStreamActive = true;');
+    await app.run("setQueueFilter({text: 'không có'})");
+    const empty = app.elements['queue-list'].children[0];
+    assert.match(empty.className, /queue-no-match/);
+    assert.equal(app.elements['queue-filter-bar'].hidden, false);
+    const clear = empty.children.find(node => node.tagName === 'BUTTON');
+    await clear.onclick();
+    assert.equal(app.run('queueJobs.length'), 4);
+
+    const emptyQueue = loadApp({fetch: filteringQueue([])});
+    emptyQueue.run('eventStreamActive = true;');
+    await emptyQueue.run('loadQueue()');
+    assert.equal(emptyQueue.elements['queue-filter-bar'].hidden, true);
+});
+
+test('a filter change while a queue request is out is not lost to the older response', async () => {
+    const pending = [];
+    const app = loadApp({fetch: async url => {
+        if (!String(url).startsWith('/api/queue?')) return jsonResponse({});
+        return new Promise(resolve => pending.push({url: String(url), resolve}));
+    }});
+    app.run('eventStreamActive = true;');
+    const first = app.run('loadQueue()');
+    const filtered = app.run("setQueueFilter({status: 'error'})");
+    pending[0].resolve(jsonResponse({jobs: filterJobs(), total: 4, matched: 4, counts: {}, revision: 3}));
+    await first; await filtered; await flush();
+    assert.equal(pending.length, 2, 'the filtered page is asked for once the older request is back');
+    assert.ok(pending[1].url.endsWith('&status=error'), pending[1].url);
+    assert.equal(app.run('queueJobs.length'), 0, 'the unfiltered response is not shown under the filter');
+    pending[1].resolve(jsonResponse({jobs: [filterJobs()[1]], total: 4, matched: 1, counts: {error: 1}, revision: 3}));
+    await flush(); await flush();
+    assert.deepEqual(plain(app.run('queueJobs.map(job => job.id)')), ['b']);
+});
+
+test('the cancel button stays when the running job is filtered out or on another page', () => {
+    const app = loadApp({fetch: async () => jsonResponse({})});
+    app.run("queueJobs = [{id: 'b', status: 'error', step: 'ocr', ocr_lang: 'ch', result: {}}]; queueCounts = {running: 1, error: 1}; queueRunningJobId = 'job-r'; renderQueue();");
+    assert.equal(app.elements['cancel-btn'].hidden, false);
+    app.run("queueCounts = {error: 1}; queueRunningJobId = ''; renderQueue();");
+    assert.equal(app.elements['cancel-btn'].hidden, true);
+});
+
+
+test('in English the scripts build their text from the English catalog', async () => {
+    const app = loadApp({fetch: filteringQueue([]), language: 'en'});
+    app.run('eventStreamActive = true;');
+    await app.run('loadQueue()');
+    assert.equal(app.elements['queue-list'].children[0].children[1].textContent, 'The queue is empty');
+    await app.run("setQueueFilter({status: 'error'})");
+    assert.equal(app.elements['queue-list'].children[0].children[0].textContent, 'No job matches the filter');
+    assert.equal(app.run("t('app.count_job_da_chon', {count: 3})"), '3 jobs selected');
+});
+
+test('switching language loads the page again with ?lang=, and only that page saves the choice', async () => {
+    const assigned = [], replaced = [], saved = [];
+    const fetch = async (url, options) => {
+        if (url === '/api/settings' && options?.method === 'POST') saved.push(JSON.parse(options.body));
+        return jsonResponse({});
+    };
+    const history = {replaceState(state, title, url) { replaced.push(url); }};
+    const app = loadApp({fetch, history, location: {href: 'http://127.0.0.1:8123/', assign(url) { assigned.push(url); }}});
+    app.document.getElementById('setting-ui-language').value = 'en';
+    app.run("switchLanguage('en')");
+    assert.deepEqual(assigned, ['http://127.0.0.1:8123/?lang=en']);
+    assert.equal(app.elements['setting-ui-language'].value, 'vi', 'until the new page loads, the select shows the language on screen');
+    assert.deepEqual(saved, [], 'staying on this page (unsaved work) leaves the setting as it was');
+    app.run("switchLanguage('vi')");
+    assert.equal(assigned.length, 1, 'choosing the language already shown does nothing');
+
+    const english = loadApp({fetch, history, language: 'en', location: {href: 'http://127.0.0.1:8123/?lang=en'}});
+    english.run("saveRequestedLanguage('vi')");
+    await flush();
+    assert.deepEqual(saved, [{ui_language: 'en'}]);
+    assert.deepEqual(replaced, ['/'], 'the address no longer asks for a language');
+    english.run("saveRequestedLanguage('en')");
+    await flush();
+    assert.equal(saved.length, 1, 'a language that is already saved is not saved again');
 });
