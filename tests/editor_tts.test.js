@@ -39,7 +39,7 @@ function harness({saved = savedTts, handler, storage = new Map(), capcut = true}
         const attrs = {};
         return Object.assign(eventTarget(), {id, tagName: tag.toUpperCase(), attributes: attrs, dataset: {}, children: [],
             hidden: false, disabled: false, checked: false, value: '', type: '', textContent: '', labels: [],
-            style: {}, duration: NaN, videoWidth: 0, videoHeight: 0,
+            style: {setProperty(key, value) { this[key] = value; }}, duration: NaN, videoWidth: 0, videoHeight: 0,
             setAttribute(key, value) { attrs[key] = String(value); }, getAttribute: key => attrs[key] ?? null,
             removeAttribute(key) { delete attrs[key]; if (key === 'src') delete this.src; },
             appendChild(child) { this.children.push(child); child.parentElement = this; return child; },
