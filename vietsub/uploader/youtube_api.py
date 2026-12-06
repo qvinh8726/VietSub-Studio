@@ -653,23 +653,8 @@ class YouTubeAPIClient:
         if progress is not None:
             progress({"step": step, "phase": phase, "percent": percent})
 
-    def upload(
-        self,
-        profile_id,
-        oauth_path,
-        video_path,
-        metadata,
-        *,
-        visibility,
-        cancel=None,
-        progress=None,
-        before_publish=None,
-        chunk_size=DEFAULT_CHUNK_SIZE,
-    ):
-        """Upload video via YouTube Data API v3 Resumable Upload Protocol."""
-        if visibility not in ("public", "private"):
-            raise UnsupportedMode("YouTube Data API v3 chỉ hỗ trợ chế độ Công khai (public) hoặc Riêng tư (private).")
-        title, body, _caption, tags = validate_platform_metadata("youtube", metadata, visibility=visibility)
+    def _checked_video(self, video_path):
+        """(resolved path, size) of a local video the API can take."""
         if not storage.safe_regular(str(video_path)):
             raise YouTubeAPIError("Tệp video cục bộ không hợp lệ hoặc đã bị xoá.")
         path = Path(video_path).resolve(strict=True)
@@ -678,35 +663,10 @@ class YouTubeAPIClient:
         total_size = path.stat().st_size
         if total_size <= 0:
             raise YouTubeAPIError("Tệp video rỗng; không thể tải lên YouTube.")
-        if _signalled(cancel):
-            raise UploadCancelled("Đã huỷ tải lên YouTube API.")
+        return path, total_size
 
-        self._emit(progress, "open_studio", "uploading", 5)
-        access_token = self.ensure_access_token(oauth_path)
-        self._emit(progress, "check_session", "uploading", 12)
-        if _signalled(cancel):
-            raise UploadCancelled("Đã huỷ tải lên YouTube API.")
-
-        is_short = _detect_shorts(path, self.ffprobe_resolver)
-        description = body
-        if is_short and "#shorts" not in description.casefold():
-            description = (description + "\n\n#Shorts").strip()
-        snippet = {
-            "title": title,
-            "description": description,
-            "categoryId": "22",
-        }
-        if tags:
-            snippet["tags"] = tags[:30]
-        resource = {
-            "snippet": snippet,
-            "status": {
-                "privacyStatus": visibility,
-                "selfDeclaredMadeForKids": False,
-            },
-        }
-        self._emit(progress, "fill_metadata", "uploading", 20)
-
+    def _open_upload_session(self, oauth_path, access_token, resource, total_size, progress):
+        """Start the resumable upload: (upload URI, the access token that worked)."""
         init_headers = {
             "Authorization": f"Bearer {access_token}",
             "Content-Type": "application/json; charset=UTF-8",
@@ -752,137 +712,148 @@ class YouTubeAPIClient:
             )
         upload_uri = init_resp.headers.get("Location") or init_resp.headers.get("location") or ""
         _assert_google_url(upload_uri)
+        return upload_uri, access_token
 
-        effective_chunk = max(256 * 1024, int(chunk_size))
-        offset = 0
-        final_response = None
-        committed = False
-        stalled_308 = 0
+    def _acknowledged_past_offset(self, session):
+        """Ask the server how much it holds; when that is past our offset, move there and return its reply."""
+        try:
+            probe = self._http_request(
+                "PUT",
+                session.upload_uri,
+                headers={
+                    "Authorization": f"Bearer {session.access_token}",
+                    "Content-Length": "0",
+                    "Content-Range": f"bytes */{session.total_size}",
+                },
+                timeout=30,
+            )
+            if probe.status_code == 308:
+                acked = _parse_range_end(probe.headers.get("Range") or probe.headers.get("range"))
+                if acked is not None and acked > session.offset:
+                    session.offset = acked
+                    return probe
+        except requests.RequestException:
+            pass
+        return None
 
-        with open(path, "rb") as stream:
-            while offset < total_size:
-                if _signalled(cancel):
-                    raise UploadCancelled(
-                        "Đã huỷ sau bước gửi phần cuối; kiểm tra kênh YouTube trước khi thử lại."
-                        if committed
-                        else "Đã huỷ tải lên YouTube API trước khi hoàn tất."
-                    )
-                stream.seek(offset)
-                chunk = stream.read(effective_chunk)
-                if not chunk:
-                    raise YouTubeAPIError("Đọc tệp video bị ngắt quãng khi tải lên YouTube API.")
-                end = offset + len(chunk)
-                is_final_chunk = end >= total_size
-
-                if is_final_chunk:
-                    # Proactively refresh access token before committing the final chunk on long uploads.
-                    access_token = self.ensure_access_token(oauth_path)
-                    self._emit(progress, "submit", "uploading", 88)
-                    if before_publish is not None:
-                        before_publish()
-                    if _signalled(cancel):
-                        raise UploadCancelled("Đã huỷ trước khi gửi chunk cuối lên YouTube.")
-                    committed = True
-
-                headers = {
-                    "Authorization": f"Bearer {access_token}",
-                    "Content-Length": str(len(chunk)),
-                    "Content-Type": "video/mp4",
-                    "Content-Range": f"bytes {offset}-{end - 1}/{total_size}",
-                }
-
-                attempts = 1 if is_final_chunk else 3
-                resp = None
-                for attempt in range(attempts):
-                    try:
-                        resp = self._http_request(
-                            "PUT",
-                            upload_uri,
-                            headers=headers,
-                            data=chunk,
-                            timeout=HTTP_TIMEOUT_SECONDS,
-                        )
-                    except requests.RequestException as error:
-                        if is_final_chunk:
-                            raise VerificationRequired(
-                                "Mất kết nối ở phần tải lên cuối cùng của YouTube API; hãy kiểm tra kênh trước khi thử lại."
-                            ) from None
-                        if attempt + 1 >= attempts:
-                            raise YouTubeAPIError(
-                                f"Lỗi mạng khi tải video lên YouTube API: {redaction.redact_error(error)}"
-                            ) from None
-                        time.sleep(min(2.0 * (attempt + 1), 4.0))
-                        continue
-
-                    if resp.status_code == 401 and not is_final_chunk and attempt == 0:
-                        access_token = self.ensure_access_token(oauth_path, force_refresh=True)
-                        headers["Authorization"] = f"Bearer {access_token}"
-                        continue
-                    if resp.status_code in (429, 500, 502, 503, 504) and not is_final_chunk and attempt + 1 < attempts:
-                        # Query server offset before resuming the next attempt.
-                        try:
-                            probe = self._http_request(
-                                "PUT",
-                                upload_uri,
-                                headers={
-                                    "Authorization": f"Bearer {access_token}",
-                                    "Content-Length": "0",
-                                    "Content-Range": f"bytes */{total_size}",
-                                },
-                                timeout=30,
-                            )
-                            if probe.status_code == 308:
-                                acked = _parse_range_end(probe.headers.get("Range") or probe.headers.get("range"))
-                                if acked is not None and acked > offset:
-                                    offset = acked
-                                    resp = probe
-                                    break
-                        except requests.RequestException:
-                            pass
-                        time.sleep(min(1.5 * (attempt + 1), 4.0))
-                        continue
-                    break
-
-                if resp is None:
-                    raise YouTubeAPIError("Không nhận được phản hồi từ máy chủ YouTube API.")
-                if resp.status_code in (200, 201):
-                    final_response = resp
-                    offset = total_size
-                    break
-                if resp.status_code == 308:
-                    acked = _parse_range_end(resp.headers.get("Range") or resp.headers.get("range"))
-                    next_offset = acked if acked is not None else end
-                    if next_offset <= offset:
-                        stalled_308 += 1
-                        if stalled_308 >= 3:
-                            raise YouTubeAPIError(
-                                "YouTube API trả HTTP 308 nhưng không ghi nhận thêm dữ liệu; đã dừng tránh lặp vô hạn."
-                            )
-                        time.sleep(min(1.5 * stalled_308, 3.0))
-                        continue
-                    stalled_308 = 0
-                    offset = next_offset
-                    ratio = min(1.0, offset / total_size)
-                    percent = round(25 + ratio * 60, 1)
-                    self._emit(progress, "upload_file", "uploading", min(85.0, percent))
-                    continue
-
-                status, reason, detail = _extract_google_error(resp)
-                if committed:
-                    raise VerificationRequired(
-                        f"YouTube API phản hồi bất thường ở phần cuối (HTTP {status}{': ' + reason if reason else ''}); "
-                        "hãy kiểm tra kênh trước khi thử lại."
-                    )
-                if status == 401:
-                    raise YouTubeAuthError("Phiên YouTube Data API v3 hết hạn trong lúc tải lên.")
-                if status == 403 and reason in {"quotaExceeded", "uploadLimitExceeded"}:
-                    raise YouTubeAPIError(
-                        "YouTube Data API v3 đã hết hạn mức quota ngày (10.000 units/ngày)."
-                    )
-                raise YouTubeAPIError(
-                    f"Tải video lên YouTube API thất bại (HTTP {status}{': ' + reason if reason else ''}). {detail}".strip()
+    def _put_chunk(self, session, oauth_path, headers, chunk, is_final_chunk):
+        """PUT one chunk; only a chunk that is not the last one is ever retried. Returns the reply to act on."""
+        attempts = 1 if is_final_chunk else 3
+        resp = None
+        for attempt in range(attempts):
+            try:
+                resp = self._http_request(
+                    "PUT",
+                    session.upload_uri,
+                    headers=headers,
+                    data=chunk,
+                    timeout=HTTP_TIMEOUT_SECONDS,
                 )
+            except requests.RequestException as error:
+                if is_final_chunk:
+                    raise VerificationRequired(
+                        "Mất kết nối ở phần tải lên cuối cùng của YouTube API; hãy kiểm tra kênh trước khi thử lại."
+                    ) from None
+                if attempt + 1 >= attempts:
+                    raise YouTubeAPIError(
+                        f"Lỗi mạng khi tải video lên YouTube API: {redaction.redact_error(error)}"
+                    ) from None
+                time.sleep(min(2.0 * (attempt + 1), 4.0))
+                continue
 
+            if resp.status_code == 401 and not is_final_chunk and attempt == 0:
+                session.access_token = self.ensure_access_token(oauth_path, force_refresh=True)
+                headers["Authorization"] = f"Bearer {session.access_token}"
+                continue
+            if resp.status_code in (429, 500, 502, 503, 504) and not is_final_chunk and attempt + 1 < attempts:
+                # Query server offset before resuming the next attempt.
+                probe = self._acknowledged_past_offset(session)
+                if probe is not None:
+                    return probe
+                time.sleep(min(1.5 * (attempt + 1), 4.0))
+                continue
+            break
+        return resp
+
+    def _apply_chunk_reply(self, session, resp, end, progress):
+        """Finish on 200/201, move the offset on 308, and turn anything else into the right error."""
+        if resp.status_code in (200, 201):
+            session.final_response = resp
+            session.offset = session.total_size
+            return
+        if resp.status_code == 308:
+            acked = _parse_range_end(resp.headers.get("Range") or resp.headers.get("range"))
+            next_offset = acked if acked is not None else end
+            if next_offset <= session.offset:
+                session.stalled_308 += 1
+                if session.stalled_308 >= 3:
+                    raise YouTubeAPIError(
+                        "YouTube API trả HTTP 308 nhưng không ghi nhận thêm dữ liệu; đã dừng tránh lặp vô hạn."
+                    )
+                time.sleep(min(1.5 * session.stalled_308, 3.0))
+                return
+            session.stalled_308 = 0
+            session.offset = next_offset
+            ratio = min(1.0, session.offset / session.total_size)
+            percent = round(25 + ratio * 60, 1)
+            self._emit(progress, "upload_file", "uploading", min(85.0, percent))
+            return
+
+        status, reason, detail = _extract_google_error(resp)
+        if session.committed:
+            raise VerificationRequired(
+                f"YouTube API phản hồi bất thường ở phần cuối (HTTP {status}{': ' + reason if reason else ''}); "
+                "hãy kiểm tra kênh trước khi thử lại."
+            )
+        if status == 401:
+            raise YouTubeAuthError("Phiên YouTube Data API v3 hết hạn trong lúc tải lên.")
+        if status == 403 and reason in {"quotaExceeded", "uploadLimitExceeded"}:
+            raise YouTubeAPIError(
+                "YouTube Data API v3 đã hết hạn mức quota ngày (10.000 units/ngày)."
+            )
+        raise YouTubeAPIError(
+            f"Tải video lên YouTube API thất bại (HTTP {status}{': ' + reason if reason else ''}). {detail}".strip()
+        )
+
+    def _upload_next_chunk(self, session, stream, effective_chunk, *, oauth_path, cancel, progress, before_publish):
+        """Send the chunk at the session's offset. The last chunk is the point of no return."""
+        if _signalled(cancel):
+            raise UploadCancelled(
+                "Đã huỷ sau bước gửi phần cuối; kiểm tra kênh YouTube trước khi thử lại."
+                if session.committed
+                else "Đã huỷ tải lên YouTube API trước khi hoàn tất."
+            )
+        offset, total_size = session.offset, session.total_size
+        stream.seek(offset)
+        chunk = stream.read(effective_chunk)
+        if not chunk:
+            raise YouTubeAPIError("Đọc tệp video bị ngắt quãng khi tải lên YouTube API.")
+        end = offset + len(chunk)
+        is_final_chunk = end >= total_size
+
+        if is_final_chunk:
+            # Proactively refresh access token before committing the final chunk on long uploads.
+            session.access_token = self.ensure_access_token(oauth_path)
+            self._emit(progress, "submit", "uploading", 88)
+            if before_publish is not None:
+                before_publish()
+            if _signalled(cancel):
+                raise UploadCancelled("Đã huỷ trước khi gửi chunk cuối lên YouTube.")
+            session.committed = True
+
+        headers = {
+            "Authorization": f"Bearer {session.access_token}",
+            "Content-Length": str(len(chunk)),
+            "Content-Type": "video/mp4",
+            "Content-Range": f"bytes {offset}-{end - 1}/{total_size}",
+        }
+        resp = self._put_chunk(session, oauth_path, headers, chunk, is_final_chunk)
+        if resp is None:
+            raise YouTubeAPIError("Không nhận được phản hồi từ máy chủ YouTube API.")
+        self._apply_chunk_reply(session, resp, end, progress)
+
+    def _confirmed_result(self, final_response, is_short, profile_id, progress):
+        """The upload result once YouTube has returned the id of the new video."""
         if final_response is None:
             raise VerificationRequired("Không nhận được xác nhận hoàn tất từ YouTube Data API v3.")
 
@@ -907,3 +878,77 @@ class YouTubeAPIClient:
             "url": result_url,
             "message": "Đã đăng lên YouTube qua YouTube Data API v3.",
         }
+
+    def upload(
+        self,
+        profile_id,
+        oauth_path,
+        video_path,
+        metadata,
+        *,
+        visibility,
+        cancel=None,
+        progress=None,
+        before_publish=None,
+        chunk_size=DEFAULT_CHUNK_SIZE,
+    ):
+        """Upload video via YouTube Data API v3 Resumable Upload Protocol."""
+        if visibility not in ("public", "private"):
+            raise UnsupportedMode("YouTube Data API v3 chỉ hỗ trợ chế độ Công khai (public) hoặc Riêng tư (private).")
+        title, body, _caption, tags = validate_platform_metadata("youtube", metadata, visibility=visibility)
+        path, total_size = self._checked_video(video_path)
+        if _signalled(cancel):
+            raise UploadCancelled("Đã huỷ tải lên YouTube API.")
+
+        self._emit(progress, "open_studio", "uploading", 5)
+        access_token = self.ensure_access_token(oauth_path)
+        self._emit(progress, "check_session", "uploading", 12)
+        if _signalled(cancel):
+            raise UploadCancelled("Đã huỷ tải lên YouTube API.")
+
+        is_short = _detect_shorts(path, self.ffprobe_resolver)
+        resource = _video_resource(title, body, tags, visibility, is_short)
+        self._emit(progress, "fill_metadata", "uploading", 20)
+        upload_uri, access_token = self._open_upload_session(oauth_path, access_token, resource, total_size, progress)
+
+        session = _UploadSession(upload_uri, access_token, total_size)
+        effective_chunk = max(256 * 1024, int(chunk_size))
+        with open(path, "rb") as stream:
+            while session.offset < total_size:
+                self._upload_next_chunk(session, stream, effective_chunk, oauth_path=oauth_path, cancel=cancel,
+                                        progress=progress, before_publish=before_publish)
+        return self._confirmed_result(session.final_response, is_short, profile_id, progress)
+
+
+class _UploadSession:
+    """Where one resumable upload stands."""
+
+    def __init__(self, upload_uri, access_token, total_size):
+        self.upload_uri = upload_uri
+        self.access_token = access_token
+        self.total_size = total_size
+        self.offset = 0
+        self.committed = False          # the last chunk may have reached YouTube
+        self.stalled_308 = 0
+        self.final_response = None
+
+
+def _video_resource(title, body, tags, visibility, is_short):
+    """The videos.insert resource; a Short gets the #Shorts tag in its description."""
+    description = body
+    if is_short and "#shorts" not in description.casefold():
+        description = (description + "\n\n#Shorts").strip()
+    snippet = {
+        "title": title,
+        "description": description,
+        "categoryId": "22",
+    }
+    if tags:
+        snippet["tags"] = tags[:30]
+    return {
+        "snippet": snippet,
+        "status": {
+            "privacyStatus": visibility,
+            "selfDeclaredMadeForKids": False,
+        },
+    }

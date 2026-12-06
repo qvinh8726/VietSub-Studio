@@ -12,6 +12,7 @@ import secrets
 import shutil
 from threading import Event, RLock, Thread
 import time
+from types import SimpleNamespace
 import uuid
 
 from flask import Blueprint, jsonify, request, send_file
@@ -314,29 +315,100 @@ class UploaderAPI:
         validate_platform_metadata(platform, fitted, visibility=visibility)
         return fitted
 
-    def enqueue_pipeline_upload(self, job_id, publish_defaults, *, preset_id=''):
-        """Safely enqueue a rendered project into UploadQueue from Auto Pipeline using deterministic request_id."""
-        from .adapters import PLATFORMS, UploadError
+    def _pipeline_upload_plan(self, publish_defaults):
+        """(None, (visibility, upload_mode, confirm_public_auto, profile ids)) for a usable channel-preset
+        publish configuration, else (the result to return, None)."""
+        def skipped(message, error=''):
+            return {'status': 'skipped', 'jobs': [], 'job_ids': [], 'warnings': [message], 'error': error}, None
+
         if self.ctx.shutdown_event.is_set():
-            return {'status': 'skipped', 'jobs': [], 'job_ids': [], 'warnings': ['Ứng dụng đang đóng; bỏ qua xếp hàng Publish Hub.'], 'error': ''}
+            return skipped('Ứng dụng đang đóng; bỏ qua xếp hàng Publish Hub.')
         update_lock = self.ctx.update_install_lock
         if update_lock is not None and update_lock.locked():
-            return {'status': 'skipped', 'jobs': [], 'job_ids': [], 'warnings': ['App đang cài đặt bản cập nhật; bỏ qua xếp hàng Publish Hub.'], 'error': ''}
+            return skipped('App đang cài đặt bản cập nhật; bỏ qua xếp hàng Publish Hub.')
         if not isinstance(publish_defaults, dict):
-            return {'status': 'skipped', 'jobs': [], 'job_ids': [], 'warnings': ['Thiếu cấu hình publish_defaults trong hồ sơ kênh.'], 'error': ''}
+            return skipped('Thiếu cấu hình publish_defaults trong hồ sơ kênh.')
         visibility = publish_defaults.get('visibility', 'private')
         upload_mode = publish_defaults.get('upload_mode', 'assisted')
         confirm_public_auto = publish_defaults.get('confirm_public_auto') is True
         if visibility not in {'private', 'public', 'draft'} or upload_mode not in UPLOAD_MODES:
-            return {'status': 'error', 'jobs': [], 'job_ids': [], 'warnings': [], 'error': 'Cấu hình visibility/upload_mode không hợp lệ.'}
+            return {'status': 'error', 'jobs': [], 'job_ids': [], 'warnings': [], 'error': 'Cấu hình visibility/upload_mode không hợp lệ.'}, None
         if visibility == 'public' and upload_mode == 'auto' and not confirm_public_auto:
             msg = 'Đã chặn tự động đăng Công khai (auto) vì hồ sơ kênh chưa bật xác nhận cho phép tự đăng công khai.'
             self.ctx.log(f'[Auto Pipeline] {msg}', 'error')
-            return {'status': 'skipped', 'jobs': [], 'job_ids': [], 'warnings': [msg], 'error': msg}
+            return skipped(msg, msg)
         raw_ids = list(dict.fromkeys(pid for pid in (publish_defaults.get('profile_ids') or []) if isinstance(pid, str) and pid))
         if not raw_ids:
-            msg = 'Hồ sơ kênh chưa chọn tài khoản Publish Hub mặc định.'
-            return {'status': 'skipped', 'jobs': [], 'job_ids': [], 'warnings': [msg], 'error': ''}
+            return skipped('Hồ sơ kênh chưa chọn tài khoản Publish Hub mặc định.')
+        return None, (visibility, upload_mode, confirm_public_auto, raw_ids)
+
+    def _pipeline_problem(self, batch, msg):
+        """A profile that cannot be queued because of its content or configuration, not just skipped."""
+        batch.warnings.append(msg)
+        batch.errors.append(msg)
+        self.ctx.log(f'[Auto Pipeline] {msg}', 'error')
+
+    def _pipeline_profile_ready(self, batch, pid, profile, pname, plat):
+        """Whether this account can take the upload now; the reason it cannot goes into the warnings."""
+        from .adapters import PLATFORMS
+        store, visibility, warnings = batch.store, batch.visibility, batch.warnings
+        if profile.get('session_status') not in {'alive', 'ready'}:
+            warnings.append(f'{pname} ({plat}): phiên đăng nhập chưa sẵn sàng; bỏ qua tự xếp hàng.')
+            return False
+        if visibility not in PLATFORMS.get(plat, {}).get('modes', ()):
+            warnings.append(f'{pname} ({plat}): không hỗ trợ chế độ {visibility}; không tự hạ chế độ.')
+            return False
+        if plat == 'youtube' and store.get_config(pid).get('upload_method') == 'youtube_api':
+            if visibility == 'public' and not batch.confirm_public_auto:
+                self._pipeline_problem(batch, (
+                    f'{pname} (YouTube API v3): YouTube Data API v3 không có bước dừng bấm Đăng thủ công (assisted); '
+                    'đã chặn tự đăng Công khai khi hồ sơ chưa bật xác nhận công khai.'
+                ))
+                return False
+            yt_status = self._youtube_client().oauth_status(store.oauth_path(pid))
+            if not yt_status.get('connected'):
+                warnings.append(f'{pname} (YouTube API v3): chưa kết nối OAuth2; bỏ qua.')
+                return False
+        return True
+
+    def _queue_pipeline_profile(self, batch, pid):
+        """Queue the project for one account; returns the created jobs (none when it was skipped)."""
+        from .adapters import UploadError
+        try:
+            profile = batch.store.get(pid)
+        except KeyError:
+            batch.warnings.append(f'Tài khoản {pid[:8]} vừa bị xoá; đã bỏ qua.')
+            return []
+        pname = profile.get('name') or pid[:8]
+        plat = profile.get('platform', '')
+        if not self._pipeline_profile_ready(batch, pid, profile, pname, plat):
+            return []
+        visibility, upload_mode, path, stat = batch.visibility, batch.upload_mode, batch.path, batch.stat
+        try:
+            fitted_meta = self._fit_pipeline_metadata(plat, batch.base_meta, visibility)
+        except (UploadError, ValueError) as meta_err:
+            self._pipeline_problem(batch, f'{pname} ({plat}): {meta_err}')
+            return []
+        meta_digest = hashlib.sha256(
+            json.dumps(fitted_meta, sort_keys=True, ensure_ascii=False).encode('utf-8')
+        ).hexdigest()[:16]
+        req_seed = f'pipe|{batch.job_id}|{batch.preset_id}|{storage.canonical(path)}|{stat.st_size}|{stat.st_mtime_ns}|{pid}|{visibility}|{upload_mode}|{meta_digest}'
+        request_id = 'pipe_' + hashlib.sha256(req_seed.encode('utf-8')).hexdigest()[:24]
+        try:
+            return batch.queue.submit(
+                batch.source, [profile], fitted_meta, visibility, None, request_id,
+                upload_mode=upload_mode, debug_mode=False,
+            )
+        except (ValueError, RuntimeError) as submit_err:
+            self._pipeline_problem(batch, f'{pname} ({plat}): {redaction.redact_error(submit_err)}')
+            return []
+
+    def enqueue_pipeline_upload(self, job_id, publish_defaults, *, preset_id=''):
+        """Safely enqueue a rendered project into UploadQueue from Auto Pipeline using deterministic request_id."""
+        early, plan = self._pipeline_upload_plan(publish_defaults)
+        if early is not None:
+            return early
+        visibility, upload_mode, confirm_public_auto, raw_ids = plan
 
         store, _, queue = self.services()
         known_by_id = {p['id']: p for p in store.list()}
@@ -361,60 +433,12 @@ class UploaderAPI:
             base_meta = copy.deepcopy(value.get('metadata') or {})
             if not str(base_meta.get('title') or '').strip():
                 base_meta['title'] = value.get('project_name') or 'Video VietSub'
-            stat = os.stat(path)
-            source = {'job_id': job_id, 'video': path}
+            batch = SimpleNamespace(
+                store=store, queue=queue, job_id=job_id, preset_id=preset_id, visibility=visibility,
+                upload_mode=upload_mode, confirm_public_auto=confirm_public_auto, warnings=warnings, errors=errors,
+                base_meta=base_meta, path=path, stat=os.stat(path), source={'job_id': job_id, 'video': path})
             for pid in existing_ids:
-                try:
-                    profile = store.get(pid)
-                except KeyError:
-                    warnings.append(f'Tài khoản {pid[:8]} vừa bị xoá; đã bỏ qua.')
-                    continue
-                pname = profile.get('name') or pid[:8]
-                plat = profile.get('platform', '')
-                if profile.get('session_status') not in {'alive', 'ready'}:
-                    warnings.append(f'{pname} ({plat}): phiên đăng nhập chưa sẵn sàng; bỏ qua tự xếp hàng.')
-                    continue
-                if visibility not in PLATFORMS.get(plat, {}).get('modes', ()):
-                    warnings.append(f'{pname} ({plat}): không hỗ trợ chế độ {visibility}; không tự hạ chế độ.')
-                    continue
-                if plat == 'youtube' and store.get_config(pid).get('upload_method') == 'youtube_api':
-                    if visibility == 'public' and not confirm_public_auto:
-                        msg = (
-                            f'{pname} (YouTube API v3): YouTube Data API v3 không có bước dừng bấm Đăng thủ công (assisted); '
-                            'đã chặn tự đăng Công khai khi hồ sơ chưa bật xác nhận công khai.'
-                        )
-                        warnings.append(msg)
-                        errors.append(msg)
-                        self.ctx.log(f'[Auto Pipeline] {msg}', 'error')
-                        continue
-                    yt_status = self._youtube_client().oauth_status(store.oauth_path(pid))
-                    if not yt_status.get('connected'):
-                        warnings.append(f'{pname} (YouTube API v3): chưa kết nối OAuth2; bỏ qua.')
-                        continue
-                try:
-                    fitted_meta = self._fit_pipeline_metadata(plat, base_meta, visibility)
-                except (UploadError, ValueError) as meta_err:
-                    msg = f'{pname} ({plat}): {meta_err}'
-                    warnings.append(msg)
-                    errors.append(msg)
-                    self.ctx.log(f'[Auto Pipeline] {msg}', 'error')
-                    continue
-                meta_digest = hashlib.sha256(
-                    json.dumps(fitted_meta, sort_keys=True, ensure_ascii=False).encode('utf-8')
-                ).hexdigest()[:16]
-                req_seed = f'pipe|{job_id}|{preset_id}|{storage.canonical(path)}|{stat.st_size}|{stat.st_mtime_ns}|{pid}|{visibility}|{upload_mode}|{meta_digest}'
-                request_id = 'pipe_' + hashlib.sha256(req_seed.encode('utf-8')).hexdigest()[:24]
-                try:
-                    created = queue.submit(
-                        source, [profile], fitted_meta, visibility, None, request_id,
-                        upload_mode=upload_mode, debug_mode=False,
-                    )
-                    queued_jobs.extend(created)
-                except (ValueError, RuntimeError) as submit_err:
-                    msg = f'{pname} ({plat}): {redaction.redact_error(submit_err)}'
-                    warnings.append(msg)
-                    errors.append(msg)
-                    self.ctx.log(f'[Auto Pipeline] {msg}', 'error')
+                queued_jobs.extend(self._queue_pipeline_profile(batch, pid))
         status = 'queued' if queued_jobs else ('error' if errors else 'skipped')
         return {
             'status': status,

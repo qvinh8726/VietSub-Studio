@@ -415,6 +415,87 @@ class BrowserRuntime:
         return {"status": status, "url": url,
                 "message": "Draft save confirmed." if status == "draft" else "Publication confirmed."}
 
+    def _adapter_kwargs(self, adapter, *, visibility, cancel, progress, before_publish, record_step,
+                        upload_mode, confirm_submitted, on_awaiting_submit, assisted_timeout_ms):
+        """Keyword arguments for ``adapter.upload``: the optional ones only when the adapter takes them."""
+        adapter_kwargs = {
+            "visibility": visibility,
+            "cancel": cancel,
+            "progress": progress,
+            "before_publish": before_publish,
+        }
+        try:
+            sig = inspect.signature(adapter.upload)
+            accepts_var = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
+            param_names = set(sig.parameters)
+        except (TypeError, ValueError):
+            accepts_var, param_names = True, set()
+
+        def accepted(name):
+            return accepts_var or name in param_names
+
+        if accepted("on_step"):
+            adapter_kwargs["on_step"] = record_step
+        if upload_mode != "auto" and accepted("upload_mode"):
+            adapter_kwargs["upload_mode"] = upload_mode
+        if confirm_submitted is not None and accepted("confirm_submitted"):
+            adapter_kwargs["confirm_submitted"] = confirm_submitted
+        if on_awaiting_submit is not None and accepted("on_awaiting_submit"):
+            adapter_kwargs["on_awaiting_submit"] = on_awaiting_submit
+        if assisted_timeout_ms is not None and accepted("assisted_timeout_ms"):
+            adapter_kwargs["assisted_timeout_ms"] = assisted_timeout_ms
+        return adapter_kwargs
+
+    def _record_confirmed_upload(self, profile_id, context):
+        # Once confirmed, cancellation or nonessential backup/logging
+        # failures must not change success into a duplicate retry.
+        self._try_snapshot(profile_id, context)
+        try:
+            self.store.update_session(profile_id, "alive", "upload_completed")
+        except Exception:
+            self._log(profile_id, "Confirmed upload; session metadata could not be updated.")
+        self._log(profile_id, "Upload completion confirmed by platform adapter.")
+
+    def _verification_error(self, module, error, profile_id, upload_mode, uncertain):
+        assisted_timeout = upload_mode == "assisted" and "timed out" in str(error).lower()
+        assisted_closed = upload_mode == "assisted" and uncertain and not assisted_timeout
+        if not assisted_timeout and not assisted_closed:
+            try:
+                self.store.update_session(profile_id, "needs_verification")
+            except Exception:
+                self._log(profile_id, "Verification required; session metadata could not be updated.")
+        if assisted_timeout:
+            message = "Hết thời gian chờ bấm Đăng thủ công; kiểm tra nền tảng trước khi thử lại."
+        elif uncertain:
+            message = "Trình duyệt đã đóng trong khi chờ đăng thủ công; kiểm tra nền tảng trước khi thử lại."
+        else:
+            message = "Manual platform verification required; no automatic bypass or retry."
+        safe = module.VerificationRequired(message)
+        if uncertain:
+            safe.uncertain = True
+        self._log(profile_id, "Upload needs manual verification; other accounts may continue.")
+        return safe
+
+    def _safe_upload_error(self, module, error, *, profile_id, upload_mode, verification, cancelled, uncertain):
+        """The error the queue may see: a fixed message per kind, never page or credential details."""
+        if verification:
+            return self._verification_error(module, error, profile_id, upload_mode, uncertain)
+        if cancelled:
+            msg = (
+                "Đã huỷ trong khi chờ bấm Đăng thủ công; kiểm tra nền tảng trước khi thử lại."
+                if uncertain else "Uploader operation cancelled."
+            )
+            safe = module.UploadCancelled(msg)
+            if uncertain:
+                safe.uncertain = True
+            self._log(profile_id, "Uploader operation cancelled.")
+            return safe
+        if isinstance(error, module.UnsupportedMode):
+            return module.UnsupportedMode("Requested publication mode is not supported by this platform adapter.")
+        safe = module.UploadError(self._safe_business_error(error, module.UploadError))
+        self._log(profile_id, "Uploader operation failed; no page or credential details were logged.")
+        return safe
+
     def upload(self, profile_id, video_path, metadata, *, visibility, cancel=None,
                progress=None, before_publish=None, artifact_dir=None,
                upload_mode="auto", debug_mode=False, confirm_submitted=None,
@@ -447,42 +528,18 @@ class BrowserRuntime:
                     try:
                         if _signalled(cancel):
                             raise module.UploadCancelled("Uploader operation cancelled.")
-                        adapter_kwargs = {
-                            "visibility": visibility,
-                            "cancel": cancel,
-                            "progress": self._progress(progress, current_step),
-                            "before_publish": before_publish,
-                        }
-                        try:
-                            sig = inspect.signature(adapter.upload)
-                            accepts_var = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
-                            param_names = set(sig.parameters)
-                        except (TypeError, ValueError):
-                            accepts_var, param_names = True, set()
-                        if accepts_var or "on_step" in param_names:
-                            adapter_kwargs["on_step"] = record_step
-                        if upload_mode != "auto" and (accepts_var or "upload_mode" in param_names):
-                            adapter_kwargs["upload_mode"] = upload_mode
-                        if confirm_submitted is not None and (accepts_var or "confirm_submitted" in param_names):
-                            adapter_kwargs["confirm_submitted"] = confirm_submitted
-                        if on_awaiting_submit is not None and (accepts_var or "on_awaiting_submit" in param_names):
-                            adapter_kwargs["on_awaiting_submit"] = on_awaiting_submit
-                        if assisted_timeout_ms is not None and (accepts_var or "assisted_timeout_ms" in param_names):
-                            adapter_kwargs["assisted_timeout_ms"] = assisted_timeout_ms
+                        adapter_kwargs = self._adapter_kwargs(
+                            adapter, visibility=visibility, cancel=cancel,
+                            progress=self._progress(progress, current_step), before_publish=before_publish,
+                            record_step=record_step, upload_mode=upload_mode, confirm_submitted=confirm_submitted,
+                            on_awaiting_submit=on_awaiting_submit, assisted_timeout_ms=assisted_timeout_ms)
 
                         result = adapter.upload(page, video_path, metadata, **adapter_kwargs)
                         result = self._result(adapter, result)
                         if tracing_active:
                             self._stop_tracing(profile_id, context, save=False)
                             tracing_active = False
-                        # Once confirmed, cancellation or nonessential backup/logging
-                        # failures must not change success into a duplicate retry.
-                        self._try_snapshot(profile_id, context)
-                        try:
-                            self.store.update_session(profile_id, "alive", "upload_completed")
-                        except Exception:
-                            self._log(profile_id, "Confirmed upload; session metadata could not be updated.")
-                        self._log(profile_id, "Upload completion confirmed by platform adapter.")
+                        self._record_confirmed_upload(profile_id, context)
                         return result
                     except Exception as error:
                         verification = isinstance(error, module.VerificationRequired)
@@ -493,38 +550,9 @@ class BrowserRuntime:
                         if tracing_active:
                             trace_path = self._stop_tracing(profile_id, context, save=True, job_id=job_id)
                             tracing_active = False
-                        if verification:
-                            assisted_timeout = upload_mode == "assisted" and "timed out" in str(error).lower()
-                            assisted_closed = upload_mode == "assisted" and uncertain and not assisted_timeout
-                            if not assisted_timeout and not assisted_closed:
-                                try:
-                                    self.store.update_session(profile_id, "needs_verification")
-                                except Exception:
-                                    self._log(profile_id, "Verification required; session metadata could not be updated.")
-                            if assisted_timeout:
-                                message = "Hết thời gian chờ bấm Đăng thủ công; kiểm tra nền tảng trước khi thử lại."
-                            elif uncertain:
-                                message = "Trình duyệt đã đóng trong khi chờ đăng thủ công; kiểm tra nền tảng trước khi thử lại."
-                            else:
-                                message = "Manual platform verification required; no automatic bypass or retry."
-                            safe = module.VerificationRequired(message)
-                            if uncertain:
-                                safe.uncertain = True
-                            self._log(profile_id, "Upload needs manual verification; other accounts may continue.")
-                        elif cancelled:
-                            msg = (
-                                "Đã huỷ trong khi chờ bấm Đăng thủ công; kiểm tra nền tảng trước khi thử lại."
-                                if uncertain else "Uploader operation cancelled."
-                            )
-                            safe = module.UploadCancelled(msg)
-                            if uncertain:
-                                safe.uncertain = True
-                            self._log(profile_id, "Uploader operation cancelled.")
-                        elif isinstance(error, module.UnsupportedMode):
-                            safe = module.UnsupportedMode("Requested publication mode is not supported by this platform adapter.")
-                        else:
-                            safe = module.UploadError(self._safe_business_error(error, module.UploadError))
-                            self._log(profile_id, "Uploader operation failed; no page or credential details were logged.")
+                        safe = self._safe_upload_error(
+                            module, error, profile_id=profile_id, upload_mode=upload_mode,
+                            verification=verification, cancelled=cancelled, uncertain=uncertain)
                         safe.screenshot_path = shot
                         safe.trace_path = trace_path
                         safe.failed_step = current_step[0] or ""
