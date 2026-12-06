@@ -63,6 +63,23 @@ class HostSecretTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "không hợp lệ"):
             app.unprotect_config_secret(123)
 
+    @unittest.skipIf(os.name == "nt", "the refusing store is the default only off Windows")
+    def test_off_windows_the_running_app_itself_refuses_new_secrets_and_still_reads_old_ones(self):
+        # Runs on the Linux and macOS jobs of CI with the store the app really picked, nothing patched.
+        self.assertIsInstance(app.SECRET_STORE, secrets.UnavailableSecretStore)
+        with self.assertRaises(OSError):
+            app.protect_text_secret("sk-must-not-be-stored-1234567890")
+        legacy = secrets.LEGACY_PLAIN_PREFIX + base64.b64encode("giữ nguyên".encode()).decode("ascii")
+        self.assertEqual(app.unprotect_config_secret(legacy), "giữ nguyên")
+        with tempfile.TemporaryDirectory() as temporary:
+            config_path = str(Path(temporary) / "app_config.json")
+            with patch.object(app, "CONFIG_PATH", config_path):
+                response = app.app.test_client().post("/api/settings", json={
+                    "translation_provider": "deepseek", "translation_api_key": "sk-must-not-be-stored-1234567890"})
+            self.assertGreaterEqual(response.status_code, 400)
+            saved = Path(config_path).read_text(encoding="utf-8") if Path(config_path).exists() else ""
+            self.assertNotIn("sk-must-not-be-stored", saved)
+
     def test_settings_refuse_to_save_an_api_key_when_no_secret_store_exists(self):
         with tempfile.TemporaryDirectory() as temporary:
             config_path = str(Path(temporary) / "app_config.json")

@@ -1870,6 +1870,7 @@ class DesktopShortcutTests(unittest.TestCase):
             config_path = str(Path(temporary_dir) / "app_config.json")
             with (
                 patch.object(app, "CONFIG_PATH", config_path),
+                patch.object(app, "CONFIG_DIR_OVERRIDE", ""),
                 patch.object(app, "is_packaged_app", return_value=True),
                 patch.object(
                     app,
@@ -1884,6 +1885,21 @@ class DesktopShortcutTests(unittest.TestCase):
 
         create_shortcut.assert_called_once_with()
         self.assertTrue(config["desktop_shortcut_initialized"])
+
+    def test_an_instance_with_its_own_config_folder_never_repoints_the_desktop_shortcut(self):
+        # A packaged build started with VIETSUB_STUDIO_CONFIG_DIR (a smoke test, CI, a side-by-side copy)
+        # has a fresh config, so "first run" would overwrite the user's shortcut with its own path.
+        with tempfile.TemporaryDirectory() as temporary_dir:
+            config_path = str(Path(temporary_dir) / "app_config.json")
+            with (
+                patch.object(app, "CONFIG_PATH", config_path),
+                patch.object(app, "CONFIG_DIR_OVERRIDE", temporary_dir),
+                patch.object(app, "is_packaged_app", return_value=True),
+                patch.object(app, "create_desktop_shortcut") as create_shortcut,
+            ):
+                self.assertEqual(app.ensure_initial_desktop_shortcut(), "")
+                self.assertFalse(app.load_app_config()["desktop_shortcut_initialized"])
+        create_shortcut.assert_not_called()
 
 
 class AutomaticUpdateTests(unittest.TestCase):

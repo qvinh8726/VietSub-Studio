@@ -1122,7 +1122,9 @@ def create_desktop_shortcut():
 
 
 def ensure_initial_desktop_shortcut():
-    if not is_packaged_app():
+    # An instance with an explicit config folder (a smoke test, CI, a side-by-side copy) starts with a
+    # fresh config; it must not repoint the user's desktop shortcut at itself. Settings can still create one.
+    if not is_packaged_app() or CONFIG_DIR_OVERRIDE:
         return ""
     try:
         config = load_app_config(strict=True)
