@@ -33,6 +33,8 @@ from vietsub import updater as app_updater
 from vietsub.api import routes_settings, routes_system, routes_vietsub
 from vietsub.core import fsio
 from vietsub.core.cache import TtlCache
+from vietsub.core.providers import ProviderRegistry
+from vietsub.services import providers as builtin_providers
 from vietsub.services.ocr import videocr as ocr_videocr
 from vietsub.services.ocr import runner as ocr_runner
 from vietsub.services.translate import api_client as translate_api_client
@@ -165,27 +167,10 @@ TRANSLATION_API_MAX_RETRY_AFTER_SECONDS = 120
 TRANSLATION_API_MAX_RESPONSE_BYTES = 16 * 1024 * 1024
 MAX_TRANSLATION_INSTRUCTIONS_CHARS = translate_prompts.MAX_TRANSLATION_INSTRUCTIONS_CHARS
 TRANSLATION_PROMPT_VERSION = "vi-v5-source-language"
-SUPPORTED_TRANSLATION_PROVIDERS = {"notebook", "deepseek", "openrouter", "custom"}
-TRANSLATION_PROVIDER_PRESETS = {
-    "deepseek": {
-        "label": "DeepSeek API",
-        "base_url": "https://api.deepseek.com",
-        "model": "deepseek-v4-pro",
-        "requires_key": True,
-    },
-    "openrouter": {
-        "label": "OpenRouter",
-        "base_url": "https://openrouter.ai/api/v1",
-        "model": "deepseek/deepseek-chat",
-        "requires_key": True,
-    },
-    "custom": {
-        "label": "API OpenAI-compatible khác",
-        "base_url": "",
-        "model": "",
-        "requires_key": False,
-    },
-}
+# OCR and translation backends by kind and id (vietsub/services/providers.py lists the built-in ones).
+PROVIDERS = builtin_providers.register_builtin(ProviderRegistry())
+SUPPORTED_TRANSLATION_PROVIDERS = set(PROVIDERS.ids("translation"))
+TRANSLATION_PROVIDER_PRESETS = builtin_providers.translation_presets(PROVIDERS)
 URL_PATTERN = re.compile(r"https?://[^\s<>\"']+")
 MAX_LOG_LINES = 2_000
 MAX_LOG_FILE_BYTES = 2 * 1024 * 1024
@@ -2944,6 +2929,7 @@ def get_translation_runtime_config(config=None, require_ready=False, *, glossary
     requires_key = bool(TRANSLATION_PROVIDER_PRESETS[provider]["requires_key"])
     if require_ready and requires_key and not api_key:
         raise ValueError(f"{TRANSLATION_PROVIDER_PRESETS[provider]['label']} chưa có API key.")
+    rate_limit = builtin_providers.translation_rate_limit(PROVIDERS.spec("translation", provider), base_url, model)
     return {
         "provider": provider,
         "label": TRANSLATION_PROVIDER_PRESETS[provider]["label"],
@@ -2954,6 +2940,8 @@ def get_translation_runtime_config(config=None, require_ready=False, *, glossary
         "translation_instructions": translation_instructions,
         "glossary": active_glossary,
         "glossary_hash": glossary_hash,
+        "max_concurrency": rate_limit.max_concurrency,
+        "requests_per_minute": rate_limit.requests_per_minute,
     }
 
 
@@ -4642,8 +4630,8 @@ CONTEXT_MEMBERS = (
     ("validate_local_mp4", "validate_local_mp4_file"), ("read_text_file", "read_text_file"), ("translation_runtime_config", "get_translation_runtime_config"),
     ("call_translation_api", "call_openai_compatible_api"), ("request_translation_completion", "request_translation_completion"),
     ("request_notebook", "request_notebook_completion"), ("translation_api_error", "TranslationApiError"),
-    ("close_quietly", "close_quietly"), ("close_in_background", "close_in_background"), ("editor_api", "editor_api"),
-    ("uploader_api", "uploader_api"),
+    ("close_quietly", "close_quietly"), ("close_in_background", "close_in_background"), ("providers", "PROVIDERS"),
+    ("editor_api", "editor_api"), ("uploader_api", "uploader_api"),
 )
 APP_CONTEXT = LateBoundContext(globals(), dict(CONTEXT_MEMBERS))
 
