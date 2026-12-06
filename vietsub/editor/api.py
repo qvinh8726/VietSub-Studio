@@ -18,6 +18,7 @@ from flask import Blueprint, jsonify, request, send_file
 
 from vietsub import glossary as translation_glossary
 from vietsub import manifest, publish, redaction, srt_utils, storage
+from vietsub.core import fsio, subtitle_ops
 from vietsub.core.context import AppContext
 from .jobs import EditorJobs, INTERRUPTED_ERROR, TERMINAL
 from .options import DEFAULTS, FONTS, PRESETS, SUBTITLE_ANIMATIONS, normalize
@@ -601,6 +602,85 @@ class EditorAPI:
                     "srt_manually_edited": True,
                     "srt_stale_assets": value.get("srt_stale_assets", {}),
                 })
+
+        @bp.post("/api/editor/projects/<job_id>/srt/export")
+        def export_project_srt(job_id):
+            """Write the saved subtitles in another format next to the Vietnamese SRT."""
+            data = self._body(("format",), ("format",))
+            if data["format"] not in ("vtt", "bilingual"):
+                raise ValueError("Định dạng xuất phải là vtt hoặc bilingual.")
+            with self.ctx.operation_admission_lock, self.ctx.queue_state_lock, manifest.LOCK:
+                _, result, value = self._project(job_id)
+                translated_srt, raw_srt = self._srt_paths(result, value)
+                cues = srt_utils.read_srt_file(translated_srt)
+                source = Path(translated_srt)
+                if data["format"] == "vtt":
+                    target, text = source.with_suffix(".vtt"), subtitle_ops.to_webvtt(cues)
+                else:
+                    enriched, has_raw = self._attach_raw(cues, raw_srt)
+                    if not has_raw:
+                        raise RuntimeError("Dự án không còn phụ đề gốc nên không xuất được bản song ngữ.")
+                    merged = subtitle_ops.to_bilingual(cues, [item["raw_text"] for item in enriched])
+                    target, text = source.with_name(source.stem + ".bilingual.srt"), srt_utils.serialize_srt(merged)
+                # The target is a sibling of the SRT, which _srt_paths has confined to the project folder.
+                fsio.write_text_atomic(target, text, guard=manifest._safe_path)
+            self.ctx.log(f"[Auto Edit] Đã xuất phụ đề {data['format']} ({len(cues)} câu) cho {value['project_name']}.")
+            return jsonify({"job_id": job_id, "format": data["format"], "path": str(target), "cues": len(cues)})
+
+        def _request_cues(job_id, data):
+            """Cues from the request (unsaved edits) or, without them, the saved Vietnamese SRT."""
+            with self.ctx.operation_admission_lock, self.ctx.queue_state_lock, manifest.LOCK:
+                _, result, value = self._project(job_id)
+                if "cues" in data:
+                    return srt_utils.validate_cues(data["cues"])
+                translated_srt, _ = self._srt_paths(result, value)
+                return srt_utils.read_srt_file(translated_srt)
+
+        def _number(data, key, low, high, default, *, kinds=(int, float)):
+            value = data.get(key, default)
+            if isinstance(value, bool) or not isinstance(value, kinds) or not low <= value <= high:
+                raise ValueError(f"{key} phải là số {'nguyên ' if kinds == (int,) else ''}từ {low} đến {high}.")
+            return value
+
+        def _integer(data, key, low, high, default):
+            return _number(data, key, low, high, default, kinds=(int,))
+
+        @bp.post("/api/editor/projects/<job_id>/srt/check")
+        def check_project_srt(job_id):
+            """Readability report: cues that are too fast, too long or badly timed."""
+            data = self._body(("cues", "max_cps", "max_line_chars"))
+            limits = {"max_cps": _number(data, "max_cps", 5, 60, 20), "max_line_chars": _number(data, "max_line_chars", 20, 120, 42)}
+            cues = _request_cues(job_id, data)
+            issues = subtitle_ops.analyze(cues, **limits)
+            return jsonify({"job_id": job_id, "cues": len(cues), "problems": len(issues), "issues": issues, "limits": limits})
+
+        @bp.post("/api/editor/projects/<job_id>/srt/transform")
+        def transform_project_srt(job_id):
+            """Apply one editing operation and return the new cues. Nothing is saved: the editor decides."""
+            data = self._body(("cues", "operation", "offset_ms", "first", "last", "position", "text_offset", "at_ms",
+                               "count", "separator", "max_cps"), ("operation",))
+            cues = _request_cues(job_id, data)
+            operation = data["operation"]
+            if operation == "shift":
+                changed = subtitle_ops.shift(cues, _integer(data, "offset_ms", -86_400_000, 86_400_000, None),
+                                             first=_integer(data, "first", 0, len(cues) - 1, 0),
+                                             last=_integer(data, "last", 0, len(cues) - 1, len(cues) - 1))
+            elif operation == "split":
+                changed = subtitle_ops.split_cue(cues, _integer(data, "position", 0, len(cues) - 1, None),
+                                                 _integer(data, "text_offset", 1, srt_utils.MAX_CUE_CHARS, None),
+                                                 at_ms=None if data.get("at_ms") is None
+                                                 else _integer(data, "at_ms", 0, 86_400_000, None))
+            elif operation == "merge":
+                changed = subtitle_ops.merge_cues(cues, _integer(data, "position", 0, len(cues) - 1, None),
+                                                  _integer(data, "count", 2, max(2, len(cues)), 2),
+                                                  separator=data.get("separator", " "))
+            elif operation == "extend":
+                changed = subtitle_ops.extend_for_reading_speed(cues, max_cps=_number(data, "max_cps", 5, 60, 20))
+            else:
+                raise ValueError("operation phải là shift, split, merge hoặc extend.")
+            changed = srt_utils.validate_cues(changed)
+            modified = sum(1 for before, after in zip(cues, changed) if before != after) + abs(len(changed) - len(cues))
+            return jsonify({"job_id": job_id, "operation": operation, "cues": changed, "changed_cues": modified})
 
         @bp.post("/api/editor/projects/<job_id>/srt/apply-glossary")
         def apply_glossary_srt(job_id):

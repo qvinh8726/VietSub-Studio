@@ -1198,5 +1198,70 @@ test('Phase 4 srt_stale_assets alert shows after SRT save and clears after rende
     assert.equal(h.elements['editor-srt-stale-alert'].hidden, true);
 });
 
+test('SRT tools: readability check, timing operations and export talk to their endpoints and report in plain words', async () => {
+    const sampleCues = [
+        {index: 1, start_ms: 200, end_ms: 2000, text: 'Xin chào Thanh Vân Tông', raw_text: '青云宗你好'},
+        {index: 2, start_ms: 2200, end_ms: 4500, text: 'Cửu Thiên Kiếm Quyết thật mạnh', raw_text: '九天剑诀很强'},
+    ];
+    const calls = [];
+    let issues = [];
+    const h = harness({handler: (url, opts) => {
+        if (url === '/api/editor/projects/job-a/srt' && (!opts?.method || opts.method === 'GET')) {
+            return {job_id: 'job-a', cues: sampleCues, has_raw: true, has_backup: false, locked: false};
+        }
+        if (url === '/api/editor/projects/job-a/srt' && opts.method === 'PUT') {
+            const body = JSON.parse(opts.body);
+            return {job_id: 'job-a', cues: body.cues, has_raw: true, has_backup: true, locked: false};
+        }
+        if (url.startsWith('/api/editor/projects/job-a/srt/') && opts.method === 'POST') {
+            const body = JSON.parse(opts.body);
+            calls.push({action: url.split('/').pop(), body});
+            if (url.endsWith('/check')) return {job_id: 'job-a', cues: body.cues.length, problems: issues.length, issues};
+            if (url.endsWith('/export')) return {job_id: 'job-a', format: body.format, path: `D:/du-an/clip.vi.${body.format === 'vtt' ? 'vtt' : 'bilingual.srt'}`, cues: 2};
+            if (body.operation === 'shift') {
+                return {operation: 'shift', changed_cues: body.cues.length,
+                        cues: body.cues.map(cue => ({...cue, start_ms: cue.start_ms + body.offset_ms, end_ms: cue.end_ms + body.offset_ms}))};
+            }
+            return {operation: body.operation, changed_cues: 0, cues: body.cues};
+        }
+    }});
+    await h.init(); await h.receive();
+    const status = () => h.elements['editor-srt-status'].textContent;
+    for (const id of ['editor-srt-check-btn', 'editor-srt-extend-btn', 'editor-srt-shift-btn', 'editor-srt-export-vtt-btn', 'editor-srt-export-bilingual-btn']) {
+        assert.equal(h.elements[id].disabled, false, `${id} is usable once cues are loaded`);
+    }
 
+    await h.elements['editor-srt-check-btn'].emit('click').done;
+    assert.equal(status(), 'Cả 2 câu đều dễ đọc.');
+    assert.deepEqual(calls.at(-1).body.cues.map(cue => Object.keys(cue).sort()), [['end_ms', 'index', 'start_ms', 'text'], ['end_ms', 'index', 'start_ms', 'text']]);
+    issues = [{position: 1, index: 2, cps: 26.4, issues: ['cps', 'line_length']}];
+    await h.elements['editor-srt-check-btn'].emit('click').done;
+    assert.equal(status(), '1/2 câu khó đọc: câu 2 (đọc quá nhanh, dòng quá dài; 26.4 ký tự/giây).');
 
+    await h.elements['editor-srt-export-vtt-btn'].emit('click').done;
+    assert.deepEqual(calls.at(-1), {action: 'export', body: {format: 'vtt'}});
+    assert.equal(status(), 'Đã xuất 2 câu: D:/du-an/clip.vi.vtt');
+    await h.elements['editor-srt-export-bilingual-btn'].emit('click').done;
+    assert.deepEqual(calls.at(-1).body, {format: 'bilingual'});
+
+    await h.elements['editor-srt-extend-btn'].emit('click').done;
+    assert.equal(calls.at(-1).body.operation, 'extend');
+    assert.match(status(), /Không có câu nào cần kéo dài/);
+    assert.equal(h.editor.state().srtDirty, false, 'an operation that changes nothing leaves the SRT clean');
+
+    const before = calls.length;
+    h.elements['editor-srt-shift-ms'].value = '';
+    await h.elements['editor-srt-shift-btn'].emit('click').done;
+    assert.equal(calls.length, before, 'an empty offset sends nothing');
+    assert.match(status(), /Nhập số mili-giây khác 0/);
+    h.elements['editor-srt-shift-ms'].value = '-150';
+    await h.elements['editor-srt-shift-btn'].emit('click').done;
+    assert.deepEqual([calls.at(-1).body.operation, calls.at(-1).body.offset_ms], ['shift', -150]);
+    assert.equal(status(), 'Đã dời 2 câu sớm 150 ms. Bấm “Lưu SRT” để ghi xuống đĩa.');
+    assert.equal(h.editor.state().srtDirty, true);
+
+    const exportsBefore = calls.filter(call => call.action === 'export').length;
+    await h.elements['editor-srt-export-vtt-btn'].emit('click').done;
+    assert.equal(calls.filter(call => call.action === 'export').length, exportsBefore, 'unsaved edits are not exported');
+    assert.match(status(), /Lưu SRT.*trước khi xuất/);
+});

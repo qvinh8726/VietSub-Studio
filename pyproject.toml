@@ -38,8 +38,10 @@ include = [
     "vietsub/core/fsio.py",
     "vietsub/core/jobstore.py",
     "vietsub/core/resources.py",
+    "vietsub/core/subtitle_ops.py",
     "vietsub/desktop/platform_win.py",
     "vietsub/desktop/secrets.py",
+    "vietsub/services/diagnostics.py",
 ]
 typeCheckingMode = "strict"
 pythonVersion = "3.12"

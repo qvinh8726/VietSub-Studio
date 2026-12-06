@@ -164,7 +164,8 @@
 - Video không bị upload lên máy chủ của VietSub Studio. Video được tải và VideOCR xử lý ngay trên máy.
 - Chỉ nội dung phụ đề được gửi đi để dịch: tới Gemini Notebook qua trình duyệt của app,
   hoặc tới địa chỉ API bạn đã nhập.
-- App kết nối GitHub để kiểm tra bản mới mỗi lần mở app, và nền tảng của link video
+- App kết nối GitHub để kiểm tra bản mới mỗi lần mở app (tắt được trong Thiết lập, mục
+  "Cập nhật ứng dụng"), và nền tảng của link video
   (Douyin, Kuaishou, Xiaohongshu, Bilibili, TikTok, YouTube) để giải mã link, tải video và ảnh bìa.
 - Cookie của từng nền tảng chỉ được gửi tới chính nền tảng đó. Cookie thủ công và API key
   được mã hoá bằng tài khoản Windows hiện tại và không bao giờ hiện lại trên giao diện.
