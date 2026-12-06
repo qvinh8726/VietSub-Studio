@@ -4,8 +4,17 @@ import unittest
 from pathlib import Path
 
 import app
+from vietsub.services.ocr import runner as ocr_runner
 from vietsub.services.ocr import videocr
-from vietsub.services.translate import chunking, prompts, validation
+from vietsub.services.translate import (
+    api_client,
+    api_translate,
+    chunking,
+    gemini,
+    prompts,
+    validation,
+)
+from vietsub.services.workflow import pipeline, progress, queue, runner, worker
 
 ROOT = Path(__file__).resolve().parents[1]
 MOVED = {
@@ -16,6 +25,16 @@ MOVED = {
               "TRANSLATION_DEFAULT_INSTRUCTIONS"),
     videocr: ("validate_ocr_lang", "validate_crop_coords", "align_crop_for_h264", "videocr_timeout_seconds",
               "build_videocr_normalization_filter", "SUPPORTED_OCR_LANGS"),
+    # Stateful orchestration: it still reads the host's state through vietsub.core.context.HOST.
+    ocr_runner: ("run_videocr", "execute_videocr_command", "transcode_videocr_chunk", "resolve_videocr_cli"),
+    api_client: ("call_openai_compatible_api", "TranslationApiError", "request_translation_completion"),
+    api_translate: ("translate_srt_via_api", "translate_api_chunk"),
+    gemini: ("translate_srt_via_gemini_edge", "translate_gemini_chunk", "first_visible_locator"),
+    progress: ("update_progress", "progress_snapshot", "report_download_progress"),
+    queue: ("enqueue_workflow", "queue_snapshot", "bulk_delete_jobs", "normalize_persisted_job"),
+    worker: ("run_queue_worker", "start_workflow_queue", "run_prefetch_worker"),
+    pipeline: ("maybe_trigger_auto_pipeline", "generate_publish_pack", "editor_uses_job"),
+    runner: ("run_workflow_thread",),
 }
 
 
@@ -39,8 +58,15 @@ def host_names(path):
         for node in tree.body)
     if not imports_host:
         return set()
-    return {node.attr for node in ast.walk(tree)
-            if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "host"}
+    names = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "host":
+            names.add(node.attr)
+        # host.late_decorator("name") names a host decorator in a string.
+        if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "late_decorator"
+                and isinstance(node.func.value, ast.Name) and node.func.value.id == "host"):
+            names.update(argument.value for argument in node.args if isinstance(argument, ast.Constant))
+    return names - {"late_decorator"}
 
 
 class HostSurfaceTests(unittest.TestCase):
@@ -52,7 +78,7 @@ class HostSurfaceTests(unittest.TestCase):
             for name in sorted(names):
                 with self.subTest(file=path.relative_to(ROOT).as_posix(), name=name):
                     self.assertTrue(hasattr(app, name), "a typo here would only fail when the line runs")
-        self.assertGreaterEqual(users, 3)
+        self.assertGreaterEqual(users, 12)
 
     def test_the_web_routes_live_in_blueprints_and_app_py_only_registers_them(self):
         source = (ROOT / "app.py").read_text(encoding="utf-8")

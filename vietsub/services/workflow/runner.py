@@ -1,0 +1,250 @@
+"""One VietSub job from start to finish: prepare the video, OCR, translate, finalize."""
+import copy
+import os
+
+from vietsub import channel_presets, redaction
+from vietsub.core.context import HOST as host
+
+
+def run_workflow_thread(
+    video_url,
+    ocr_lang,
+    project_name=None,
+    *,
+    prepared_video=None,
+    crop_coords=None,
+    use_saved_crop=True,
+    video_resolution=None,
+    resume_project=None,
+    resume_step="download",
+    channel_preset_id="",
+    channel_preset_pinned=False,
+    release_workflow_lock=True,
+):
+    project = None
+    video_id = ""
+    source_url = video_url
+    source_type = (
+        prepared_video.get("source_type", "douyin") if prepared_video else host.source_type_for_url(video_url)
+    )
+    try:
+        host.check_cancel_requested()
+        config = host.load_app_config()
+        override_glossary_id = None
+        if channel_preset_pinned:
+            effective_preset = (
+                channel_presets.get_active_preset(host.CONFIG_DIR, override_id=channel_preset_id)
+                if channel_preset_id else None
+            )
+        else:
+            effective_preset = channel_presets.get_active_preset(host.CONFIG_DIR, override_id=channel_preset_id or None)
+        if effective_preset is not None:
+            resolved_preset = channel_presets.resolve_preset(host.CONFIG_DIR, effective_preset)
+            override_glossary_id = resolved_preset["glossary_id"]
+        translation_config = host.get_translation_runtime_config(
+            config,
+            require_ready=True,
+            glossary_id=override_glossary_id,
+        )
+        notebook_url = translation_config.get("notebook_url", "")
+        output_dir = host.validate_output_dir(config.get("output_dir", ""))
+
+        if resume_step in {"ocr", "translate"}:
+            resume_project = resume_project if isinstance(resume_project, dict) else {}
+            required_keys = ("project_name", "project_dir", "video", "raw_srt", "translated_srt")
+            if not all(resume_project.get(key) for key in required_keys):
+                raise FileNotFoundError("Bộ file cũ không còn đầy đủ để chạy tiếp.")
+            project = dict(resume_project)
+            if not os.path.isfile(project["video"]) and os.path.isfile(str(project.get("video_destination") or "")):
+                project["video"] = project["video_destination"]
+                project["move_source_video"] = False
+            project["source_video"] = resume_project.get("source_video", project["video"])
+            project["thumbnail"] = resume_project.get("thumbnail", "")
+            project["video_destination"] = resume_project.get("video_destination", project["video"])
+            project["move_source_video"] = bool(resume_project.get("move_source_video"))
+            if not os.path.isdir(project["project_dir"]) or not os.path.isfile(project["video"]):
+                raise FileNotFoundError("Video dự án không còn tồn tại để chạy tiếp.")
+            source_url = prepared_video.get("source_url", video_url) if prepared_video else video_url
+            video_id = prepared_video.get("video_id", "") if prepared_video else ""
+            host.log_to_app(
+                "Dùng lại bộ file đã có và tiếp tục từ bước dịch."
+                if resume_step == "translate"
+                else "Dùng lại video dự án và tiếp tục từ bước OCR."
+            )
+            host.update_progress(step=resume_step, result=project)
+        else:
+            host.update_progress(step="download")
+            if prepared_video:
+                source_url = prepared_video["source_url"]
+                video_id = prepared_video["video_id"]
+                video_file = prepared_video["source_video"]
+                video_title = prepared_video.get("video_title", "")
+                if not os.path.isfile(video_file):
+                    raise FileNotFoundError("Video preview không còn tồn tại. Hãy tạo lại preview.")
+                host.log_to_app("Dùng video đã chuẩn bị từ preview, bỏ qua bước tải lại.")
+            else:
+                host.reset_download_progress(source_type)
+                try:
+                    downloaded = host.download_video_source(video_url, notebook_url)
+                finally:
+                    host.clear_download_progress()
+                source_url = downloaded["source_url"]
+                video_id = downloaded["video_id"]
+                video_file = downloaded["source_video"]
+                video_title = downloaded.get("video_title", "")
+                source_type = downloaded.get("source_type", source_type)
+            host.update_progress(result={"source_video": video_file})
+            project = host.prepare_project_files(
+                video_file,
+                project_name,
+                video_id,
+                video_title=video_title,
+                output_dir=output_dir,
+                defer_video_move=(
+                    source_type in host.DOWNLOAD_SOURCE_TYPES and host.should_move_downloaded_source(video_file)
+                ),
+                include_thumbnail=source_type in host.DOWNLOAD_SOURCE_TYPES,
+            )
+            host.update_progress(result=project)
+        if "crop_coords" not in project and not use_saved_crop:
+            project["crop_coords"] = host.validate_crop_coords(crop_coords)
+        if "video_resolution" not in project and video_resolution:
+            resolution = host.validate_video_resolution(video_resolution)
+            project["video_resolution"] = {"width": resolution[0], "height": resolution[1]}
+        host.write_project_manifest(
+            project,
+            video_id=video_id,
+            source_url=source_url,
+            status="processing",
+        )
+
+        if resume_step == "translate":
+            raw_srt = project["raw_srt"]
+            if not os.path.isfile(raw_srt):
+                raise FileNotFoundError("File sub OCR không còn tồn tại để chạy tiếp bước dịch.")
+        else:
+            host.update_progress(step="ocr")
+            host.workflow_context.ocr_geometry = None
+            raw_srt = host.run_videocr(
+                project["video"],
+                ocr_lang=ocr_lang,
+                output_srt=project["raw_srt"],
+                crop_coords=crop_coords,
+                use_saved_crop=use_saved_crop,
+                video_resolution=video_resolution,
+            )
+            geometry = getattr(host.workflow_context, "ocr_geometry", None)
+            if isinstance(geometry, dict):
+                project.update(copy.deepcopy(geometry))
+            host.update_progress(result={**project, "raw_srt": raw_srt})
+
+        host.update_progress(step="translate")
+        if translation_config["provider"] == "notebook":
+            gemini_kwargs = {
+                "output_srt": project["translated_srt"],
+                "translation_instructions": translation_config["translation_instructions"],
+                "source_lang": ocr_lang,
+            }
+            if translation_config.get("glossary_hash"):
+                gemini_kwargs["glossary"] = translation_config.get("glossary")
+            translated_srt = host.translate_srt_via_gemini_edge(
+                raw_srt,
+                notebook_url,
+                **gemini_kwargs,
+            )
+        else:
+            translated_srt = host.translate_srt_via_api(
+                raw_srt,
+                translation_config,
+                output_srt=project["translated_srt"],
+                source_lang=ocr_lang,
+            )
+        host.update_progress(result={"translated_srt": translated_srt})
+        project["raw_srt"] = raw_srt
+        project["translated_srt"] = translated_srt
+        host.validate_project_result(project, allow_manual_srt=False)
+        project = host.finalize_project_assets(project, video_id)
+        host.update_progress(result=project)
+        host.validate_project_result(project, allow_manual_srt=False)
+        if config.get("generate_publish_metadata") is True:
+            host.generate_publish_pack(project, translation_config)
+        host.write_project_manifest(
+            project,
+            video_id=video_id,
+            source_url=source_url,
+            status="success",
+            reset_manual_srt=True,
+        )
+        fresh_config = host.load_app_config()
+        if fresh_config.get("auto_delete_source_video") is True and fresh_config.get("auto_edit_after_translate") is True:
+            host.log_to_app("Đang bật Tự động Auto Edit sau khi dịch nên giữ nguyên video nguồn để render.")
+        elif fresh_config.get("auto_delete_source_video") is True:
+            # Persist the completed subtitle export before unlinking media. A crash
+            # during cleanup must not turn valid subtitles into a missing-video job.
+            project["source_video_deleted"] = True
+            host.update_progress(status="success", step="done", result=project, result_ready=True)
+            host.write_project_manifest(project, video_id=video_id, source_url=source_url, status="success")
+            try:
+                host.auto_cleanup_source_video(project, fresh_config)
+            except OSError as cleanup_error:
+                project["source_video_deleted"] = not os.path.isfile(project["video"])
+                project["source_cleanup_errors"] = [{"error": redaction.redact_error(cleanup_error)}]
+                host.log_to_app(f"Phụ đề đã xuất; chưa dọn được video nguồn: {cleanup_error}", "error")
+            host.update_progress(result=project)
+            host.write_project_manifest(project, video_id=video_id, source_url=source_url, status="success")
+        host.update_progress(result=project)
+
+        host.update_progress(status="success", step="done", result_ready=True)
+        host.log_to_app("Success! Hoàn thành toàn bộ quy trình.")
+    except host.QueuePersistenceError:
+        raise
+    except host.WorkflowCancelled as e:
+        host.update_progress(status="cancelled", error=str(e))
+        host.log_to_app(str(e), "error")
+        if project:
+            try:
+                host.write_project_manifest(
+                    project,
+                    video_id=video_id,
+                    source_url=source_url,
+                    status="cancelled",
+                    error=str(e),
+                )
+            except OSError as manifest_error:
+                host.log_to_app(f"Không thể lưu manifest huỷ job: {manifest_error}", "error")
+    except host.EdgeLoginRequired as e:
+        host.update_progress(status="error", error=str(e))
+        try:
+            host.update_current_job_metadata(needs_edge_login=True)
+        except host.QueuePersistenceError as persist_error:
+            raise host.mark_current_job_persistence_error(persist_error) from persist_error
+        host.log_to_app(str(e), "error")
+        if project:
+            try:
+                host.write_project_manifest(
+                    project,
+                    video_id=video_id,
+                    source_url=source_url,
+                    status="error",
+                    error=str(e),
+                )
+            except OSError:
+                pass
+    except Exception as e:
+        host.update_progress(status="error", error=str(e))
+        host.log_to_app(f"Lỗi quy trình: {e}", "error")
+        if project:
+            try:
+                host.write_project_manifest(
+                    project,
+                    video_id=video_id,
+                    source_url=source_url,
+                    status="error",
+                    error=str(e),
+                )
+            except OSError:
+                pass
+    finally:
+        host.cancel_event.clear()
+        if release_workflow_lock and host.workflow_lock.locked():
+            host.workflow_lock.release()

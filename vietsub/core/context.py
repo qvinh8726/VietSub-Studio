@@ -1,6 +1,7 @@
 """The explicit surface a feature API may use from the application that hosts it."""
 from __future__ import annotations
 
+import functools
 from collections.abc import Callable, Mapping
 from typing import Any, Protocol
 
@@ -137,6 +138,19 @@ class HostNamespace:
         if namespace is None:
             raise RuntimeError("The host application is not bound yet (HOST.bind was not called).")
         return namespace
+
+    def late_decorator(self, name: str) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
+        """The host's decorator ``name``, looked up and applied on every call.
+
+        A moved function is defined when its module is imported, which is before the
+        host has defined its decorators; this keeps the decoration and defers the lookup.
+        """
+        def decorate(function: Callable[..., Any]) -> Callable[..., Any]:
+            @functools.wraps(function)
+            def run(*args: Any, **kwargs: Any) -> Any:
+                return self._bound()[name](function)(*args, **kwargs)
+            return run
+        return decorate
 
     def __getattr__(self, name: str) -> Any:
         try:

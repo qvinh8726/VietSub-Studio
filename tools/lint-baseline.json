@@ -2,7 +2,7 @@
  "bandit": {
   "app.py": {
    "B105": 1,
-   "B110": 13,
+   "B110": 9,
    "B310": 1
   },
   "vietsub/core/redaction.py": {
@@ -17,6 +17,12 @@
   },
   "vietsub/editor/process.py": {
    "B110": 1
+  },
+  "vietsub/services/translate/api_client.py": {
+   "B110": 1
+  },
+  "vietsub/services/translate/gemini.py": {
+   "B110": 3
   },
   "vietsub/sources/browser.py": {
    "B110": 2,
@@ -54,11 +60,10 @@
  },
  "ruff": {
   "app.py": {
-   "BLE001": 37,
-   "FURB188": 2,
+   "BLE001": 24,
    "I001": 3,
    "PLW1510": 2,
-   "S110": 13,
+   "S110": 9,
    "SIM102": 2,
    "SIM115": 3,
    "TRY004": 7,
@@ -412,11 +417,31 @@
   "vietsub/services/ocr/videocr.py": {
    "TRY004": 2
   },
+  "vietsub/services/translate/api_client.py": {
+   "BLE001": 3,
+   "S110": 1
+  },
+  "vietsub/services/translate/api_translate.py": {
+   "FURB188": 2
+  },
   "vietsub/services/translate/chunking.py": {
    "RUF059": 1
   },
+  "vietsub/services/translate/gemini.py": {
+   "BLE001": 3,
+   "S110": 3
+  },
   "vietsub/services/translate/prompts.py": {
    "TRY004": 1
+  },
+  "vietsub/services/workflow/pipeline.py": {
+   "BLE001": 3
+  },
+  "vietsub/services/workflow/runner.py": {
+   "BLE001": 1
+  },
+  "vietsub/services/workflow/worker.py": {
+   "BLE001": 3
   },
   "vietsub/sources/browser.py": {
    "BLE001": 4,

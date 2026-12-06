@@ -67,6 +67,27 @@ class HostNamespaceTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "already bound"):
             host.bind({})
 
+    def test_a_late_decorator_applies_the_hosts_decorator_when_the_function_is_called(self):
+        host = HostNamespace()
+
+        @host.late_decorator("traced")
+        def double(value):
+            """Twice the value."""
+            return value * 2
+
+        self.assertEqual((double.__name__, double.__doc__), ("double", "Twice the value."))
+        calls = []
+
+        def traced(function):
+            def run(*args):
+                calls.append(args)
+                return function(*args) + 1
+            return run
+
+        host.bind({"traced": traced})       # the host defines its decorator after the module was imported
+        self.assertEqual(double(4), 9)
+        self.assertEqual(calls, [(4,)])
+
     def test_the_application_binds_the_shared_host_to_its_own_globals(self):
         self.assertIs(HOST.APP_VERSION, app.APP_VERSION)
         with patch.object(app, "API_TOKEN", "patched-token"):
