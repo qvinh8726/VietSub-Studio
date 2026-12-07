@@ -30,6 +30,10 @@ SETTINGS_BODY = Body({
     "workbench_layout": Field("object", nullable=True), "cookies_file": Field("string", nullable=True),
     "source_cookies": Field("object"), "check_updates_on_start": Field("boolean"),
     "update_include_prereleases": Field("boolean"), "ui_language": Field("string"),
+    "auto_delete_source_video": Field("boolean"), "generate_publish_metadata": Field("boolean"),
+    "auto_edit_after_translate": Field("boolean"), "auto_queue_publish": Field("boolean"),
+    "browser_kind": Field("string", nullable=True), "browser_path": Field("string", nullable=True),
+    "videocr_path": Field("string", nullable=True),
 })
 GLOSSARY_BODY = Body({"name": Field("string"), "entries": Field("array"), "style_note": Field("string"),
                       "activate": Field("boolean")})
@@ -54,6 +58,7 @@ def apply_videocr_setting(config, data):
 
 def apply_update_settings(config, data):
     """Validate and store update check and Beta (pre-release) channel settings."""
+    prerelease_changed = False
     if "check_updates_on_start" in data:
         if not isinstance(data["check_updates_on_start"], bool):
             raise ValueError("Tuỳ chọn tự kiểm tra bản mới phải là true hoặc false.")
@@ -61,9 +66,9 @@ def apply_update_settings(config, data):
     if "update_include_prereleases" in data:
         if type(data["update_include_prereleases"]) is not bool:
             raise ValueError("Tuỳ chọn nhận bản thử nghiệm (Beta) phải là true hoặc false.")
-        if config.get("update_include_prereleases", False) is not data["update_include_prereleases"]:
-            host.reset_update_cache()
+        prerelease_changed = config.get("update_include_prereleases", False) is not data["update_include_prereleases"]
         config["update_include_prereleases"] = data["update_include_prereleases"]
+    return prerelease_changed
 
 
 def apply_browser_settings(config, data):
@@ -178,7 +183,7 @@ def apply_settings_update(data):
             if not isinstance(data["edge_background"], bool):
                 raise ValueError("Tuỳ chọn chạy trình duyệt ẩn không hợp lệ.")
             config["edge_background"] = data["edge_background"]
-        apply_update_settings(config, data)
+        update_channel_changed = apply_update_settings(config, data)
         if "ui_language" in data:
             config["ui_language"] = ui_language.validate(data["ui_language"])
         if "sakuga_vfx_enabled" in data:
@@ -206,6 +211,8 @@ def apply_settings_update(data):
         if "cookies_file" in data:
             config["cookies_file"] = host.validate_cookies_file_setting(data["cookies_file"])
         host.save_app_config(config)
+        if update_channel_changed:
+            host.reset_update_cache()
     except ValueError as e:
         return host.api_error(e, 400)
     except OSError as e:

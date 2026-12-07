@@ -60,8 +60,11 @@
             const [name, key] = pair.split(':');
             if (!name || !key) continue;
             const before = render(entry(from, key), null, from);
-            if (before !== undefined && element.getAttribute(name) !== before) continue;
-            element.setAttribute(name, t(key));
+            const current = name === 'value' && 'value' in element ? element.value : element.getAttribute(name);
+            if (before !== undefined && current !== before) continue;
+            const translated = t(key);
+            element.setAttribute(name, translated);
+            if (name === 'value' && 'value' in element) element.value = translated;
         }
     }
 

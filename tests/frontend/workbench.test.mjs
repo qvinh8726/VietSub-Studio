@@ -669,3 +669,31 @@ test('Phase 4 settings tabs navigate via click/keyboard and console toggle prese
     assert.equal(h.wb.selectSettingsTab('invalid'), false);
 });
 
+test('clicking a splitter without dragging never persists, and rapid layout updates coalesce instead of firing 30 POSTs', async () => {
+    const h = harness(); h.init();
+    const el = h.elements['sidebar-resizer'];
+    // Pointer click without movement must not call POST /api/settings.
+    el.emit('pointerdown', {clientX: 230, clientY: 50});
+    el.emit('pointermove', {clientX: 230, clientY: 50});
+    el.emit('pointerup', {clientX: 230, clientY: 50});
+    await settle();
+    assert.equal(h.calls.length, 0);
+
+    // Rapid burst of 30 keyboard resizes while the first POST is in flight coalesces to 2 POSTs total.
+    let releaseFirst;
+    const firstPending = new Promise(resolve => { releaseFirst = resolve; });
+    let requestCount = 0;
+    const burst = harness({request: () => ++requestCount === 1 ? firstPending : Promise.resolve({ok: true})});
+    burst.init();
+    const resizer = burst.elements['sidebar-resizer'];
+    resizer.emit('keydown', {key: 'Home'}); await settle();
+    assert.equal(burst.calls.length, 1);
+    for (let i = 0; i < 28; i++) resizer.emit('keydown', {key: 'ArrowRight'});
+    resizer.emit('keydown', {key: 'End'});
+    await settle();
+    assert.equal(burst.calls.length, 1, 'intermediate updates wait while the first save is in flight');
+    releaseFirst({ok: true}); await settle();
+    assert.equal(burst.calls.length, 2, '30 rapid saves coalesce to at most 2 requests');
+    approx(JSON.parse(burst.calls[1][1].body).workbench_layout.sidebar_ratio, 236.8 / 1280);
+});
+

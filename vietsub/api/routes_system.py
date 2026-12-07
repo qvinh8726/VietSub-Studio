@@ -19,6 +19,7 @@ from vietsub.api.schema import Body, Field
 from vietsub.core import ui_language
 from vietsub.core.context import HOST as host
 from vietsub.services import diagnostics as diagnostics_service
+from vietsub.services.asr import settings as asr_settings
 from vietsub.sources import registry as source_registry
 from vietsub.sources import ytdlp_source
 
@@ -222,11 +223,16 @@ def health():
     ytdlp_version = ytdlp_source.ytdlp_version()
     js_runtime = host.get_js_runtime()
     js_runtime_name = next(iter(js_runtime), "") if js_runtime else ""
+    use_asr = asr_settings.subtitle_source(config) == "asr"
     checks = {
         "videocr": {
             "ok": os.path.isfile(host.resolve_videocr_cli()),
-            "required": True,
-            "detail": "Cài VideOCR, hoặc chọn thư mục đã cài trong Thiết lập > Chung & Hệ thống.",
+            "required": not use_asr,
+            "detail": (
+                "Không cần khi nguồn phụ đề là ASR (faster-whisper)."
+                if use_asr
+                else "Cài VideOCR, hoặc chọn thư mục đã cài trong Thiết lập > Chung & Hệ thống."
+            ),
         },
         "ffprobe": {
             "ok": bool(host.resolve_ffprobe_executable()),
@@ -235,8 +241,12 @@ def health():
         },
         "ffmpeg": {
             "ok": bool(host.resolve_ffmpeg_executable()),
-            "required": False,
-            "detail": "Khuyên dùng cho video dài hoặc video ghép bị đổi độ phân giải giữa chừng.",
+            "required": use_asr,
+            "detail": (
+                "Bắt buộc để tách âm thanh khi nguồn phụ đề là ASR (faster-whisper)."
+                if use_asr
+                else "Khuyên dùng cho video dài hoặc video ghép bị đổi độ phân giải giữa chừng."
+            ),
         },
         "translation": {
             "ok": translation_ok,

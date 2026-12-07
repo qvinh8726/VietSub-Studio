@@ -1800,6 +1800,36 @@
                   },
                   "ui_language": {
                     "type": "string"
+                  },
+                  "auto_delete_source_video": {
+                    "type": "boolean"
+                  },
+                  "generate_publish_metadata": {
+                    "type": "boolean"
+                  },
+                  "auto_edit_after_translate": {
+                    "type": "boolean"
+                  },
+                  "auto_queue_publish": {
+                    "type": "boolean"
+                  },
+                  "browser_kind": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "browser_path": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "videocr_path": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
                   }
                 }
               }

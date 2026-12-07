@@ -128,6 +128,7 @@ class AudioRoutesTests(unittest.TestCase):
         self.assertEqual(self.client.get("/api/editor/voices?provider=unknown").status_code, 400)
 
     def test_capabilities_list_the_providers_and_whether_they_are_configured(self):
+        # Azure AI Speech requires BOTH API key and region before it is considered configured.
         self.client.post("/api/audio/settings", json={
             "azure_speech_api_key": KEY, "azure_speech_voice": "vi-VN-NamMinhNeural",
             "elevenlabs_voice_id": "JBFqnCBsd6RMkjVDRZzb",
@@ -136,10 +137,66 @@ class AudioRoutesTests(unittest.TestCase):
                 patch("vietsub.editor.runtime.availability", return_value={}):
             providers = self.client.get("/api/editor/capabilities").get_json()["tts_providers"]
         self.assertEqual({item["name"]: item["configured"] for item in providers},
-                         {"capcut_internal": True, "edge_tts": True, "elevenlabs": False, "azure_speech": True})
+                         {"capcut_internal": True, "edge_tts": True, "elevenlabs": False, "azure_speech": False})
         self.assertEqual({item["name"]: item["default_voice"] for item in providers},
                          {"capcut_internal": "", "edge_tts": "", "elevenlabs": "JBFqnCBsd6RMkjVDRZzb",
                           "azure_speech": "vi-VN-NamMinhNeural"})
+
+        # Missing Azure region returns HTTP 400 early for voices, preview, and TTS jobs.
+        missing_region = self.client.get("/api/editor/voices?provider=azure_speech")
+        self.assertEqual(missing_region.status_code, 400)
+        self.assertIn("region", missing_region.get_json()["error"].lower())
+        with patch.object(app, "resolve_ffmpeg_executable", return_value="ffmpeg"), \
+                patch.object(app, "resolve_ffprobe_executable", return_value="ffprobe"):
+            refused_job = self.client.post("/api/editor/jobs", json={
+                "job_id": "one", "action": "tts",
+                "options": {"tts_provider": "azure_speech", "tts_voice": "vi-VN-NamMinhNeural"},
+            })
+            self.assertEqual(refused_job.status_code, 400)
+            self.assertIn("region", refused_job.get_json()["error"].lower())
+            refused_preview = self.client.post("/api/editor/tts/preview", json={
+                "text": "Xin chào", "voice": "vi-VN-NamMinhNeural", "provider": "azure_speech",
+            })
+            self.assertEqual(refused_preview.status_code, 400)
+            self.assertIn("region", refused_preview.get_json()["error"].lower())
+
+        # Once region is configured as well, azure_speech becomes configured.
+        self.client.post("/api/audio/settings", json={"azure_speech_region": "southeastasia"})
+        with patch.object(renderer, "detect_encoders", return_value={}), \
+                patch("vietsub.editor.runtime.availability", return_value={}):
+            providers = self.client.get("/api/editor/capabilities").get_json()["tts_providers"]
+        self.assertEqual({item["name"]: item["configured"] for item in providers},
+                         {"capcut_internal": True, "edge_tts": True, "elevenlabs": False, "azure_speech": True})
+
+    def test_health_relaxes_videocr_and_requires_ffmpeg_when_subtitle_source_is_asr(self):
+        self.client.post("/api/audio/settings", json={"subtitle_source": "asr"})
+        with (
+            patch.object(app, "resolve_videocr_cli", return_value=str(self.root / "missing-videocr.exe")),
+            patch.object(app, "resolve_ffmpeg_executable", return_value="ffmpeg"),
+            patch.object(app, "get_translation_runtime_config", return_value={
+                "provider": "deepseek", "label": "DeepSeek API", "model": "deepseek-chat",
+            }),
+            patch.object(app, "validate_translation_provider", return_value="deepseek"),
+        ):
+            data = self.client.get("/api/health").get_json()
+        self.assertFalse(data["checks"]["videocr"]["ok"])
+        self.assertFalse(data["checks"]["videocr"]["required"])
+        self.assertTrue(data["checks"]["ffmpeg"]["ok"])
+        self.assertTrue(data["checks"]["ffmpeg"]["required"])
+        self.assertTrue(data["ready_local"])
+
+        with (
+            patch.object(app, "resolve_videocr_cli", return_value=str(self.root / "missing-videocr.exe")),
+            patch.object(app, "resolve_ffmpeg_executable", return_value=""),
+            patch.object(app, "get_translation_runtime_config", return_value={
+                "provider": "deepseek", "label": "DeepSeek API", "model": "deepseek-chat",
+            }),
+            patch.object(app, "validate_translation_provider", return_value="deepseek"),
+        ):
+            missing_ffmpeg = self.client.get("/api/health").get_json()
+        self.assertFalse(missing_ffmpeg["checks"]["ffmpeg"]["ok"])
+        self.assertTrue(missing_ffmpeg["checks"]["ffmpeg"]["required"])
+        self.assertFalse(missing_ffmpeg["ready_local"])
 
     def test_tts_task_with_an_official_provider_carries_the_key_in_memory_only(self):
         captured = {}

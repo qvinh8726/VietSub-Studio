@@ -64,6 +64,40 @@ class OpenApiTests(unittest.TestCase):
                                 check=False)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_settings_body_declares_all_persisted_fields_and_resets_update_cache_after_save(self):
+        props = self.document["paths"]["/api/settings"]["post"]["requestBody"]["content"]["application/json"]["schema"]["properties"]
+        for field in (
+            "auto_delete_source_video",
+            "generate_publish_metadata",
+            "auto_edit_after_translate",
+            "auto_queue_publish",
+            "browser_kind",
+            "browser_path",
+            "videocr_path",
+        ):
+            self.assertIn(field, props, f"/api/settings POST schema missing {field}")
+
+        events = []
+        with (
+            patch.dict(app.app.config, TESTING=True),
+            patch.object(app, "load_app_config", return_value={"update_include_prereleases": False}),
+            patch.object(app, "save_app_config", side_effect=OSError("disk full")),
+            patch.object(app, "reset_update_cache", side_effect=lambda: events.append("reset")),
+        ):
+            failed = app.app.test_client().post("/api/settings", json={"update_include_prereleases": True})
+        self.assertEqual(failed.status_code, 503)
+        self.assertEqual(events, [], "reset_update_cache must not run if saving config fails")
+
+        with (
+            patch.dict(app.app.config, TESTING=True),
+            patch.object(app, "load_app_config", return_value={"update_include_prereleases": False}),
+            patch.object(app, "save_app_config", side_effect=lambda _cfg: events.append("save")),
+            patch.object(app, "reset_update_cache", side_effect=lambda: events.append("reset")),
+        ):
+            ok = app.app.test_client().post("/api/settings", json={"update_include_prereleases": True})
+        self.assertEqual(ok.status_code, 200)
+        self.assertEqual(events, ["save", "reset"])
+
 
 if __name__ == "__main__":
     unittest.main()

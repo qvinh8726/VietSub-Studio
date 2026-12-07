@@ -39,9 +39,9 @@
     const activeStatuses = new Set(['queued', 'running']);
     const statuses = {queued: t('editor.dang_cho'), running: t('editor.dang_xu_ly'), success: t('editor.hoan_tat'), error: t('editor.loi'), cancelled: t('editor.da_huy')};
     const edgeVoices = [{id: 'vi-VN-HoaiMyNeural', name: t('editor.hoai_my_nu'), language: 'vi-VN', provider: 'edge_tts'},
-        {id: 'vi-VN-NamMinhNeural', name: 'Nam Minh · nam', language: 'vi-VN', provider: 'edge_tts'}];
+        {id: 'vi-VN-NamMinhNeural', name: t('editor.nam_minh_nam'), language: 'vi-VN', provider: 'edge_tts'}];
     const azureVoices = [{id: 'vi-VN-HoaiMyNeural', name: t('editor.hoai_my_nu'), language: 'vi-VN', provider: 'azure_speech'},
-        {id: 'vi-VN-NamMinhNeural', name: 'Nam Minh · nam', language: 'vi-VN', provider: 'azure_speech'}];
+        {id: 'vi-VN-NamMinhNeural', name: t('editor.nam_minh_nam'), language: 'vi-VN', provider: 'azure_speech'}];
     const records = new Map(), voiceCache = {edge_tts: edgeVoices, capcut_internal: [], elevenlabs: [], azure_speech: azureVoices};
     let initialized = false, pendingSnapshot = null, current = null, capabilities = null;
     let optionControls = [], controlByKey = {}, capabilitySequence = 0, voiceSequence = 0;
@@ -781,10 +781,15 @@
     // The SRT list only renders the rows near its viewport, so a file with thousands of cues opens, filters and
     // scrolls without building thousands of rows. Row offsets come from measured heights; a row that has not been
     // on screen yet is estimated from the last measured row of the same shape (with or without the original line).
-    const SRT_OVERSCAN_PX = 600, SRT_UNMEASURED_ROWS = 40;
+    const SRT_OVERSCAN_PX = 600, SRT_UNMEASURED_ROWS = 40, SRT_SEARCH_DEBOUNCE_MS = 140;
     const srtHeights = new WeakMap(), srtShapeHeights = new Map();
     let srtView = {record: null, positions: [], offsets: new Float64Array(1), gap: 0, start: 0, end: 0, rows: new Map()};
-    let srtFrame = 0, srtResizeObserver = null;
+    let srtFrame = 0, srtResizeObserver = null, srtSearchTimer = 0;
+    function clearSrtSearchTimer() {
+        if (!srtSearchTimer) return;
+        clearTimeout(srtSearchTimer);
+        srtSearchTimer = 0;
+    }
     function srtRowShape(cue) { return `${cue.raw_text ? 'raw' : 'plain'}:${cue.text.includes('\n') ? 2 : 1}`; }
     function srtRowHeight(cue) { return srtHeights.get(cue) ?? srtShapeHeights.get(srtRowShape(cue)) ?? (cue.raw_text ? 92 : 72); }
     function srtOffsets(positions, cues, gap) {
@@ -1071,6 +1076,7 @@
         const record = current;
         if (!record || !record.srtCues?.length || record.srtLocked || running(record)) return;
         const hadFilter = Boolean((record.srtSearch || '').trim());
+        clearSrtSearchTimer();
         if (hadFilter) {
             record.srtSearch = '';
             if ($('editor-srt-search')) $('editor-srt-search').value = '';
@@ -1460,27 +1466,33 @@
         }
         return true;
     }
+    function updateVoicesStatus(provider = current?.options.tts_provider || $('editor-tts-provider')?.value || defaults.tts_provider) {
+        const status = $('editor-voices-status');
+        if (!status) return;
+        const info = ttsProviderInfo(provider);
+        if (provider === 'edge_tts') status.textContent = t('editor.hai_giong_viet_co_san');
+        else if (provider === 'capcut_internal') status.textContent = t('editor.capcut_chi_nap_giong_khi');
+        else if (provider === 'elevenlabs') {
+            status.textContent = info?.configured
+                ? t('editor.elevenlabs_san_sang_nap_giong')
+                : t('editor.chua_cau_hinh_api_key_provider', {provider: info?.label || 'ElevenLabs'});
+        } else if (provider === 'azure_speech') {
+            status.textContent = info?.configured
+                ? t('editor.azure_san_sang_nap_giong')
+                : t('editor.chua_cau_hinh_api_key_provider', {provider: info?.label || 'Azure AI Speech'});
+        } else {
+            status.textContent = info?.requires_key && !info?.configured
+                ? t('editor.chua_cau_hinh_api_key_provider', {provider: info?.label || provider})
+                : t('editor.chi_ket_noi_dich_vu');
+        }
+    }
     function providerChanged(clearVoice = true) {
         voiceSequence++; current.voicesLoading = false;
         const provider = current.options.tts_provider;
         const info = ttsProviderInfo(provider);
         if (clearVoice) current.options.tts_voice = typeof info?.default_voice === 'string' ? info.default_voice : '';
         renderVoices();
-        if (provider === 'edge_tts') $('editor-voices-status').textContent = t('editor.hai_giong_viet_co_san');
-        else if (provider === 'capcut_internal') $('editor-voices-status').textContent = t('editor.capcut_chi_nap_giong_khi');
-        else if (provider === 'elevenlabs') {
-            $('editor-voices-status').textContent = info?.configured
-                ? t('editor.elevenlabs_san_sang_nap_giong')
-                : t('editor.chua_cau_hinh_api_key_provider', {provider: info?.label || 'ElevenLabs'});
-        } else if (provider === 'azure_speech') {
-            $('editor-voices-status').textContent = info?.configured
-                ? t('editor.azure_san_sang_nap_giong')
-                : t('editor.chua_cau_hinh_api_key_provider', {provider: info?.label || 'Azure AI Speech'});
-        } else {
-            $('editor-voices-status').textContent = info?.requires_key && !info?.configured
-                ? t('editor.chua_cau_hinh_api_key_provider', {provider: info?.label || provider})
-                : t('editor.chi_ket_noi_dich_vu');
-        }
+        updateVoicesStatus(provider);
     }
     function optionChanged(event) {
         if (!readOption(event.target)) return;
@@ -1556,7 +1568,7 @@
             if (current === record) refreshControls();
         }
     }
-    async function loadCapabilities() {
+    async function loadCapabilities({refreshVoicesStatus = false} = {}) {
         const sequence = ++capabilitySequence; $('editor-runtime-refresh').disabled = true;
         try {
             const data = await request('/api/editor/capabilities');
@@ -1578,6 +1590,7 @@
             }
             for (const option of $('editor-encoder').options) if (['libx264', 'h264_nvenc'].includes(option.value)) option.disabled = data.encoders[option.value] !== true;
             if (Array.isArray(data.tts_providers)) renderTtsProviders(data.tts_providers);
+            if (refreshVoicesStatus && !current?.voicesLoading) updateVoicesStatus();
             if (typeof CustomEvent === 'function' && typeof document.dispatchEvent === 'function') {
                 document.dispatchEvent(new CustomEvent('vietsub:editor-capabilities-updated', {detail: data}));
             }
@@ -1629,7 +1642,7 @@
             record.srtStaleAssets = {edited_video: Boolean(snapshot.srt_stale_assets.edited_video), tts_audio: Boolean(snapshot.srt_stale_assets.tts_audio)};
         }
         if (current !== record) {
-            endDrag(); stopPolling(); voiceSequence++; hookSequence++; current = record; renderedOutputKey = null;
+            clearSrtSearchTimer(); endDrag(); stopPolling(); voiceSequence++; hookSequence++; current = record; renderedOutputKey = null;
             if ($('editor-srt-search')) $('editor-srt-search').value = record.srtSearch || '';
             if ($('editor-srt-replace')) $('editor-srt-replace').value = '';
             if ($('editor-srt-status')) {
@@ -1983,11 +1996,36 @@
         $('editor-srt-shift-btn')?.addEventListener('click', shiftAllSrtCues);
         $('editor-srt-export-vtt-btn')?.addEventListener('click', () => exportSrt('vtt'));
         $('editor-srt-export-bilingual-btn')?.addEventListener('click', () => exportSrt('bilingual'));
-        $('editor-srt-search')?.addEventListener('input', event => {
-            if (!current) return;
-            current.srtSearch = event.target.value || '';
-            renderSrtList();
-        });
+        const srtSearch = $('editor-srt-search');
+        if (srtSearch) {
+            const applySrtSearch = () => {
+                clearSrtSearchTimer();
+                if (!current) return;
+                current.srtSearch = srtSearch.value || '';
+                renderSrtList();
+            };
+            srtSearch.addEventListener('input', () => {
+                if (!current) return;
+                current.srtSearch = srtSearch.value || '';
+                refreshSrtControls();
+                clearSrtSearchTimer();
+                const target = current;
+                srtSearchTimer = setTimeout(() => {
+                    srtSearchTimer = 0;
+                    if (current !== target) return;
+                    renderSrtList();
+                }, SRT_SEARCH_DEBOUNCE_MS);
+            });
+            srtSearch.addEventListener('keydown', event => {
+                if (event.key !== 'Enter' && event.key !== 'Escape') return;
+                if (event.key === 'Escape') {
+                    if (!srtSearch.value) return;
+                    srtSearch.value = '';
+                }
+                event.preventDefault?.();
+                applySrtSearch();
+            });
+        }
         document.addEventListener('vietsub:glossaries-updated', event => {
             if (event?.detail) populateEditorGlossaries(event.detail);
         });
@@ -1995,7 +2033,7 @@
             if (event?.detail) applyChannelPreset(event.detail);
         });
         document.addEventListener('vietsub:audio-settings-updated', () => {
-            loadCapabilities();
+            loadCapabilities({refreshVoicesStatus: true});
         });
         $('editor-suggest-hooks-btn')?.addEventListener('click', suggestHooks);
         $('editor-hooks-list')?.addEventListener('click', event => {
