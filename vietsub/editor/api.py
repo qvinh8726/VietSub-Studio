@@ -107,7 +107,8 @@ class EditorAPI:
     def _tts_providers(self, config):
         from vietsub.services.tts import settings as tts_settings
         saved = tts_settings.saved_keys(config)
-        return [{**describe(spec), "configured": not requires_key(spec) or spec.id in saved}
+        return [{**describe(spec), "configured": not requires_key(spec) or spec.id in saved,
+                 "default_voice": tts_settings.default_voice(config, spec.id)}
                 for spec in TTS_PROVIDERS.specs("tts")]
 
     def _signed(self, task):

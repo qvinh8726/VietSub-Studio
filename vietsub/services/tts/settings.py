@@ -16,12 +16,14 @@ KEYS_SETTING = "tts_api_keys_protected"
 PROVIDERS = (elevenlabs.PROVIDER, azure_speech.PROVIDER)
 ELEVENLABS_MODEL = "editor_tts_elevenlabs_model"
 ELEVENLABS_LANGUAGE = "editor_tts_elevenlabs_language"
+ELEVENLABS_VOICE_ID = "editor_tts_elevenlabs_voice_id"
 ELEVENLABS_WORKERS = "editor_tts_elevenlabs_workers"
 AZURE_REGION = "editor_tts_azure_region"
+AZURE_VOICE = "editor_tts_azure_voice"
 AZURE_WORKERS = "editor_tts_azure_workers"
 DEFAULT_ELEVENLABS_LANGUAGE = "vi"
-FIELDS = ("elevenlabs_api_key", "elevenlabs_model", "elevenlabs_language", "elevenlabs_workers",
-          "azure_speech_api_key", "azure_speech_region", "azure_speech_workers")
+FIELDS = ("elevenlabs_api_key", "elevenlabs_model", "elevenlabs_language", "elevenlabs_voice_id", "elevenlabs_workers",
+          "azure_speech_api_key", "azure_speech_region", "azure_speech_voice", "azure_speech_workers")
 _KEY = re.compile(r"^[\x21-\x7e]{16,256}\Z")
 _LABELS = {elevenlabs.PROVIDER: elevenlabs.LABEL, azure_speech.PROVIDER: azure_speech.LABEL}
 _WORKERS = {ELEVENLABS_WORKERS: (elevenlabs.DEFAULT_WORKERS, elevenlabs.MAX_WORKERS),
@@ -42,6 +44,25 @@ def _saved(config: Mapping[str, Any], key: str, validate: Callable[[object], str
         return default
 
 
+def validate_elevenlabs_voice_id(value: object) -> str:
+    if value in (None, ""):
+        return ""
+    text = value.strip() if isinstance(value, str) else value
+    if text == "":
+        return ""
+    return elevenlabs.validate_voice(text)
+
+
+def validate_azure_voice(value: object) -> str:
+    if value in (None, ""):
+        return ""
+    text = value.strip() if isinstance(value, str) else None
+    if text == "":
+        return ""
+    azure_speech.voice_locale(text)
+    return cast(str, text)
+
+
 def elevenlabs_model(config: Mapping[str, Any]) -> str:
     return _saved(config, ELEVENLABS_MODEL, elevenlabs.validate_model, elevenlabs.DEFAULT_MODEL)
 
@@ -52,8 +73,24 @@ def elevenlabs_language(config: Mapping[str, Any]) -> str:
     return _saved(config, ELEVENLABS_LANGUAGE, elevenlabs.validate_language, DEFAULT_ELEVENLABS_LANGUAGE)
 
 
+def elevenlabs_voice_id(config: Mapping[str, Any]) -> str:
+    return _saved(config, ELEVENLABS_VOICE_ID, validate_elevenlabs_voice_id, "")
+
+
 def azure_region(config: Mapping[str, Any]) -> str:
     return _saved(config, AZURE_REGION, azure_speech.validate_region, "")
+
+
+def azure_voice(config: Mapping[str, Any]) -> str:
+    return _saved(config, AZURE_VOICE, validate_azure_voice, "")
+
+
+def default_voice(config: Mapping[str, Any], provider: str) -> str:
+    if provider == elevenlabs.PROVIDER:
+        return elevenlabs_voice_id(config)
+    if provider == azure_speech.PROVIDER:
+        return azure_voice(config)
+    return ""
 
 
 def workers(config: Mapping[str, Any], key: str) -> int:
@@ -104,8 +141,12 @@ def apply_update(config: MutableMapping[str, Any], data: Mapping[str, object], *
         changes[ELEVENLABS_MODEL] = elevenlabs.validate_model(data["elevenlabs_model"])
     if "elevenlabs_language" in data:
         changes[ELEVENLABS_LANGUAGE] = elevenlabs.validate_language(data["elevenlabs_language"])
+    if "elevenlabs_voice_id" in data:
+        changes[ELEVENLABS_VOICE_ID] = validate_elevenlabs_voice_id(data["elevenlabs_voice_id"])
     if "azure_speech_region" in data:
         changes[AZURE_REGION] = azure_speech.validate_region(data["azure_speech_region"])
+    if "azure_speech_voice" in data:
+        changes[AZURE_VOICE] = validate_azure_voice(data["azure_speech_voice"])
     for field, key in (("elevenlabs_workers", ELEVENLABS_WORKERS), ("azure_speech_workers", AZURE_WORKERS)):
         if field in data:
             changes[key] = _workers_update(data[field], key)
@@ -118,7 +159,9 @@ def view(config: Mapping[str, Any]) -> dict[str, Any]:
     return {
         elevenlabs.PROVIDER: {"api_key_set": elevenlabs.PROVIDER in keys, "model": elevenlabs_model(config),
                               "models": list(elevenlabs.MODELS), "language": elevenlabs_language(config),
+                              "voice_id": elevenlabs_voice_id(config),
                               "workers": workers(config, ELEVENLABS_WORKERS), "max_workers": elevenlabs.MAX_WORKERS},
         azure_speech.PROVIDER: {"api_key_set": azure_speech.PROVIDER in keys, "region": azure_region(config),
+                                "voice": azure_voice(config),
                                 "workers": workers(config, AZURE_WORKERS), "max_workers": azure_speech.MAX_WORKERS},
     }

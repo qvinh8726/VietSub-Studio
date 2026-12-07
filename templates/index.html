@@ -326,10 +326,12 @@
 <label class="editor-check editor-wide" data-i18n="editor.tach_vocal_giu_nhac_nen"><input id="editor-isolate-vocals" role="switch" type="checkbox"/> Tách vocal, giữ nhạc nền</label><label class="editor-check editor-wide" data-i18n="editor.tu_ha_nhac_nen_khi"><input id="editor-ducking-enabled" data-editor-option="ducking_enabled" role="switch" type="checkbox" checked/> Tự hạ nhạc nền khi có lời đọc</label><label for="editor-bgm-volume" data-i18n="editor.am_luong_nen_0_2">Âm lượng nền (0–2)<input class="number-input" data-editor-option="bgm_volume" id="editor-bgm-volume" max="2" min="0" step="0.05" type="number" value="0.35"/></label>
 <label for="editor-audio-format" data-i18n="editor.dinh_dang_tach_audio">Định dạng tách audio<select class="select-input" data-editor-option="audio_format" id="editor-audio-format"><option value="wav">WAV</option><option value="mp3">MP3</option></select></label>
 <div class="editor-field-action"><button class="btn-secondary" disabled id="editor-extract-btn" type="button" data-i18n="editor.tach_audio">Tách audio</button></div>
+<div class="editor-inline-actions editor-wide"><button class="btn-secondary" disabled id="editor-asr-btn" type="button" data-i18n="editor.boc_bang_asr_srt">Bóc băng giọng nói (ASR → SRT)</button><span class="field-help" id="editor-asr-help" data-i18n="editor.tao_file_srt_moi_tu">Tạo file SRT mới cạnh video từ giọng nói bằng faster-whisper (cấu hình trong Thiết lập).</span></div>
 <label class="editor-check editor-wide" data-i18n="editor.dung_tts_doc_phu_de"><input data-editor-option="tts_enabled" id="editor-tts-enabled" type="checkbox"/> Dùng TTS đọc phụ đề khi render</label>
-<label for="editor-tts-provider" data-i18n="editor.nha_cung_cap_giong">Nhà cung cấp giọng<select aria-describedby="editor-capcut-voice-help" class="select-input" data-editor-option="tts_provider" id="editor-tts-provider"><option value="capcut_internal">CapCut</option><option value="edge_tts" data-i18n="editor.edge_tts_tuy_chon">Edge TTS (tuỳ chọn)</option></select></label><p hidden class="editor-sr-only capcut-voice-tip" id="editor-capcut-voice-help" role="note" title="Giọng CapCut cần kết nối dịch vụ; danh sách có thể thay đổi." data-i18n="editor.giong_capcut_can_ket_noi" data-i18n-attr="title:editor.giong_capcut_can_ket_noi_2">Giọng CapCut cần kết nối dịch vụ. Bấm “Nạp danh sách giọng” để chọn giọng hiện có.</p>
+<label for="editor-tts-provider" data-i18n="editor.nha_cung_cap_giong">Nhà cung cấp giọng<select aria-describedby="editor-capcut-voice-help" class="select-input" data-editor-option="tts_provider" id="editor-tts-provider"><option value="capcut_internal">CapCut</option><option value="edge_tts" data-i18n="editor.edge_tts_tuy_chon">Edge TTS (tuỳ chọn)</option><option value="elevenlabs">ElevenLabs</option><option value="azure_speech">Azure AI Speech</option></select></label><p hidden class="editor-sr-only capcut-voice-tip" id="editor-capcut-voice-help" role="note" title="Giọng CapCut cần kết nối dịch vụ; danh sách có thể thay đổi." data-i18n="editor.giong_capcut_can_ket_noi" data-i18n-attr="title:editor.giong_capcut_can_ket_noi_2">Giọng CapCut cần kết nối dịch vụ. Bấm “Nạp danh sách giọng” để chọn giọng hiện có.</p>
 <label for="editor-tts-language" data-i18n="editor.ngon_ngu_giong">Ngôn ngữ giọng<select class="select-input" id="editor-tts-language"><option value="vi" data-i18n="editor.tieng_viet">Tiếng Việt</option><option value="en">English</option><option value="zh">中文</option><option value="ja">日本語</option><option value="*" data-i18n="editor.tat_ca_ngon_ngu">Tất cả ngôn ngữ</option></select></label>
 <label for="editor-tts-voice" data-i18n="editor.giong_doc">Giọng đọc <span tabindex="0" role="note" aria-label="Giọng CapCut dùng dịch vụ nội bộ; khả dụng tùy tài khoản và kết nối." title="Giọng CapCut dùng dịch vụ nội bộ; khả dụng tùy tài khoản và kết nối." data-i18n-attr="title:editor.giong_capcut_dung_dich_vu;aria-label:editor.giong_capcut_dung_dich_vu">ⓘ</span><select class="select-input" data-editor-option="tts_voice" id="editor-tts-voice"><option value="" data-i18n="editor.bam_nap_danh_sach_giong">Bấm nạp danh sách giọng</option></select></label>
+<label class="editor-wide" for="editor-tts-voice-id" hidden id="editor-tts-voice-id-wrap" data-i18n="editor.voice_id_elevenlabs">Voice ID ElevenLabs (nhập trực tiếp hoặc nạp giọng)<input class="text-input" id="editor-tts-voice-id" maxlength="64" placeholder="Ví dụ: JBFqnCBsd6RMkjVDRZzb" spellcheck="false" autocomplete="off" data-i18n-attr="placeholder:editor.vi_du_voice_id"/></label>
 <div class="editor-inline-actions editor-wide"><button class="btn-ghost" disabled id="editor-load-voices-btn" type="button" data-i18n="editor.nap_danh_sach_giong">Nạp danh sách giọng</button><span aria-live="polite" class="field-help" id="editor-voices-status" role="status" data-i18n="editor.chi_ket_noi_dich_vu">Chỉ kết nối dịch vụ khi bạn bấm nạp hoặc tạo giọng.</span></div>
 <label for="editor-tts-speed" data-i18n="editor.toc_do_giong_doc_phu">Tốc độ giọng đọc phụ đề (0.5–2×)<input class="number-input" data-editor-option="tts_speed" id="editor-tts-speed" max="2" min="0.5" step="0.05" type="number" value="1"/></label>
 <label for="editor-tts-pitch" data-i18n="editor.tinh_chinh_cao_do_giong">Tinh chỉnh cao độ giọng đọc (−12–12)<input class="number-input" data-editor-option="tts_pitch" id="editor-tts-pitch" aria-describedby="editor-pitch-help" max="12" min="-12" step="1" type="number" value="0"/></label>
@@ -546,6 +548,199 @@
                             <input id="setting-generate-publish-metadata" type="checkbox" aria-describedby="publish-metadata-help">
                             <span><strong data-i18n="settings.tao_metadata_dang_video">Tạo metadata đăng video</strong><small id="publish-metadata-help" data-i18n="settings.mac_dinh_tat_tao_them">Mặc định tắt. Tạo thêm nội dung đăng video sau khi dịch thành công; có thể mất thêm thời gian dịch.</small></span>
                         </label>
+                    </div>
+                    <div id="audio-asr-settings" class="setting-field provider-settings">
+                        <div class="source-settings-head">
+                            <span class="setting-group-label" data-i18n="settings.nguon_phu_de_va_asr">Nguồn phụ đề &amp; Nhận dạng giọng nói (ASR)</span>
+                            <span id="setting-asr-status-pill" class="session-pill" data-i18n="settings.chua_kiem_tra">Chưa kiểm tra</span>
+                        </div>
+                        <div class="setting-field">
+                            <label for="setting-subtitle-source" data-i18n="settings.nguon_phu_de_job_vietsub">Nguồn phụ đề cho job VietSub</label>
+                            <select id="setting-subtitle-source" class="select-input">
+                                <option value="ocr" data-i18n="settings.nguon_ocr_videocr">OCR (VideOCR — đọc chữ trên khung hình)</option>
+                                <option value="asr" data-i18n="settings.nguon_asr_faster_whisper">ASR (faster-whisper — nhận dạng giọng nói)</option>
+                            </select>
+                            <small data-i18n="settings.nguon_phu_de_huong_dan">OCR đọc chữ phụ đề trên khung hình; ASR bóc băng trực tiếp từ giọng nói trên máy và có thể chạy riêng trong Auto Edit.</small>
+                        </div>
+                        <div class="audio-runtime-head">
+                            <small id="setting-asr-status-detail" role="status" aria-live="polite" data-i18n="settings.asr_trang_thai_mac_dinh">Bấm kiểm tra để xem runtime có sẵn faster-whisper hay chưa.</small>
+                            <button id="check-asr-status-btn" class="btn-ghost" type="button" data-i18n="settings.kiem_tra_runtime_asr">Kiểm tra runtime ASR</button>
+                        </div>
+                        <div class="audio-command-row">
+                            <input id="setting-asr-install-cmd" class="text-input readonly" readonly value="python -m pip install faster-whisper" aria-label="Lệnh cài faster-whisper để tự chạy" data-i18n-attr="aria-label:settings.lenh_cai_faster_whisper">
+                            <button id="copy-asr-install-btn" class="btn-ghost" type="button" data-i18n="settings.sao_chep">Sao chép</button>
+                        </div>
+                        <div class="audio-fields-grid">
+                            <div class="setting-field">
+                                <label for="setting-asr-model" data-i18n="settings.model_whisper">Model Whisper</label>
+                                <input id="setting-asr-model" class="text-input" list="setting-asr-model-list" value="small" spellcheck="false" autocomplete="off">
+                                <datalist id="setting-asr-model-list">
+                                    <option value="tiny"></option>
+                                    <option value="base"></option>
+                                    <option value="small"></option>
+                                    <option value="medium"></option>
+                                    <option value="large-v3"></option>
+                                    <option value="large-v3-turbo"></option>
+                                    <option value="distil-large-v3"></option>
+                                </datalist>
+                            </div>
+                            <div class="setting-field">
+                                <label for="setting-asr-language" data-i18n="settings.ngon_ngu_asr">Ngôn ngữ nhận dạng</label>
+                                <select id="setting-asr-language" class="select-input">
+                                    <option value="" data-i18n="settings.tu_nhan_ngon_ngu">Tự nhận (hoặc theo ngôn ngữ gốc)</option>
+                                    <option value="zh" data-i18n="vietsub.tieng_trung">Tiếng Trung</option>
+                                    <option value="vi" data-i18n="vietsub.tieng_viet">Tiếng Việt</option>
+                                    <option value="en" data-i18n="vietsub.tieng_anh">Tiếng Anh</option>
+                                    <option value="ja" data-i18n="vietsub.tieng_nhat">Tiếng Nhật</option>
+                                    <option value="ko" data-i18n="vietsub.tieng_han">Tiếng Hàn</option>
+                                </select>
+                            </div>
+                            <div class="setting-field">
+                                <label for="setting-asr-device" data-i18n="settings.thiet_bi_chay_asr">Thiết bị chạy</label>
+                                <select id="setting-asr-device" class="select-input">
+                                    <option value="auto" data-i18n="settings.tu_dong">Tự động</option>
+                                    <option value="cpu">CPU</option>
+                                    <option value="cuda">CUDA (GPU)</option>
+                                </select>
+                            </div>
+                            <div class="setting-field">
+                                <label for="setting-asr-compute-type" data-i18n="settings.kieu_tinh_toan_asr">Kiểu tính toán</label>
+                                <select id="setting-asr-compute-type" class="select-input">
+                                    <option value="auto" data-i18n="settings.tu_dong">Tự động</option>
+                                    <option value="default" data-i18n="settings.mac_dinh">Mặc định</option>
+                                    <option value="int8">int8</option>
+                                    <option value="int8_float16">int8_float16</option>
+                                    <option value="int8_float32">int8_float32</option>
+                                    <option value="float16">float16</option>
+                                    <option value="float32">float32</option>
+                                </select>
+                            </div>
+                        </div>
+                        <label class="toggle-setting" for="setting-asr-vad-filter">
+                            <input id="setting-asr-vad-filter" type="checkbox" checked>
+                            <span><strong data-i18n="settings.loc_khoang_lang_vad">Lọc khoảng lặng (VAD)</strong><small data-i18n="settings.loc_khoang_lang_vad_mo_ta">Giảm nhận dạng nhầm tiếng nhạc nền hoặc đoạn không có lời thoại.</small></span>
+                        </label>
+                        <label class="toggle-setting" for="setting-asr-local-only">
+                            <input id="setting-asr-local-only" type="checkbox">
+                            <span><strong data-i18n="settings.chi_dung_model_cuc_bo">Chỉ dùng model đã có trên máy</strong><small data-i18n="settings.chi_dung_model_cuc_bo_mo_ta">Không tự tải model từ mạng khi chạy ASR; hữu ích khi dùng ngoại tuyến.</small></span>
+                        </label>
+                    </div>
+                    <div id="audio-tts-settings" class="setting-field provider-settings">
+                        <div class="source-settings-head">
+                            <span class="setting-group-label" data-i18n="settings.nha_cung_cap_tts_chinh">Nhà cung cấp TTS chính thức</span>
+                            <span id="setting-tts-provider-status" class="session-pill" data-i18n="settings.chua_cau_hinh">Chưa cấu hình</span>
+                        </div>
+                        <div id="setting-tts-providers-summary" class="audio-provider-chips" aria-live="polite"></div>
+                        <div class="setting-field">
+                            <label for="setting-tts-provider" data-i18n="settings.chon_nha_cung_cap_tts">Nhà cung cấp TTS cần cấu hình</label>
+                            <select id="setting-tts-provider" class="select-input">
+                                <option value="elevenlabs">ElevenLabs</option>
+                                <option value="azure_speech">Azure AI Speech</option>
+                            </select>
+                        </div>
+                        <div id="elevenlabs-tts-settings" class="audio-subpanel">
+                            <div class="setting-field">
+                                <div class="audio-secret-row">
+                                    <span class="audio-secret-label">API key</span>
+                                    <span id="elevenlabs-key-status" class="session-pill warn" data-i18n="settings.chua_cau_hinh">Chưa cấu hình</span>
+                                    <div class="audio-secret-actions">
+                                        <button id="elevenlabs-key-edit-btn" class="btn-secondary" type="button" data-i18n="settings.nhap_api_key_moi">Nhập API key</button>
+                                        <button id="elevenlabs-key-clear-btn" class="btn-ghost" type="button" disabled data-i18n="settings.xoa_key">Xoá key</button>
+                                    </div>
+                                </div>
+                                <div id="elevenlabs-key-editor" class="audio-secret-editor" hidden>
+                                    <input id="setting-elevenlabs-api-key" class="text-input" type="password" autocomplete="off" spellcheck="false" placeholder="Dán API key ElevenLabs mới…" aria-label="Dán API key ElevenLabs mới…" data-i18n-attr="placeholder:settings.dan_api_key_elevenlabs;aria-label:settings.dan_api_key_elevenlabs">
+                                    <button id="elevenlabs-key-save-btn" class="btn-secondary" type="button" data-i18n="settings.luu_key">Lưu key</button>
+                                    <button id="elevenlabs-key-cancel-btn" class="btn-ghost" type="button" data-i18n="settings.huy">Huỷ</button>
+                                </div>
+                                <small id="elevenlabs-key-help" data-i18n="settings.api_key_tts_bao_mat">API key được mã hoá bằng DPAPI trên Windows và không bao giờ hiển thị lại dạng plain text.</small>
+                            </div>
+                            <div class="setting-field">
+                                <label for="setting-elevenlabs-model" data-i18n="settings.model_elevenlabs">Model ElevenLabs</label>
+                                <input id="setting-elevenlabs-model" class="text-input" list="setting-elevenlabs-model-list" value="eleven_flash_v2_5" spellcheck="false" autocomplete="off">
+                                <datalist id="setting-elevenlabs-model-list">
+                                    <option value="eleven_flash_v2_5"></option>
+                                    <option value="eleven_turbo_v2_5"></option>
+                                    <option value="eleven_multilingual_v2"></option>
+                                    <option value="eleven_v3"></option>
+                                </datalist>
+                                <small data-i18n="settings.model_elevenlabs_huong_dan">Mặc định eleven_flash_v2_5 (đọc tốt tiếng Việt, tiết kiệm credit); có thể chọn hoặc nhập mã model khác.</small>
+                            </div>
+                            <div class="setting-field">
+                                <label for="setting-elevenlabs-voice-id" data-i18n="settings.voice_id_elevenlabs">Voice ID mặc định</label>
+                                <div class="api-key-row">
+                                    <input id="setting-elevenlabs-voice-id" class="text-input" maxlength="64" spellcheck="false" autocomplete="off" placeholder="Ví dụ: JBFqnCBsd6RMkjVDRZzb" data-i18n-attr="placeholder:settings.vi_du_voice_id_elevenlabs">
+                                    <button id="elevenlabs-load-voices-btn" class="btn-ghost" type="button" data-i18n="settings.nap_giong">Nạp giọng</button>
+                                </div>
+                                <select id="setting-elevenlabs-voice-select" class="select-input audio-voice-select" hidden aria-label="Chọn giọng ElevenLabs đã nạp" data-i18n-attr="aria-label:settings.chon_giong_elevenlabs_da_nap"></select>
+                                <small id="elevenlabs-voice-help" role="status" aria-live="polite" data-i18n="settings.voice_id_elevenlabs_huong_dan">Nhập trực tiếp voice_id hoặc bấm Nạp giọng sau khi đã cấu hình API key.</small>
+                            </div>
+                            <div class="audio-fields-grid">
+                                <div class="setting-field">
+                                    <label for="setting-elevenlabs-language" data-i18n="settings.ngon_ngu_doc_tts">Ngôn ngữ đọc</label>
+                                    <select id="setting-elevenlabs-language" class="select-input">
+                                        <option value="vi" data-i18n="vietsub.tieng_viet">Tiếng Việt</option>
+                                        <option value="" data-i18n="settings.tu_dong">Tự động</option>
+                                        <option value="en" data-i18n="vietsub.tieng_anh">Tiếng Anh</option>
+                                        <option value="zh" data-i18n="vietsub.tieng_trung">Tiếng Trung</option>
+                                        <option value="ja" data-i18n="vietsub.tieng_nhat">Tiếng Nhật</option>
+                                        <option value="ko" data-i18n="vietsub.tieng_han">Tiếng Hàn</option>
+                                    </select>
+                                </div>
+                                <div class="setting-field">
+                                    <label for="setting-elevenlabs-workers" data-i18n="settings.so_luong_song_song">Số luồng song song</label>
+                                    <input id="setting-elevenlabs-workers" class="number-input" type="number" min="1" max="10" step="1" value="2">
+                                </div>
+                            </div>
+                        </div>
+                        <div id="azure-tts-settings" class="audio-subpanel" hidden>
+                            <div class="setting-field">
+                                <div class="audio-secret-row">
+                                    <span class="audio-secret-label">API key</span>
+                                    <span id="azure-key-status" class="session-pill warn" data-i18n="settings.chua_cau_hinh">Chưa cấu hình</span>
+                                    <div class="audio-secret-actions">
+                                        <button id="azure-key-edit-btn" class="btn-secondary" type="button" data-i18n="settings.nhap_api_key_moi">Nhập API key</button>
+                                        <button id="azure-key-clear-btn" class="btn-ghost" type="button" disabled data-i18n="settings.xoa_key">Xoá key</button>
+                                    </div>
+                                </div>
+                                <div id="azure-key-editor" class="audio-secret-editor" hidden>
+                                    <input id="setting-azure-api-key" class="text-input" type="password" autocomplete="off" spellcheck="false" placeholder="Dán Key 1 của Azure AI Speech mới…" aria-label="Dán Key 1 của Azure AI Speech mới…" data-i18n-attr="placeholder:settings.dan_api_key_azure;aria-label:settings.dan_api_key_azure">
+                                    <button id="azure-key-save-btn" class="btn-secondary" type="button" data-i18n="settings.luu_key">Lưu key</button>
+                                    <button id="azure-key-cancel-btn" class="btn-ghost" type="button" data-i18n="settings.huy">Huỷ</button>
+                                </div>
+                                <small id="azure-key-help" data-i18n="settings.api_key_tts_bao_mat">API key được mã hoá bằng DPAPI trên Windows và không bao giờ hiển thị lại dạng plain text.</small>
+                            </div>
+                            <div class="audio-fields-grid">
+                                <div class="setting-field">
+                                    <label for="setting-azure-region" data-i18n="settings.region_azure_speech">Region Azure AI Speech</label>
+                                    <input id="setting-azure-region" class="text-input" list="setting-azure-region-list" maxlength="40" spellcheck="false" autocomplete="off" placeholder="Ví dụ: southeastasia, eastus" data-i18n-attr="placeholder:settings.vi_du_region_azure">
+                                    <datalist id="setting-azure-region-list">
+                                        <option value="southeastasia"></option>
+                                        <option value="eastasia"></option>
+                                        <option value="eastus"></option>
+                                        <option value="westus2"></option>
+                                        <option value="westeurope"></option>
+                                        <option value="japaneast"></option>
+                                    </datalist>
+                                </div>
+                                <div class="setting-field">
+                                    <label for="setting-azure-workers" data-i18n="settings.so_luong_song_song">Số luồng song song</label>
+                                    <input id="setting-azure-workers" class="number-input" type="number" min="1" max="10" step="1" value="4">
+                                </div>
+                            </div>
+                            <div class="setting-field">
+                                <label for="setting-azure-voice" data-i18n="settings.giong_doc_azure_mac_dinh">Giọng đọc Azure mặc định</label>
+                                <div class="api-key-row">
+                                    <select id="setting-azure-voice" class="select-input">
+                                        <option value="" data-i18n="settings.chua_chon_giong_mac_dinh">Chưa chọn giọng mặc định</option>
+                                        <option value="vi-VN-HoaiMyNeural" data-i18n="settings.giong_hoai_my_azure">Hoài My · nữ (vi-VN-HoaiMyNeural)</option>
+                                        <option value="vi-VN-NamMinhNeural">Nam Minh · nam (vi-VN-NamMinhNeural)</option>
+                                    </select>
+                                    <button id="azure-load-voices-btn" class="btn-ghost" type="button" data-i18n="settings.nap_giong">Nạp giọng</button>
+                                </div>
+                                <small id="azure-voice-help" role="status" aria-live="polite" data-i18n="settings.giong_azure_huong_dan">Dùng chung tên giọng neural với Edge TTS; bấm Nạp giọng sau khi lưu key và region để lấy đầy đủ danh sách.</small>
+                            </div>
+                        </div>
                     </div>
                     <div class="setting-field">
                         <label for="setting-ocr-speed" data-i18n="settings.toc_do_ocr">Tốc độ OCR</label>

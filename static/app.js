@@ -78,6 +78,17 @@
         let presetUploaderProfiles = [];
         let presetUploaderProfilesLoaded = false;
         let presetUploaderProfilesFailed = false;
+        let audioSettingsState = {
+            asr: {subtitle_source: 'ocr', asr_model: 'small', asr_language: '', asr_device: 'auto', asr_compute_type: 'auto', asr_vad_filter: true, asr_local_files_only: false, models: [], install_command: 'python -m pip install faster-whisper'},
+            tts: {
+                elevenlabs: {api_key_set: false, model: 'eleven_flash_v2_5', models: ['eleven_flash_v2_5', 'eleven_turbo_v2_5', 'eleven_multilingual_v2', 'eleven_v3'], language: 'vi', voice_id: '', workers: 2, max_workers: 10},
+                azure_speech: {api_key_set: false, region: '', voice: '', workers: 4, max_workers: 10},
+                providers: [],
+            },
+        };
+        let capabilityTtsProviders = [];
+        let audioSettingsSequence = 0;
+        let asrStatusSequence = 0;
         let connectionOk = true;
         let cancellingJobId = '';
         let translationProviderName = 'Gemini';
@@ -2427,10 +2438,369 @@
             } catch (_) { field.hidden = true; }
         }
 
+        function ensureSelectOption(select, value, label = value) {
+            if (!select || value === undefined || value === null) return;
+            const target = String(value);
+            const existing = [...(select.options || []), ...(select.children || [])];
+            if (existing.some(opt => opt && opt.value === target)) return;
+            const option = document.createElement('option');
+            option.value = target;
+            option.textContent = label || target;
+            select.appendChild(option);
+        }
+
+        function syncDatalist(id, values) {
+            const list = byId(id);
+            if (!list || !Array.isArray(values) || !values.length) return;
+            const nodes = values.filter(v => typeof v === 'string' && v.trim()).map(v => {
+                const opt = document.createElement('option');
+                opt.value = v;
+                return opt;
+            });
+            if (nodes.length) list.replaceChildren(...nodes);
+        }
+
+        function effectiveTtsProviders() {
+            const tts = audioSettingsState.tts || {};
+            const base = capabilityTtsProviders.length
+                ? capabilityTtsProviders
+                : (Array.isArray(tts.providers) ? tts.providers : []);
+            return base.map(item => {
+                const name = item.name;
+                const state = name === 'elevenlabs' ? tts.elevenlabs : name === 'azure_speech' ? tts.azure_speech : null;
+                const configured = typeof item.configured === 'boolean'
+                    ? (state ? Boolean(state.api_key_set) : item.configured)
+                    : (item.requires_key ? Boolean(state?.api_key_set) : true);
+                return {...item, configured};
+            });
+        }
+
+        function providerDisplayLabel(name) {
+            const found = effectiveTtsProviders().find(item => item.name === name);
+            if (found?.label) return found.label;
+            return name === 'elevenlabs' ? 'ElevenLabs' : name === 'azure_speech' ? 'Azure AI Speech' : name;
+        }
+
+        function renderTtsProviderSummary() {
+            const providers = effectiveTtsProviders();
+            const summary = byId('setting-tts-providers-summary');
+            const tts = audioSettingsState.tts || {};
+            if (summary) {
+                const chips = providers.map(item => {
+                    const chip = document.createElement('span');
+                    let cls = 'audio-provider-chip';
+                    let text = item.label || item.name;
+                    if (item.official) {
+                        const missingRegion = item.name === 'azure_speech' && item.configured && !(tts.azure_speech?.region || '').trim();
+                        cls += item.configured && !missingRegion ? ' ok' : ' warn';
+                        const detail = missingRegion
+                            ? t('app.thieu_region_azure')
+                            : item.configured ? t('app.da_co_key') : t('app.thieu_key');
+                        text = `${t('app.provider_chinh_thuc', {label: item.label || item.name})} (${detail})`;
+                    } else {
+                        text = t('app.provider_tuy_chon', {label: item.label || item.name});
+                    }
+                    chip.className = cls;
+                    chip.textContent = text;
+                    return chip;
+                });
+                summary.replaceChildren(...chips);
+            }
+            const select = byId('setting-tts-provider');
+            if (select) {
+                const official = providers.filter(item => item.official);
+                if (official.length) {
+                    const previous = select.value || 'elevenlabs';
+                    const nodes = official.map(item => {
+                        const opt = document.createElement('option');
+                        opt.value = item.name;
+                        opt.textContent = item.label || item.name;
+                        return opt;
+                    });
+                    select.replaceChildren(...nodes);
+                    select.value = official.some(item => item.name === previous) ? previous : official[0].name;
+                }
+            }
+        }
+
+        function updateTtsKeyUI(prefix, keySet) {
+            const pill = byId(`${prefix}-key-status`);
+            const editBtn = byId(`${prefix}-key-edit-btn`);
+            const clearBtn = byId(`${prefix}-key-clear-btn`);
+            const help = byId(`${prefix}-key-help`);
+            const input = byId(`setting-${prefix}-api-key`);
+            if (pill) {
+                pill.textContent = keySet ? t('app.da_cau_hinh') : t('app.chua_cau_hinh');
+                pill.className = `session-pill ${keySet ? 'ok' : 'warn'}`;
+            }
+            if (editBtn) editBtn.textContent = keySet ? t('app.cap_nhat_api_key') : t('app.nhap_api_key_moi');
+            if (clearBtn) clearBtn.disabled = !keySet;
+            if (help) help.textContent = keySet ? t('app.tts_key_da_cau_hinh_mo_ta') : t('app.tts_key_chua_cau_hinh_mo_ta');
+            if (input) input.value = '';
+        }
+
+        function updateOfficialTtsProviderUI() {
+            const select = byId('setting-tts-provider');
+            const selected = select?.value || 'elevenlabs';
+            const elPanel = byId('elevenlabs-tts-settings');
+            const azPanel = byId('azure-tts-settings');
+            if (elPanel) elPanel.hidden = selected !== 'elevenlabs';
+            if (azPanel) azPanel.hidden = selected !== 'azure_speech';
+            const tts = audioSettingsState.tts || {};
+            const elSet = Boolean(tts.elevenlabs?.api_key_set);
+            const azSet = Boolean(tts.azure_speech?.api_key_set);
+            const azRegion = String(tts.azure_speech?.region || '').trim();
+            updateTtsKeyUI('elevenlabs', elSet);
+            updateTtsKeyUI('azure', azSet);
+            const headerPill = byId('setting-tts-provider-status');
+            if (headerPill) {
+                if (selected === 'azure_speech') {
+                    const ready = azSet && Boolean(azRegion);
+                    headerPill.textContent = ready ? t('app.da_cau_hinh') : (azSet ? t('app.thieu_region_azure') : t('app.chua_cau_hinh'));
+                    headerPill.className = `session-pill ${ready ? 'ok' : 'warn'}`;
+                } else {
+                    headerPill.textContent = elSet ? t('app.da_cau_hinh') : t('app.chua_cau_hinh');
+                    headerPill.className = `session-pill ${elSet ? 'ok' : 'warn'}`;
+                }
+            }
+        }
+
+        function toggleTtsKeyEditor(provider, open) {
+            const prefix = provider === 'azure_speech' ? 'azure' : 'elevenlabs';
+            const editor = byId(`${prefix}-key-editor`);
+            const input = byId(`setting-${prefix}-api-key`);
+            if (input) input.value = '';
+            if (editor) editor.hidden = !open;
+            if (open && input) input.focus();
+        }
+
+        function applyAudioSettingsView(data) {
+            if (!data || typeof data !== 'object') return;
+            if (data.asr && typeof data.asr === 'object') {
+                audioSettingsState.asr = {...audioSettingsState.asr, ...data.asr};
+            }
+            if (data.tts && typeof data.tts === 'object') {
+                audioSettingsState.tts = {
+                    ...audioSettingsState.tts,
+                    ...data.tts,
+                    elevenlabs: {...audioSettingsState.tts.elevenlabs, ...(data.tts.elevenlabs || {})},
+                    azure_speech: {...audioSettingsState.tts.azure_speech, ...(data.tts.azure_speech || {})},
+                    providers: Array.isArray(data.tts.providers) ? data.tts.providers : audioSettingsState.tts.providers,
+                };
+            }
+            const asr = audioSettingsState.asr;
+            const el = audioSettingsState.tts.elevenlabs;
+            const az = audioSettingsState.tts.azure_speech;
+            if (byId('setting-subtitle-source')) byId('setting-subtitle-source').value = asr.subtitle_source || 'ocr';
+            if (byId('setting-asr-model')) byId('setting-asr-model').value = asr.asr_model || 'small';
+            syncDatalist('setting-asr-model-list', asr.models);
+            if (byId('setting-asr-language')) {
+                if (asr.asr_language) ensureSelectOption(byId('setting-asr-language'), asr.asr_language);
+                byId('setting-asr-language').value = asr.asr_language || '';
+            }
+            if (byId('setting-asr-device')) byId('setting-asr-device').value = asr.asr_device || 'auto';
+            if (byId('setting-asr-compute-type')) byId('setting-asr-compute-type').value = asr.asr_compute_type || 'auto';
+            if (byId('setting-asr-vad-filter')) byId('setting-asr-vad-filter').checked = asr.asr_vad_filter !== false;
+            if (byId('setting-asr-local-only')) byId('setting-asr-local-only').checked = asr.asr_local_files_only === true;
+            if (byId('setting-asr-install-cmd') && asr.install_command) byId('setting-asr-install-cmd').value = asr.install_command;
+
+            if (byId('setting-elevenlabs-model')) byId('setting-elevenlabs-model').value = el.model || 'eleven_flash_v2_5';
+            syncDatalist('setting-elevenlabs-model-list', el.models);
+            if (byId('setting-elevenlabs-voice-id')) byId('setting-elevenlabs-voice-id').value = el.voice_id || '';
+            if (byId('setting-elevenlabs-language')) {
+                if (el.language) ensureSelectOption(byId('setting-elevenlabs-language'), el.language);
+                byId('setting-elevenlabs-language').value = el.language ?? 'vi';
+            }
+            if (byId('setting-elevenlabs-workers')) {
+                byId('setting-elevenlabs-workers').value = String(el.workers || 2);
+                if (el.max_workers) byId('setting-elevenlabs-workers').max = String(el.max_workers);
+            }
+            if (byId('setting-azure-region')) byId('setting-azure-region').value = az.region || '';
+            if (byId('setting-azure-voice')) {
+                if (az.voice) ensureSelectOption(byId('setting-azure-voice'), az.voice);
+                byId('setting-azure-voice').value = az.voice || '';
+            }
+            if (byId('setting-azure-workers')) {
+                byId('setting-azure-workers').value = String(az.workers || 4);
+                if (az.max_workers) byId('setting-azure-workers').max = String(az.max_workers);
+            }
+            renderTtsProviderSummary();
+            updateOfficialTtsProviderUI();
+        }
+
+        async function loadAudioSettings({withCapabilities = false} = {}) {
+            const sequence = ++audioSettingsSequence;
+            try {
+                const data = await fetchJson('/api/audio/settings');
+                if (sequence !== audioSettingsSequence) return;
+                if (data && (data.asr || data.tts)) applyAudioSettingsView(data);
+            } catch (_) { /* Non-fatal during boot or mocked unit tests. */ }
+            if (withCapabilities && !capabilityTtsProviders.length) {
+                try {
+                    const caps = await fetchJson('/api/editor/capabilities');
+                    if (Array.isArray(caps?.tts_providers)) {
+                        capabilityTtsProviders = caps.tts_providers;
+                        renderTtsProviderSummary();
+                        updateOfficialTtsProviderUI();
+                    }
+                } catch (_) { /* Non-fatal if editor capabilities are unavailable. */ }
+            }
+        }
+
+        async function saveAudioSettings(patch, options = {}) {
+            try {
+                const saved = await fetchJson('/api/audio/settings', {
+                    method: 'POST',
+                    body: JSON.stringify(patch),
+                });
+                if (saved && (saved.asr || saved.tts)) applyAudioSettingsView(saved);
+                document.dispatchEvent(new CustomEvent('vietsub:audio-settings-updated', {detail: saved}));
+                if (!options.silent) showToast(options.toastMessage || t('app.da_luu_cau_hinh_am_thanh'));
+                return saved;
+            } catch (error) {
+                applyAudioSettingsView(audioSettingsState);
+                showToast(error.message, 'error');
+                return null;
+            }
+        }
+
+        async function saveTtsApiKey(provider) {
+            const prefix = provider === 'azure_speech' ? 'azure' : 'elevenlabs';
+            const input = byId(`setting-${prefix}-api-key`);
+            const value = (input?.value || '').trim();
+            if (!value) {
+                showToast(t('app.hay_nhap_api_key_truoc'), 'error');
+                input?.focus();
+                return;
+            }
+            const field = provider === 'azure_speech' ? 'azure_speech_api_key' : 'elevenlabs_api_key';
+            const label = providerDisplayLabel(provider);
+            const saved = await saveAudioSettings({[field]: value}, {toastMessage: t('app.da_luu_api_key_provider', {provider: label})});
+            if (saved) toggleTtsKeyEditor(provider, false);
+        }
+
+        async function clearTtsApiKey(provider) {
+            const state = provider === 'azure_speech' ? audioSettingsState.tts.azure_speech : audioSettingsState.tts.elevenlabs;
+            if (!state?.api_key_set) return;
+            const label = providerDisplayLabel(provider);
+            if (!window.confirm(t('app.xoa_api_key_provider', {provider: label}))) return;
+            const field = provider === 'azure_speech' ? 'azure_speech_api_key' : 'elevenlabs_api_key';
+            const saved = await saveAudioSettings({[field]: null}, {toastMessage: t('app.da_xoa_api_key_provider', {provider: label})});
+            if (saved) toggleTtsKeyEditor(provider, false);
+        }
+
+        async function loadOfficialTtsVoices(provider) {
+            const isAzure = provider === 'azure_speech';
+            const button = byId(isAzure ? 'azure-load-voices-btn' : 'elevenlabs-load-voices-btn');
+            const help = byId(isAzure ? 'azure-voice-help' : 'elevenlabs-voice-help');
+            const label = providerDisplayLabel(provider);
+            if (button) button.disabled = true;
+            if (help) help.textContent = t('app.dang_nap_giong_provider', {provider: label});
+            try {
+                const lang = isAzure ? 'vi' : (byId('setting-elevenlabs-language')?.value || 'vi');
+                const data = await fetchJson(`/api/editor/voices?provider=${encodeURIComponent(provider)}&language=${encodeURIComponent(lang)}`, {timeoutMs: 30000});
+                const voices = Array.isArray(data?.voices) ? data.voices.filter(v => v && typeof v.id === 'string' && v.id) : [];
+                if (isAzure) {
+                    const select = byId('setting-azure-voice');
+                    if (select) {
+                        const currentVal = select.value || audioSettingsState.tts.azure_speech?.voice || '';
+                        const nodes = [];
+                        const emptyOpt = document.createElement('option');
+                        emptyOpt.value = '';
+                        emptyOpt.textContent = t('settings.chua_chon_giong_mac_dinh');
+                        nodes.push(emptyOpt);
+                        for (const voice of voices) {
+                            const opt = document.createElement('option');
+                            opt.value = voice.id;
+                            opt.textContent = voice.name ? `${voice.name} (${voice.id})` : voice.id;
+                            nodes.push(opt);
+                        }
+                        select.replaceChildren(...nodes);
+                        if (currentVal) ensureSelectOption(select, currentVal);
+                        select.value = currentVal;
+                    }
+                } else {
+                    const select = byId('setting-elevenlabs-voice-select');
+                    if (select) {
+                        const currentVal = byId('setting-elevenlabs-voice-id')?.value.trim() || '';
+                        const nodes = [];
+                        const promptOpt = document.createElement('option');
+                        promptOpt.value = '';
+                        promptOpt.textContent = t('app.chon_giong_da_nap');
+                        nodes.push(promptOpt);
+                        for (const voice of voices) {
+                            const opt = document.createElement('option');
+                            opt.value = voice.id;
+                            opt.textContent = voice.name ? `${voice.name} (${voice.id})` : voice.id;
+                            nodes.push(opt);
+                        }
+                        select.replaceChildren(...nodes);
+                        select.hidden = !voices.length;
+                        if (voices.some(v => v.id === currentVal)) select.value = currentVal;
+                    }
+                }
+                if (help) help.textContent = t('app.da_nap_count_giong_provider', {count: voices.length, provider: label});
+            } catch (error) {
+                if (help) help.textContent = error.message;
+                showToast(error.message, 'error');
+            } finally {
+                if (button) button.disabled = false;
+            }
+        }
+
+        async function loadAsrStatus() {
+            const sequence = ++asrStatusSequence;
+            const pill = byId('setting-asr-status-pill');
+            const detail = byId('setting-asr-status-detail');
+            const button = byId('check-asr-status-btn');
+            if (pill) {
+                pill.textContent = t('app.dang_kiem_tra');
+                pill.className = 'session-pill';
+            }
+            if (button) button.disabled = true;
+            try {
+                const data = await fetchJson('/api/asr/status', {timeoutMs: 35000});
+                if (sequence !== asrStatusSequence) return;
+                const ready = data?.available === true;
+                if (pill) {
+                    pill.textContent = ready ? t('app.san_sang') : t('app.asr_chua_cai_dat');
+                    pill.className = `session-pill ${ready ? 'ok' : 'warn'}`;
+                }
+                if (detail && typeof data?.reason === 'string') detail.textContent = data.reason;
+                if (byId('setting-asr-install-cmd') && typeof data?.install_command === 'string' && data.install_command) {
+                    byId('setting-asr-install-cmd').value = data.install_command;
+                }
+                if (data?.settings && typeof data.settings === 'object') applyAudioSettingsView({asr: data.settings});
+            } catch (error) {
+                if (sequence !== asrStatusSequence) return;
+                if (pill) {
+                    pill.textContent = t('app.asr_loi_kiem_tra');
+                    pill.className = 'session-pill warn';
+                }
+                if (detail) detail.textContent = error.message;
+            } finally {
+                if (sequence === asrStatusSequence && button) button.disabled = false;
+            }
+        }
+
+        async function copyAsrInstallCommand() {
+            const input = byId('setting-asr-install-cmd');
+            if (!input?.value) return;
+            try {
+                if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) throw new Error('clipboard');
+                await navigator.clipboard.writeText(input.value);
+                showToast(t('app.da_sao_chep_lenh_asr'));
+            } catch (_) {
+                input.focus();
+                input.select();
+                showToast(t('app.khong_sao_chep_duoc_lenh'), 'error');
+            }
+        }
+
         function bootApp() {
             // data-app-ready marks the end of the first loads. Automation waits for it: the page keeps the
             // /api/events stream open, so the network never goes idle.
-            Promise.allSettled([loadSettings(), loadHealth(), loadHistory(), loadQueue(), checkEdge(), checkForUpdate(), loadSourceSessions(), loadChannelPresets()])
+            Promise.allSettled([loadSettings(), loadAudioSettings(), loadHealth(), loadHistory(), loadQueue(), checkEdge(), checkForUpdate(), loadSourceSessions(), loadChannelPresets()])
                 .then(() => { if (document.documentElement) document.documentElement.dataset.appReady = '1'; });
             scheduleQueuePolling(); startEventStream(); setInterval(checkEdge, 5000);
             byId('queue-page-prev').onclick = () => showQueuePage(queuePage - 1);
@@ -2512,7 +2882,12 @@
             byId('reset-translation-instructions-btn').onclick=resetTranslationInstructions;
             byId('apply-translation-preset-btn').onclick=applyTranslationPreset;
             if (byId('setting-glossary-select')) {
-                byId('settings-open-btn')?.addEventListener('click', () => { loadGlossaries(); loadChannelPresets({withProfiles: true}); });
+                byId('settings-open-btn')?.addEventListener('click', () => {
+                    loadGlossaries();
+                    loadChannelPresets({withProfiles: true});
+                    loadAudioSettings({withCapabilities: true});
+                    loadAsrStatus();
+                });
                 byId('setting-glossary-select').addEventListener('change', event => activateGlossary(event.target.value));
                 byId('setting-glossary-new-btn').onclick = createGlossaryProfile;
                 byId('setting-glossary-export-btn').onclick = () => runOnce('glossary-crud', exportGlossaries);
@@ -2617,6 +2992,55 @@
             byId('clear-source-cookie-btn').onclick=()=>saveSourceCookie(true);
             byId('choose-cookies-file-btn').onclick=chooseCookiesFile;
             byId('setting-cookies-file').addEventListener('change', () => saveCookiesFile(byId('setting-cookies-file').value.trim()));
+            byId('setting-subtitle-source')?.addEventListener('change', () => saveAudioSettings({subtitle_source: byId('setting-subtitle-source').value}));
+            byId('setting-asr-model')?.addEventListener('change', () => saveAudioSettings({asr_model: byId('setting-asr-model').value.trim()}));
+            byId('setting-asr-language')?.addEventListener('change', () => saveAudioSettings({asr_language: byId('setting-asr-language').value}));
+            byId('setting-asr-device')?.addEventListener('change', () => saveAudioSettings({asr_device: byId('setting-asr-device').value}));
+            byId('setting-asr-compute-type')?.addEventListener('change', () => saveAudioSettings({asr_compute_type: byId('setting-asr-compute-type').value}));
+            byId('setting-asr-vad-filter')?.addEventListener('change', () => saveAudioSettings({asr_vad_filter: byId('setting-asr-vad-filter').checked === true}));
+            byId('setting-asr-local-only')?.addEventListener('change', () => saveAudioSettings({asr_local_files_only: byId('setting-asr-local-only').checked === true}));
+            if (byId('check-asr-status-btn')) byId('check-asr-status-btn').onclick = () => runOnce('asr-status', loadAsrStatus);
+            if (byId('copy-asr-install-btn')) byId('copy-asr-install-btn').onclick = copyAsrInstallCommand;
+            byId('setting-tts-provider')?.addEventListener('change', updateOfficialTtsProviderUI);
+            if (byId('elevenlabs-key-edit-btn')) byId('elevenlabs-key-edit-btn').onclick = () => toggleTtsKeyEditor('elevenlabs', true);
+            if (byId('elevenlabs-key-cancel-btn')) byId('elevenlabs-key-cancel-btn').onclick = () => toggleTtsKeyEditor('elevenlabs', false);
+            if (byId('elevenlabs-key-save-btn')) byId('elevenlabs-key-save-btn').onclick = () => runOnce('tts-key-elevenlabs', () => saveTtsApiKey('elevenlabs'));
+            if (byId('elevenlabs-key-clear-btn')) byId('elevenlabs-key-clear-btn').onclick = () => runOnce('tts-key-elevenlabs', () => clearTtsApiKey('elevenlabs'));
+            byId('setting-elevenlabs-model')?.addEventListener('change', () => saveAudioSettings({elevenlabs_model: byId('setting-elevenlabs-model').value.trim()}));
+            byId('setting-elevenlabs-voice-id')?.addEventListener('change', () => saveAudioSettings({elevenlabs_voice_id: byId('setting-elevenlabs-voice-id').value.trim()}));
+            byId('setting-elevenlabs-voice-select')?.addEventListener('change', () => {
+                const chosen = byId('setting-elevenlabs-voice-select').value;
+                if (!chosen) return;
+                byId('setting-elevenlabs-voice-id').value = chosen;
+                saveAudioSettings({elevenlabs_voice_id: chosen});
+            });
+            byId('setting-elevenlabs-language')?.addEventListener('change', () => saveAudioSettings({elevenlabs_language: byId('setting-elevenlabs-language').value}));
+            byId('setting-elevenlabs-workers')?.addEventListener('change', () => {
+                const value = Number(byId('setting-elevenlabs-workers').value);
+                if (Number.isInteger(value)) saveAudioSettings({elevenlabs_workers: value});
+                else applyAudioSettingsView(audioSettingsState);
+            });
+            if (byId('elevenlabs-load-voices-btn')) byId('elevenlabs-load-voices-btn').onclick = () => runOnce('tts-voices-elevenlabs', () => loadOfficialTtsVoices('elevenlabs'));
+            if (byId('azure-key-edit-btn')) byId('azure-key-edit-btn').onclick = () => toggleTtsKeyEditor('azure_speech', true);
+            if (byId('azure-key-cancel-btn')) byId('azure-key-cancel-btn').onclick = () => toggleTtsKeyEditor('azure_speech', false);
+            if (byId('azure-key-save-btn')) byId('azure-key-save-btn').onclick = () => runOnce('tts-key-azure', () => saveTtsApiKey('azure_speech'));
+            if (byId('azure-key-clear-btn')) byId('azure-key-clear-btn').onclick = () => runOnce('tts-key-azure', () => clearTtsApiKey('azure_speech'));
+            byId('setting-azure-region')?.addEventListener('change', () => saveAudioSettings({azure_speech_region: byId('setting-azure-region').value.trim()}));
+            byId('setting-azure-voice')?.addEventListener('change', () => saveAudioSettings({azure_speech_voice: byId('setting-azure-voice').value}));
+            byId('setting-azure-workers')?.addEventListener('change', () => {
+                const value = Number(byId('setting-azure-workers').value);
+                if (Number.isInteger(value)) saveAudioSettings({azure_speech_workers: value});
+                else applyAudioSettingsView(audioSettingsState);
+            });
+            if (byId('azure-load-voices-btn')) byId('azure-load-voices-btn').onclick = () => runOnce('tts-voices-azure', () => loadOfficialTtsVoices('azure_speech'));
+            document.addEventListener('vietsub:editor-capabilities-updated', event => {
+                const providers = event?.detail?.tts_providers;
+                if (Array.isArray(providers)) {
+                    capabilityTtsProviders = providers;
+                    renderTtsProviderSummary();
+                    updateOfficialTtsProviderUI();
+                }
+            });
             byId('update-btn').onclick=installUpdate;
             updateNamePreview(); bootApp();
         });
