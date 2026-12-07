@@ -61,9 +61,33 @@ def _is_symlink_or_reparse(path: Path) -> bool:
     return bool(attrs & _FILE_ATTRIBUTE_REPARSE_POINT)
 
 
+def _is_symlink_or_junction(path: Path) -> bool:
+    """Return True when ``path`` is a symlink or NTFS junction (without flagging cloud placeholders)."""
+    try:
+        if path.is_symlink():
+            return True
+        isjunction = getattr(os.path, "isjunction", None)
+        if callable(isjunction) and bool(isjunction(path)):
+            return True
+        info = os.lstat(path)
+    except OSError:
+        return False
+    return stat.S_ISLNK(info.st_mode)
+
+
 def _guard_token_path(path: Path) -> None:
     if _is_symlink_or_reparse(path):
         raise OSError(f"Refusing to write MCP token through symlink or reparse point: {path.name}.")
+    current = Path(os.path.abspath(path)).parent
+    while True:
+        if _is_symlink_or_junction(current):
+            raise OSError(
+                f"Refusing to write MCP token through symlink or junction directory: {current.name or current}."
+            )
+        parent = current.parent
+        if parent == current:
+            break
+        current = parent
 
 
 def _restrict_token_file_permissions(path: Path) -> None:
@@ -81,7 +105,7 @@ def _restrict_token_file_permissions(path: Path) -> None:
         last_proc: subprocess.CompletedProcess[str] | None = None
         for principal in principals:
             proc = subprocess.run(
-                [icacls, str(path), "/inheritance:r", "/grant:r", f"{principal}:(R,W)"],
+                [icacls, str(path), "/inheritance:r", "/grant:r", f"{principal}:(R,W,D)"],
                 shell=False,
                 check=False,
                 capture_output=True,
@@ -191,6 +215,7 @@ class McpHttpConfig:
         bind_host = self.host.strip().lower()
         if bind_host not in LOOPBACK_HOSTS:
             raise ValueError(f"MCP HTTP server may only bind to loopback, refused host {self.host!r}.")
+        object.__setattr__(self, "host", bind_host)
         if type(self.port) is not int or not 0 <= self.port <= 65535:
             raise ValueError("MCP HTTP port must be an integer between 0 and 65535.")
         if not self.endpoint.startswith("/"):
@@ -297,7 +322,7 @@ class _McpRequestHandler(http.server.BaseHTTPRequestHandler):
         return cast(_ThreadingMcpServer, self.server)
 
     def _send_bytes(self, status: int, body: bytes, *, content_type: str = "application/json; charset=utf-8",
-                    extra_headers: dict[str, str] | None = None) -> None:
+                    extra_headers: dict[str, str] | None = None, close: bool = False) -> None:
         self.send_response(status)
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Cache-Control", "no-store")
@@ -305,41 +330,45 @@ class _McpRequestHandler(http.server.BaseHTTPRequestHandler):
         if body:
             self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
+        if close:
+            self.close_connection = True
+            self.send_header("Connection", "close")
         for name, value in (extra_headers or {}).items():
             self.send_header(name, value)
         self.end_headers()
         if body:
             self.wfile.write(body)
 
-    def _send_json_error(self, status: int, message: str, *, extra_headers: dict[str, str] | None = None) -> None:
+    def _send_json_error(self, status: int, message: str, *, extra_headers: dict[str, str] | None = None,
+                         close: bool = False) -> None:
         payload = f'{{"error": "{message}"}}'.encode()
-        self._send_bytes(status, payload, extra_headers=extra_headers)
+        self._send_bytes(status, payload, extra_headers=extra_headers, close=close)
 
     def _check_access(self) -> bool:
         srv = self._app_server()
         host_headers = _header_values(self.headers, "Host")
         if len(host_headers) != 1 or not is_loopback_host(host_headers[0]):
-            self._send_json_error(403, "Forbidden host.")
+            self._send_json_error(403, "Forbidden host.", close=True)
             return False
         origin_headers = _header_values(self.headers, "Origin")
         if len(origin_headers) > 1:
-            self._send_json_error(403, "Forbidden origin.")
+            self._send_json_error(403, "Forbidden origin.", close=True)
             return False
         if origin_headers:
             origin = origin_headers[0].strip()
             if not origin or origin not in srv.config.allow_origins:
-                self._send_json_error(403, "Forbidden origin.")
+                self._send_json_error(403, "Forbidden origin.", close=True)
                 return False
         supplied = _extract_token(self.headers)
         if not secrets.compare_digest(
             supplied.encode("utf-8", "surrogateescape"),
             srv.token.encode("utf-8"),
         ):
-            self._send_json_error(401, "Unauthorized.", extra_headers={"WWW-Authenticate": "Bearer"})
+            self._send_json_error(401, "Unauthorized.", extra_headers={"WWW-Authenticate": "Bearer"}, close=True)
             return False
         path = self.path.split("?", 1)[0]
         if path != srv.config.endpoint:
-            self._send_json_error(404, "Not found.")
+            self._send_json_error(404, "Not found.", close=True)
             return False
         return True
 
@@ -368,36 +397,43 @@ class _McpRequestHandler(http.server.BaseHTTPRequestHandler):
         if not self._check_access():
             return
         srv = self._app_server()
-        content_type = str(self.headers.get("Content-Type") or "").lower()
-        if "application/json" not in content_type:
-            self._send_json_error(415, "Content-Type must be application/json.")
+        if _header_values(self.headers, "Transfer-Encoding"):
+            self._send_json_error(400, "Transfer-Encoding is not supported.", close=True)
+            return
+        ct_headers = _header_values(self.headers, "Content-Type")
+        media_type = ct_headers[0].split(";", 1)[0].strip().lower() if len(ct_headers) == 1 else ""
+        if media_type != "application/json":
+            self._send_json_error(415, "Content-Type must be application/json.", close=True)
             return
         length_headers = _header_values(self.headers, "Content-Length")
         raw_length = length_headers[0].strip() if len(length_headers) == 1 else ""
         if not raw_length.isascii() or not raw_length.isdigit():
-            self._send_json_error(411, "Valid Content-Length header is required.")
+            self._send_json_error(411, "Valid Content-Length header is required.", close=True)
             return
         length = int(raw_length)
         if length > srv.config.max_body_bytes:
-            self._send_json_error(413, "Request body too large.")
+            self._send_json_error(413, "Request body too large.", close=True)
             return
         session_headers = _header_values(self.headers, MCP_SESSION_HEADER)
         if len(session_headers) > 1:
-            self._send_json_error(400, "Invalid Mcp-Session-Id header.")
+            self._send_json_error(400, "Invalid Mcp-Session-Id header.", close=True)
             return
         supplied_session: str | None = None
         if session_headers:
             candidate = session_headers[0].strip()
             if not is_valid_session_id(candidate):
-                self._send_json_error(400, "Invalid Mcp-Session-Id header.")
+                self._send_json_error(400, "Invalid Mcp-Session-Id header.", close=True)
                 return
             supplied_session = candidate
 
         raw_body = self.rfile.read(length)
+        if len(raw_body) != length:
+            self._send_json_error(400, "Incomplete request body.", close=True)
+            return
         try:
             text = raw_body.decode("utf-8")
         except UnicodeDecodeError:
-            self._send_json_error(400, "Request body must be valid UTF-8.")
+            self._send_json_error(400, "Request body must be valid UTF-8.", close=True)
             return
 
         session_id = srv.register_or_touch_session(supplied_session)

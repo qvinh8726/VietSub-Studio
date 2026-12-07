@@ -325,6 +325,24 @@ class BetaUpdateChannelTests(unittest.TestCase):
         self.assertEqual(status["latest_version"], "3.0.0")
         self.assertIn("checked_at", cache)
 
+    def test_updater_rejects_multi_encoded_traversal_userinfo_port_and_stable_install_prerelease(self):
+        for bad_url in (
+            "https://github.com/qvinh8726/VietSub-Studio/releases/tag/%25252e%25252e/evil",
+            "https://github.com/qvinh8726/VietSub-Studio/releases/tag/%252fevil",
+            "https://github.com/qvinh8726/VietSub-Studio/releases/tag/%255cevil",
+            "https://user:pass@github.com/qvinh8726/VietSub-Studio/releases/latest",
+            "https://github.com:8443/qvinh8726/VietSub-Studio/releases/latest",
+        ):
+            with self.subTest(bad_url=bad_url), self.assertRaises(ValueError):
+                app_updater.validate_release_url(bad_url)
+
+        beta_payload = self._release("9.9.9-RC.1", prerelease=True)
+        with (
+            patch.object(app, "supports_in_place_update", return_value=True),
+            patch.object(app, "download_release_asset", side_effect=AssertionError("must not download beta on stable")),
+            self.assertRaisesRegex(RuntimeError, "pre-release"),
+        ):
+            app.prepare_update_executable(beta_payload)
 
 
 if __name__ == "__main__":

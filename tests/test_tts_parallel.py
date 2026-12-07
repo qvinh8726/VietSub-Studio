@@ -413,6 +413,46 @@ class ParallelTTSTests(unittest.TestCase):
         self.assertIs(seen_throttles[0], seen_throttles[1])
         self.assertIs(seen_throttles[1], seen_throttles[2])
 
+    def test_shared_concurrent_adapter_without_fork_preserves_original_timeout(self):
+        import threading
+        import time
+
+        barrier = threading.Barrier(2, timeout=3)
+
+        class SharedAdapter:
+            provider = "shared_custom"
+            concurrent_safe = True
+            timeout = 60.0
+
+            def voices(self, language="vi"):
+                return []
+
+            def synthesize(self, text, voice, output):
+                barrier.wait()
+                if text == "slow":
+                    time.sleep(0.05)
+                Path(output).write_bytes(b"ok")
+                return {"path": str(output), "provider": "shared_custom", "voice": voice, "warnings": []}
+
+        adapter = SharedAdapter()
+        self.service._deadline = time.monotonic() + 5.0
+        try:
+            t1 = threading.Thread(
+                target=self.service._adapter_synthesize,
+                args=(adapter, "fast", "v1", self.root / "shared1.wav"),
+            )
+            t2 = threading.Thread(
+                target=self.service._adapter_synthesize,
+                args=(adapter, "slow", "v1", self.root / "shared2.wav"),
+            )
+            t1.start()
+            t2.start()
+            t1.join(timeout=5)
+            t2.join(timeout=5)
+        finally:
+            self.service._deadline = None
+        self.assertEqual(adapter.timeout, 60.0)
+
 
 if __name__ == "__main__":
     unittest.main()

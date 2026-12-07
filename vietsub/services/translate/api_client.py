@@ -76,8 +76,11 @@ def open_translation_api_request(request_object, timeout):
 def parse_retry_after_seconds(headers):
     try:
         value = headers.get("Retry-After") if headers is not None else None
-        seconds = int(float(str(value).strip()))
-    except (AttributeError, TypeError, ValueError):
+        parsed = float(str(value).strip())
+        if not math.isfinite(parsed):
+            return None
+        seconds = int(parsed)
+    except (AttributeError, TypeError, ValueError, OverflowError):
         return None
     return max(0, min(seconds, host.TRANSLATION_API_MAX_RETRY_AFTER_SECONDS))
 

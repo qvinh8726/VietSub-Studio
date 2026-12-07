@@ -472,7 +472,17 @@ class HttpApiBackend:
             if len(raw) > MAX_API_RESPONSE_BYTES:
                 raise RuntimeError("Local VietSub API response exceeded size limit.")
             text = raw.decode("utf-8", "replace")
-            decoded: Any = json.loads(text) if text.strip() else {}
+            decoded: Any = None
+            if text.strip():
+                try:
+                    decoded = json.loads(text)
+                except ValueError as error:
+                    if response.status >= 400:
+                        detail_text = " ".join(text.split())[:200] or response.reason
+                        raise RuntimeError(f"HTTP {response.status}: {detail_text}") from None
+                    raise RuntimeError(f"Local VietSub API returned invalid JSON: {error}") from None
+            else:
+                decoded = {}
             if response.status >= 400:
                 detail: object = cast(Mapping[str, Any], decoded).get("error") if isinstance(decoded, dict) else text[:200]
                 raise RuntimeError(f"HTTP {response.status}: {detail}")
@@ -527,6 +537,23 @@ class HttpApiBackend:
             return {"kind": "upload", **data}
         raise ValueError(f"Unknown queue kind {kind!r}.")
 
+    def _find_paged_job(self, kind: str, job_id: str) -> dict[str, Any] | None:
+        offset = 0
+        while offset < _EDITOR_HISTORY_SCAN_CAP:
+            listing = self.list_queue(kind=kind, offset=offset, limit=EDITOR_HISTORY_MAX_LIMIT)
+            items = cast(list[dict[str, Any]], listing.get("tasks") or listing.get("jobs") or [])
+            found = next((item for item in items if item.get("id") == job_id), None)
+            if found is not None:
+                return found
+            raw_total: object = listing.get("total")
+            total = raw_total if type(raw_total) is int else None
+            offset += len(items)
+            if not items or len(items) < EDITOR_HISTORY_MAX_LIMIT:
+                break
+            if total is not None and offset >= total:
+                break
+        return None
+
     def get_job(self, job_id: str, *, kind: str = "vietsub") -> dict[str, Any]:
         if kind not in QUEUE_KINDS:
             raise ValueError(f"Unknown queue kind {kind!r}.")
@@ -535,22 +562,19 @@ class HttpApiBackend:
             raise ValueError("job_id is required.")
         if kind == "vietsub":
             quoted = urllib.parse.quote(cleaned_id, safe="")
-            return cast(dict[str, Any], self._request("GET", f"/api/projects/{quoted}"))
+            try:
+                return cast(dict[str, Any], self._request("GET", f"/api/projects/{quoted}"))
+            except RuntimeError as error:
+                if not str(error).startswith("HTTP 409:"):
+                    raise
+            found = self._find_paged_job("vietsub", cleaned_id)
+            if found is not None:
+                return {"kind": "vietsub", "job": found}
+            raise KeyError(f"Job {cleaned_id!r} (vietsub) not found.")
         if kind == "editor":
-            offset = 0
-            while offset < _EDITOR_HISTORY_SCAN_CAP:
-                listing = self.list_queue(kind="editor", offset=offset, limit=EDITOR_HISTORY_MAX_LIMIT)
-                items = cast(list[dict[str, Any]], listing.get("tasks") or listing.get("jobs") or [])
-                found = next((item for item in items if item.get("id") == cleaned_id), None)
-                if found is not None:
-                    return {"kind": "editor", "job": found}
-                raw_total: object = listing.get("total")
-                total = raw_total if type(raw_total) is int else None
-                offset += len(items)
-                if not items or len(items) < EDITOR_HISTORY_MAX_LIMIT:
-                    break
-                if total is not None and offset >= total:
-                    break
+            found = self._find_paged_job("editor", cleaned_id)
+            if found is not None:
+                return {"kind": "editor", "job": found}
             raise KeyError(f"Job {cleaned_id!r} (editor) not found.")
         listing = self.list_queue(kind=kind)
         items = cast(list[dict[str, Any]], listing.get("tasks") or listing.get("jobs") or [])

@@ -304,6 +304,7 @@ class TTSService:
         self._raw_only = False
         self._cache_locks = {}
         self._adapter_locks = {}
+        self._adapter_timeouts = {}
         self._cache_guard = threading.Lock()
         self.providers = {"capcut_internal": CapCutClient(cancel=cancel, progress=self._provider_progress),
                           "edge_tts": EdgeProvider(runtime_python=runtime_python, cancel=cancel)}
@@ -428,27 +429,52 @@ class TTSService:
             if isinstance(adapter, CapCutClient):
                 adapter.progress = self._provider_progress
         attribute = "task_timeout" if isinstance(adapter, CapCutClient) else "timeout"
-        original = getattr(adapter, attribute, None)
-        clamp = (
-            self._deadline is not None
-            and isinstance(original, (int, float))
-            and not isinstance(original, bool)
-            and math.isfinite(original)
-            and original > 0
-        )
-        if not clamp:
+        if self._deadline is None:
             return adapter.synthesize(text, voice, output)
-        remaining = self._deadline - time.monotonic()
-        if remaining <= 0:
-            raise TTSTimeout("SRT speech track exceeded its bounded deadline")
-        try:
-            setattr(adapter, attribute, min(original, max(.001, remaining)))
-        except AttributeError:
+        timeout_key = (id(adapter), attribute)
+        baseline = None
+        tracked = False
+        with self._cache_guard:
+            entry = self._adapter_timeouts.get(timeout_key)
+            if entry is not None:
+                baseline, active = entry
+                self._adapter_timeouts[timeout_key] = (baseline, active + 1)
+                tracked = True
+            else:
+                original = getattr(adapter, attribute, None)
+                if (
+                    isinstance(original, (int, float))
+                    and not isinstance(original, bool)
+                    and math.isfinite(original)
+                    and original > 0
+                ):
+                    baseline = original
+                    self._adapter_timeouts[timeout_key] = (baseline, 1)
+                    tracked = True
+        if not tracked:
             return adapter.synthesize(text, voice, output)
         try:
+            remaining = self._deadline - time.monotonic()
+            if remaining <= 0:
+                raise TTSTimeout("SRT speech track exceeded its bounded deadline")
+            try:
+                setattr(adapter, attribute, min(baseline, max(.001, remaining)))
+            except AttributeError:
+                return adapter.synthesize(text, voice, output)
             return adapter.synthesize(text, voice, output)
         finally:
-            setattr(adapter, attribute, original)
+            with self._cache_guard:
+                current = self._adapter_timeouts.get(timeout_key)
+                if current is not None:
+                    saved_baseline, active = current
+                    if active <= 1:
+                        self._adapter_timeouts.pop(timeout_key, None)
+                        try:
+                            setattr(adapter, attribute, saved_baseline)
+                        except AttributeError:
+                            pass
+                    else:
+                        self._adapter_timeouts[timeout_key] = (saved_baseline, active - 1)
 
     def _adapter_synthesize(self, adapter, text, voice, output):
         # One service instance belongs to one queue job. Propagate the caller's

@@ -23,6 +23,7 @@ from pathlib import Path
 from types import MappingProxyType, ModuleType
 from typing import Any, Literal, cast, get_args
 from urllib.parse import urlparse
+from weakref import WeakKeyDictionary
 
 from vietsub.core.providers import (
     PROVIDER_KINDS,
@@ -297,32 +298,71 @@ def _make_secret_getter(secret_resolver: SecretResolver, plugin_id: str) -> Call
     return _get_secret
 
 
+def _freeze_setting_value(value: Any, *, _seen: set[int] | None = None) -> Any:
+    """Recursively wrap ``Mapping`` containers in read-only ``MappingProxyType`` proxies."""
+    if not isinstance(value, Mapping):
+        return value
+    seen: set[int] = set() if _seen is None else _seen
+    obj_id = id(cast(object, value))
+    if obj_id in seen:
+        raise ValueError("Plugin settings cannot contain cyclic references.")
+    seen.add(obj_id)
+    try:
+        mapping = cast(Mapping[Any, Any], value)
+        return MappingProxyType({k: _freeze_setting_value(v, _seen=seen) for k, v in mapping.items()})
+    finally:
+        seen.remove(obj_id)
+
+
+def _validate_provider_for_manifest(manifest: PluginManifest, provider: object) -> ProviderSpec:
+    """Verify ``provider`` exposes a declared ``ProviderSpec`` and satisfies its runtime protocol."""
+    spec = getattr(provider, "spec", None)
+    if not isinstance(spec, ProviderSpec):
+        raise TypeError("Provider must expose a ProviderSpec via its 'spec' attribute.")
+    if spec.kind not in manifest.provider_kinds:
+        raise PluginPermissionError(
+            f"Plugin {manifest.id!r} tried to register {spec.kind!r} provider {spec.id!r}, "
+            f"but its manifest only declares {list(manifest.provider_kinds)}."
+        )
+    expected_protocol = _PROTOCOL_BY_KIND[spec.kind]
+    if not isinstance(provider, expected_protocol):
+        raise TypeError(
+            f"Plugin {manifest.id!r} provider {spec.id!r} ({spec.kind}) "
+            f"must implement {expected_protocol.__name__}."
+        )
+    return spec
+
+
+@dataclass
+class _ContextState:
+    manifest: PluginManifest
+    plugin_dir: Path
+    granted_permissions: frozenset[str]
+    settings: Mapping[str, Any]
+    register_callback: Callable[[Provider], None]
+    secret_getter: Callable[[str], str] | None
+    logger: LogCallback | None
+    teardowns: list[TeardownCallback] = field(default_factory=list[TeardownCallback])
+    registered: list[ProviderSpec] = field(default_factory=list[ProviderSpec])
+    registration_open: bool = True
+
+
+_CONTEXT_STATE_LOCK = threading.RLock()
+_CONTEXT_STATE: WeakKeyDictionary[PluginContext, _ContextState] = WeakKeyDictionary()
+
+
+def _context_state(context: PluginContext) -> _ContextState:
+    with _CONTEXT_STATE_LOCK:
+        state = _CONTEXT_STATE.get(context)
+    if state is None:
+        raise RuntimeError("PluginContext was not initialized.")
+    return state
+
+
 class PluginContext:
     """Scoped, read-only capability surface passed to a plugin's ``register(context)`` entry point."""
 
-    __slots__ = (
-        "_granted_permissions",
-        "_logger",
-        "_manifest",
-        "_plugin_dir",
-        "_register_callback",
-        "_registered",
-        "_registration_open",
-        "_secret_getter",
-        "_settings",
-        "_teardowns",
-    )
-
-    _manifest: PluginManifest
-    _plugin_dir: Path
-    _granted_permissions: frozenset[str]
-    _settings: Mapping[str, Any]
-    _register_callback: Callable[[Provider], None]
-    _secret_getter: Callable[[str], str] | None
-    _logger: LogCallback | None
-    _teardowns: list[TeardownCallback]
-    _registered: list[ProviderSpec]
-    _registration_open: bool
+    __slots__ = ("__weakref__",)
 
     def __init__(
         self,
@@ -341,16 +381,18 @@ class PluginContext:
             if "secrets" in granted and secret_resolver is not None
             else None
         )
-        object.__setattr__(self, "_manifest", manifest)
-        object.__setattr__(self, "_plugin_dir", plugin_dir)
-        object.__setattr__(self, "_granted_permissions", granted)
-        object.__setattr__(self, "_settings", MappingProxyType(dict(settings or {})))
-        object.__setattr__(self, "_register_callback", register_callback)
-        object.__setattr__(self, "_secret_getter", secret_getter)
-        object.__setattr__(self, "_logger", logger)
-        object.__setattr__(self, "_teardowns", [])
-        object.__setattr__(self, "_registered", [])
-        object.__setattr__(self, "_registration_open", True)
+        frozen_settings = cast(Mapping[str, Any], _freeze_setting_value(dict(settings or {})))
+        state = _ContextState(
+            manifest=manifest,
+            plugin_dir=plugin_dir,
+            granted_permissions=granted,
+            settings=frozen_settings,
+            register_callback=register_callback,
+            secret_getter=secret_getter,
+            logger=logger,
+        )
+        with _CONTEXT_STATE_LOCK:
+            _CONTEXT_STATE[self] = state
 
     def __setattr__(self, name: str, value: object) -> None:
         raise AttributeError(f"PluginContext is read-only; cannot set {name!r}.")
@@ -359,34 +401,39 @@ class PluginContext:
         raise AttributeError(f"PluginContext is read-only; cannot delete {name!r}.")
 
     @property
+    def _secret_getter(self) -> Callable[[str], str] | None:
+        return _context_state(self).secret_getter
+
+    @property
     def manifest(self) -> PluginManifest:
-        return self._manifest
+        return _context_state(self).manifest
 
     @property
     def plugin_dir(self) -> Path:
-        return self._plugin_dir
+        return _context_state(self).plugin_dir
 
     @property
     def granted_permissions(self) -> frozenset[str]:
-        return self._granted_permissions
+        return _context_state(self).granted_permissions
 
     @property
     def settings(self) -> Mapping[str, Any]:
-        return self._settings
+        return _context_state(self).settings
 
     def close_registration(self) -> None:
         """Irreversibly lock provider registration once the load phase finishes or rolls back."""
-        object.__setattr__(self, "_registration_open", False)
+        _context_state(self).registration_open = False
 
     def has_permission(self, permission: str) -> bool:
-        return permission in self._granted_permissions
+        return permission in _context_state(self).granted_permissions
 
     def require_permission(self, permission: str) -> None:
         if permission not in PERMISSIONS:
             raise PluginPermissionError(f"Unknown permission {permission!r}.")
-        if permission not in self._granted_permissions:
+        state = _context_state(self)
+        if permission not in state.granted_permissions:
             raise PluginPermissionError(
-                f"Plugin {self._manifest.id!r} lacks permission {permission!r}."
+                f"Plugin {state.manifest.id!r} lacks permission {permission!r}."
             )
 
     def get_secret(self, key: str) -> str:
@@ -397,55 +444,46 @@ class PluginContext:
         cleaned = key.strip()
         if not cleaned:
             raise ValueError("Secret key must be a non-empty string.")
-        if self._secret_getter is None:
+        getter = _context_state(self).secret_getter
+        if getter is None:
             return ""
-        return self._secret_getter(cleaned)
+        return getter(cleaned)
 
     def log(self, message: str, level: str = "info") -> None:
-        if self._logger is not None:
-            self._logger(f"[plugin:{self._manifest.id}] {message}", level)
+        state = _context_state(self)
+        if state.logger is not None:
+            state.logger(f"[plugin:{state.manifest.id}] {message}", level)
 
     def on_unload(self, callback: TeardownCallback) -> None:
         """Register a cleanup hook invoked when this plugin is unloaded."""
-        if not self._registration_open:
+        state = _context_state(self)
+        if not state.registration_open:
             raise PluginLoadError(
-                f"Plugin {self._manifest.id!r} cannot register unload hooks after loading has finished."
+                f"Plugin {state.manifest.id!r} cannot register unload hooks after loading has finished."
             )
         if not callable(callback):
             raise TypeError("on_unload callback must be callable.")
-        self._teardowns.append(callback)
+        state.teardowns.append(callback)
 
     def register_provider(self, provider: Provider) -> ProviderSpec:
         """Validate kind declaration and protocol conformance, then register ``provider``."""
-        if not self._registration_open:
+        state = _context_state(self)
+        if not state.registration_open:
             raise PluginLoadError(
-                f"Plugin {self._manifest.id!r} cannot register providers after loading has finished."
+                f"Plugin {state.manifest.id!r} cannot register providers after loading has finished."
             )
-        spec = getattr(provider, "spec", None)
-        if not isinstance(spec, ProviderSpec):
-            raise TypeError("Provider must expose a ProviderSpec via its 'spec' attribute.")
-        if spec.kind not in self._manifest.provider_kinds:
-            raise PluginPermissionError(
-                f"Plugin {self._manifest.id!r} tried to register {spec.kind!r} provider {spec.id!r}, "
-                f"but its manifest only declares {list(self._manifest.provider_kinds)}."
-            )
-        expected_protocol = _PROTOCOL_BY_KIND[spec.kind]
-        if not isinstance(provider, expected_protocol):
-            raise TypeError(
-                f"Plugin {self._manifest.id!r} provider {spec.id!r} ({spec.kind}) "
-                f"must implement {expected_protocol.__name__}."
-            )
-        self._register_callback(provider)
-        self._registered.append(spec)
+        spec = _validate_provider_for_manifest(state.manifest, provider)
+        state.register_callback(provider)
+        state.registered.append(spec)
         return spec
 
     @property
     def registered_specs(self) -> tuple[ProviderSpec, ...]:
-        return tuple(self._registered)
+        return tuple(_context_state(self).registered)
 
     @property
     def teardown_hooks(self) -> tuple[TeardownCallback, ...]:
-        return tuple(self._teardowns)
+        return tuple(_context_state(self).teardowns)
 
 
 @dataclass(frozen=True)
@@ -803,9 +841,10 @@ class PluginManager:
                         raise PluginLoadError(
                             f"Plugin {manifest.id!r} cannot register providers after loading has finished."
                         )
-                    target = self._registry_for(provider.spec.kind)
+                    spec = _validate_provider_for_manifest(manifest, provider)
+                    target = self._registry_for(spec.kind)
                     target.register(provider)
-                    registered_specs.append(provider.spec)
+                    registered_specs.append(spec)
 
                 context = PluginContext(
                     manifest,
