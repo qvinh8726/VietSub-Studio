@@ -73,6 +73,12 @@ def _emit_json(payload: Any) -> None:
     print(json.dumps(payload, ensure_ascii=False, indent=2))
 
 
+def _format_error_message(error: BaseException) -> str:
+    if isinstance(error, KeyError) and len(error.args) == 1 and isinstance(error.args[0], str):
+        return error.args[0]
+    return str(error)
+
+
 @contextlib.contextmanager
 def _exclusive_session(*, close_browser: bool = True) -> Iterator[None]:
     if not acquire_instance_lock():
@@ -264,22 +270,28 @@ def _cmd_progress(args: argparse.Namespace) -> int:
         token = args.api_token or os.environ.get("VIETSUB_API_TOKEN", "")
         if not token and args.api_token_file:
             token = read_token_file(args.api_token_file)
-        api_backend = HttpApiBackend(args.api_url, token)
-        data = api_backend.get_progress(args.after)
+        backend: DirectBackend | HttpApiBackend = HttpApiBackend(args.api_url, token)
     else:
         backend = _direct_backend(args.db)
-        if args.job_id:
-            data = backend.get_job(args.job_id, kind=args.kind)
-        else:
-            data = backend.get_progress(args.after)
-            latest = backend.list_queue(kind=args.kind, limit=5)
-            data["recent_jobs"] = latest["jobs"]
+    if args.job_id:
+        data = backend.get_job(args.job_id, kind=args.kind)
+    else:
+        data = backend.get_progress(args.after)
+        latest = backend.list_queue(kind=args.kind, limit=5)
+        raw_items = latest.get("jobs") if "jobs" in latest else latest.get("tasks")
+        data["recent_jobs"] = list(raw_items[:5]) if isinstance(raw_items, list) else []
     if args.json:
         _emit_json(data)
         return 0
     if "job" in data:
         job = data["job"]
-        print(f"Job {job['id']} ({data['kind']}): {job.get('status')} · bước {job.get('step') or job.get('phase') or '-'}")
+        kind_label = data.get("kind") or args.kind
+        print(f"Job {job['id']} ({kind_label}): {job.get('status')} · bước {job.get('step') or job.get('phase') or '-'}")
+        return 0
+    if "manifest" in data and data.get("job_id"):
+        manifest = data["manifest"] if isinstance(data["manifest"], dict) else {}
+        status = manifest.get("status") or ("ready" if data.get("ready") else "unknown")
+        print(f"Job {data['job_id']} ({args.kind}): {status}")
         return 0
     progress_info = data.get("progress")
     pct_text = f" ({progress_info.get('percent')}%)" if isinstance(progress_info, dict) and progress_info.get("percent") is not None else ""
@@ -483,14 +495,36 @@ def _cmd_plugins_inspect(args: argparse.Namespace) -> int:
 
 
 def _cmd_plugins_providers(args: argparse.Namespace) -> int:
-    data = plugin_host.list_all_providers(app, kind=args.kind)
-    payload = {"providers": data}
+    target = Path(args.dir) if args.dir else plugin_host.default_plugins_dir(app.CONFIG_DIR)
+    allowed = set(DEFAULT_ALLOWED_PERMISSIONS) | set(args.allow or ())
+    redirect_ctx = contextlib.redirect_stdout(sys.stderr) if args.json else contextlib.nullcontext()
+    with redirect_ctx:
+        manager, report = plugin_host.load_host_plugins(
+            app,
+            plugins_dir=target,
+            allowed_permissions=allowed,
+            quiet=bool(args.json),
+        )
+    try:
+        data = plugin_host.list_all_providers(app, kind=args.kind)
+        loaded_plugins = plugin_host.describe_loaded(manager)
+        report_dict = report.to_dict()
+    finally:
+        plugin_host.unload_all_host_plugins(app, manager)
+    payload = {
+        "directory": str(target),
+        "providers": data,
+        "plugins": loaded_plugins,
+        "plugin_report": report_dict,
+    }
     if args.json:
         _emit_json(payload)
         return 0
     for kind, items in data.items():
         summary = ", ".join(f"{item['id']} ({item['label']})" for item in items) or "(trống)"
         print(f"  {kind}: {summary}")
+    for name, err in report.errors:
+        print(f"  [CẢNH BÁO PLUGIN] {name}: {err}", file=sys.stderr)
     return 0
 
 
@@ -627,6 +661,8 @@ def _add_plugin_and_mcp_parsers(subparsers: Any) -> None:
 
     p_providers = p_sub.add_parser("providers", help="Liệt kê toàn bộ provider đã đăng ký trong hệ thống")
     p_providers.add_argument("--kind", choices=PROVIDER_KINDS, default=None)
+    p_providers.add_argument("--dir", default="", help="Thư mục chứa plugin (mặc định: <CONFIG_DIR>/plugins)")
+    p_providers.add_argument("--allow", action="append", choices=PERMISSIONS, help="Cấp thêm quyền khi nạp plugin")
     p_providers.add_argument("--json", action="store_true")
     p_providers.set_defaults(handler=_cmd_plugins_providers)
 
@@ -686,7 +722,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         return int(args.handler(args))
     except (RuntimeError, ValueError, KeyError, LookupError, FileNotFoundError, OSError, PluginError) as error:
-        print(f"Lỗi: {error}", file=sys.stderr)
+        message = _format_error_message(error)
+        if getattr(args, "json", False):
+            _emit_json({"ok": False, "error": message})
+        else:
+            print(f"Lỗi: {message}", file=sys.stderr)
         return 1
 
 

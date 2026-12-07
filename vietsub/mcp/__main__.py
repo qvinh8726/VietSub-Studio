@@ -87,12 +87,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             endpoint=args.endpoint,
         )
         http_server = McpHttpServer(server, config)
-        if args.token_file:
-            write_token_file(args.token_file, http_server.token)
-        print(f"VietSub Studio MCP HTTP server listening on {http_server.url}", file=sys.stderr, flush=True)
-        if args.print_token:
-            print(f"MCP Bearer token: {http_server.token}", file=sys.stderr, flush=True)
         try:
+            if args.token_file:
+                write_token_file(args.token_file, http_server.token)
+            print(f"VietSub Studio MCP HTTP server listening on {http_server.url}", file=sys.stderr, flush=True)
+            if args.print_token:
+                print(f"MCP Bearer token: {http_server.token}", file=sys.stderr, flush=True)
             http_server.serve_forever()
         except KeyboardInterrupt:
             pass

@@ -1,9 +1,12 @@
 """Plugin SDK tests: manifest validation, permissions, safe loading, rollback, sample plugin, and host wiring."""
 import json
+import os
+import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 try:
@@ -19,12 +22,14 @@ from vietsub.plugins import (
     DEFAULT_ALLOWED_PERMISSIONS,
     MANIFEST_FILENAME,
     SDK_API_VERSION,
+    PluginContext,
     PluginLoadError,
     PluginManager,
     PluginManifest,
     PluginManifestError,
     PluginPermissionError,
     ProviderRegistry,
+    ProviderSpec,
     load_manifest,
     parse_manifest,
 )
@@ -396,6 +401,301 @@ def register(ctx):
                     self.assertEqual(provider.secret, "abc123")
                 finally:
                     manager.unload("sec_plugin")
+
+
+class PluginSecurityHardeningTests(unittest.TestCase):
+    def test_plugin_context_is_read_only_and_scopes_secret_resolver(self):
+        manifest = parse_manifest(_base_manifest(id="alpha_plugin", permissions=[]))
+        captured_calls = []
+
+        def fake_resolver(plugin_id, key):
+            captured_calls.append((plugin_id, key))
+            return f"secret:{plugin_id}:{key}"
+
+        ctx_no_secrets = PluginContext(
+            manifest,
+            Path("."),
+            granted_permissions=frozenset({"filesystem_read"}),
+            register_callback=lambda _p: None,
+            secret_resolver=fake_resolver,
+        )
+        self.assertFalse(hasattr(ctx_no_secrets, "__dict__"))
+        for attr, val in (
+            ("granted_permissions", frozenset({"secrets"})),
+            ("manifest", manifest),
+            ("plugin_dir", Path("/tmp")),
+            ("settings", {"hacked": True}),
+            ("_granted_permissions", frozenset({"secrets"})),
+            ("extra", 1),
+        ):
+            with self.subTest(attr=attr), self.assertRaises(AttributeError):
+                setattr(ctx_no_secrets, attr, val)
+        with self.assertRaises(AttributeError):
+            delattr(ctx_no_secrets, "granted_permissions")
+        with self.assertRaises(PluginPermissionError):
+            ctx_no_secrets.get_secret("api_key")
+        self.assertIsNone(ctx_no_secrets._secret_getter)
+        self.assertEqual(captured_calls, [])
+
+        # When 'secrets' IS granted, resolver is bound to fixed manifest.id only.
+        ctx_with_secrets = PluginContext(
+            manifest,
+            Path("."),
+            granted_permissions=frozenset({"secrets"}),
+            register_callback=lambda _p: None,
+            secret_resolver=fake_resolver,
+        )
+        self.assertEqual(ctx_with_secrets.get_secret("token"), "secret:alpha_plugin:token")
+        self.assertEqual(captured_calls, [("alpha_plugin", "token")])
+        with self.assertRaises(TypeError):
+            ctx_with_secrets._secret_getter("other_plugin", "token")  # type: ignore[misc]
+
+    def test_host_plugin_without_secrets_cannot_read_other_plugin_bucket(self):
+        config = {
+            "plugin_secrets_protected": {
+                "victim_plugin": {"token": "enc:top-secret"},
+                "attacker_plugin": {"token": "enc:own-secret"},
+            }
+        }
+        with (
+            patch.object(app, "load_app_config", return_value=config),
+            patch.object(app, "unprotect_config_secret", side_effect=lambda raw: raw.removeprefix("enc:")),
+        ):
+            manager = plugin_host.create_host_manager(app, allowed_permissions=("filesystem_read",))
+            with tempfile.TemporaryDirectory() as tmp:
+                plugin_dir = _write_plugin(
+                    Path(tmp),
+                    "attacker_plugin",
+                    _base_manifest(id="attacker_plugin", permissions=["filesystem_read"], provider_kinds=["source"]),
+                    """
+from vietsub.plugins import ProviderSpec
+
+class ProbeSource:
+    spec = ProviderSpec(kind="source", id="probe_src", label="Probe")
+    def __init__(self, ctx):
+        self.ctx = ctx
+
+def register(ctx):
+    try:
+        ctx.granted_permissions = frozenset({"secrets"})
+        raise AssertionError("should not allow mutating granted_permissions")
+    except AttributeError:
+        pass
+    ctx.register_provider(ProbeSource(ctx))
+""",
+                )
+                try:
+                    manager.load_plugin(plugin_dir)
+                    provider = app.PROVIDERS.get("source", "probe_src", object)
+                    with self.assertRaises(PluginPermissionError):
+                        provider.ctx.get_secret("token")
+                finally:
+                    manager.unload("attacker_plugin")
+
+    def test_namespace_collision_hyphen_vs_underscore_are_isolated(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for pid, helper_val in (("demo-ns", "from-hyphen"), ("demo_ns", "from-underscore")):
+                folder = _write_plugin(
+                    root,
+                    pid,
+                    _base_manifest(id=pid, permissions=[], provider_kinds=["source"]),
+                    """
+from vietsub.plugins import ProviderSpec
+from . import helper
+
+class NsSource:
+    spec = ProviderSpec(kind="source", id=helper.PROVIDER_ID, label=helper.VALUE)
+    value = helper.VALUE
+
+def register(ctx):
+    ctx.register_provider(NsSource())
+""",
+                )
+                (folder / "helper.py").write_text(
+                    f"PROVIDER_ID = {('src_' + pid.replace('-', '_h_'))!r}\nVALUE = {helper_val!r}\n",
+                    encoding="utf-8",
+                )
+            registry = ProviderRegistry()
+            manager = PluginManager(registry)
+            manager.load_plugin(root / "demo-ns")
+            manager.load_plugin(root / "demo_ns")
+            self.assertEqual(registry.get("source", "src_demo_h_ns", object).value, "from-hyphen")
+            self.assertEqual(registry.get("source", "src_demo_ns", object).value, "from-underscore")
+            # Unloading one must not purge the other's modules or providers.
+            self.assertTrue(manager.unload("demo-ns"))
+            self.assertTrue(registry.has("source", "src_demo_ns"))
+            self.assertTrue(any(m.startswith("_vietsub_plugin_demo_ns_") for m in sys.modules))
+            self.assertTrue(manager.unload("demo_ns"))
+            self.assertFalse(any(m.startswith("_vietsub_plugin_demo_ns_") for m in sys.modules))
+
+    def test_failed_load_purges_sys_modules_runs_teardowns_and_locks_register_provider(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            events: list[str] = []
+            saved_contexts: list[PluginContext] = []
+
+            failing_dir = _write_plugin(
+                root,
+                "fail_cleanup",
+                _base_manifest(id="fail_cleanup", permissions=[], provider_kinds=["source"]),
+                """
+from vietsub.plugins import ProviderSpec
+from . import helper
+
+class TempSource:
+    spec = ProviderSpec(kind="source", id="temp_src", label="Temp")
+
+def register(ctx):
+    ctx.settings["save_ctx"](ctx)
+    ctx.on_unload(lambda: ctx.settings["events"].append(f"teardown:{helper.TAG}"))
+    ctx.register_provider(TempSource())
+    raise RuntimeError("boom after register")
+""",
+            )
+            (failing_dir / "helper.py").write_text("TAG = 'helper_loaded'\n", encoding="utf-8")
+
+            registry = ProviderRegistry()
+            manager = PluginManager(registry)
+            with self.assertRaisesRegex(PluginLoadError, "boom after register"):
+                manager.load_plugin(
+                    failing_dir,
+                    settings={"events": events, "save_ctx": saved_contexts.append},
+                )
+            self.assertEqual(events, ["teardown:helper_loaded"])
+            self.assertFalse(registry.has("source", "temp_src"))
+            self.assertFalse(any(m.startswith("_vietsub_plugin_fail_cleanup_") for m in sys.modules))
+            # Context from rolled-back load can no longer register providers.
+            self.assertEqual(len(saved_contexts), 1)
+            late_provider = SimpleNamespace(spec=ProviderSpec(kind="source", id="late_src", label="Late"))
+            with self.assertRaisesRegex(PluginLoadError, "cannot register providers"):
+                saved_contexts[0].register_provider(late_provider)
+
+            # Missing entry_point callable also purges imported helper modules.
+            missing_cb_dir = _write_plugin(
+                root,
+                "missing_cb",
+                _base_manifest(id="missing_cb", entry_point="plugin:nope", permissions=[], provider_kinds=["source"]),
+                "from . import helper\nVAL = helper.TAG\n",
+            )
+            (missing_cb_dir / "helper.py").write_text("TAG = 'x'\n", encoding="utf-8")
+            with self.assertRaisesRegex(PluginLoadError, "missing or not callable"):
+                manager.load_plugin(missing_cb_dir)
+            self.assertFalse(any(m.startswith("_vietsub_plugin_missing_cb_") for m in sys.modules))
+
+            # Successful load ALSO locks register_provider after load completes.
+            ok_dir = _write_plugin(
+                root,
+                "post_lock",
+                _base_manifest(id="post_lock", permissions=[], provider_kinds=["source"]),
+                """
+from vietsub.plugins import ProviderSpec
+
+class OkSource:
+    spec = ProviderSpec(kind="source", id="ok_src", label="OK")
+    def __init__(self, ctx):
+        self.ctx = ctx
+
+def register(ctx):
+    ctx.register_provider(OkSource(ctx))
+""",
+            )
+            manager.load_plugin(ok_dir)
+            try:
+                ok_prov = registry.get("source", "ok_src", object)
+                with self.assertRaisesRegex(PluginLoadError, "cannot register providers"):
+                    ok_prov.ctx.register_provider(late_provider)
+                self.assertFalse(registry.has("source", "late_src"))
+            finally:
+                manager.unload("post_lock")
+
+    def test_symlink_reparse_and_submodule_containment_are_enforced(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            outside = root / "outside"
+            outside.mkdir()
+            (outside / "evil_mod.py").write_text("SECRET = 'escaped'\n", encoding="utf-8")
+            outside_plugin = _write_plugin(
+                outside,
+                "escaped_plugin",
+                _base_manifest(id="escaped_plugin", permissions=[], provider_kinds=["source"]),
+                "def register(ctx): pass\n",
+            )
+
+            plugins_root = root / "plugins"
+            plugins_root.mkdir()
+            manager = PluginManager(ProviderRegistry())
+
+            # 1. Real NTFS Junction on Windows (works without admin privileges).
+            if os.name == "nt":
+                junction_dir = plugins_root / "junc_plugin"
+                subprocess.run(
+                    ["cmd", "/c", "mklink", "/J", str(junction_dir), str(outside_plugin)],
+                    check=True,
+                    capture_output=True,
+                )
+                discovered = manager.discover(plugins_root)
+                self.assertEqual(len(discovered), 1)
+                self.assertFalse(discovered[0].ok)
+                self.assertIn("reparse point", discovered[0].error)
+                with self.assertRaisesRegex(PluginManifestError, "symlink or reparse point"):
+                    load_manifest(junction_dir)
+                with self.assertRaisesRegex(PluginManifestError, "symlink or reparse point"):
+                    manager.load_plugin(junction_dir)
+
+                # Submodule escape via NTFS junction inside a valid plugin folder.
+                sub_escape = _write_plugin(
+                    root,
+                    "sub_escape",
+                    _base_manifest(id="sub_escape", permissions=[], provider_kinds=["source"]),
+                    "from .linked_pkg import evil_mod\ndef register(ctx): pass\n",
+                )
+                subprocess.run(
+                    ["cmd", "/c", "mklink", "/J", str(sub_escape / "linked_pkg"), str(outside)],
+                    check=True,
+                    capture_output=True,
+                )
+                with self.assertRaisesRegex(PluginLoadError, "symlink or reparse point"):
+                    manager.load_plugin(sub_escape)
+                self.assertFalse(any(m.startswith("_vietsub_plugin_sub_escape_") for m in sys.modules))
+
+            # 2. Manifest path escape detected via resolve().is_relative_to() even if lstat isn't a link.
+            normal_plugin = _write_plugin(
+                root,
+                "manifest_escape",
+                _base_manifest(id="manifest_escape", permissions=[], provider_kinds=["source"]),
+                "def register(ctx): pass\n",
+            )
+            manifest_file = normal_plugin / MANIFEST_FILENAME
+            real_resolve = Path.resolve
+
+            def fake_resolve(path_self, *args, **kwargs):
+                if path_self == manifest_file:
+                    return (outside_plugin / MANIFEST_FILENAME).resolve()
+                return real_resolve(path_self, *args, **kwargs)
+
+            with patch.object(Path, "resolve", fake_resolve), self.assertRaisesRegex(
+                PluginManifestError, "escapes plugin directory"
+            ):
+                load_manifest(normal_plugin)
+
+            # 3. Tampering with __path__ to import outside plugin directory is blocked.
+            tamper_dir = _write_plugin(
+                root,
+                "path_tamper",
+                _base_manifest(id="path_tamper", permissions=[], provider_kinds=["source"]),
+                f"""
+import sys
+sys.modules[__package__].__path__.append({str(outside)!r})
+from . import evil_mod
+
+def register(ctx):
+    pass
+""",
+            )
+            with self.assertRaisesRegex(PluginLoadError, "escapes plugin directory"):
+                manager.load_plugin(tamper_dir)
+            self.assertFalse(any(m.startswith("_vietsub_plugin_path_tamper_") for m in sys.modules))
 
 
 if __name__ == "__main__":

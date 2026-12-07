@@ -7,14 +7,17 @@ and registers providers into the app's ``ProviderRegistry``.
 """
 from __future__ import annotations
 
+import hashlib
+import importlib.abc
 import importlib.machinery
 import importlib.util
 import json
 import os
 import re
+import stat
 import sys
 import threading
-from collections.abc import Callable, Collection, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType, ModuleType
@@ -35,6 +38,8 @@ from vietsub.core.providers import (
 SDK_API_VERSION = 1
 MANIFEST_FILENAME = "vietsub-plugin.json"
 MAX_MANIFEST_BYTES = 64 * 1024
+_FILE_ATTRIBUTE_REPARSE_POINT = 0x400
+_PLUGIN_NAMESPACE_PREFIX = "_vietsub_plugin_"
 
 PluginPermission = Literal["filesystem_read", "filesystem_write", "network", "subprocess", "secrets"]
 PERMISSIONS: tuple[PluginPermission, ...] = get_args(PluginPermission)
@@ -229,16 +234,52 @@ def parse_manifest(data: object) -> PluginManifest:
     )
 
 
+def _is_symlink_or_reparse(path: Path) -> bool:
+    """Return True when ``path`` is a symlink, NTFS junction, or Windows reparse point."""
+    try:
+        if path.is_symlink():
+            return True
+        isjunction = getattr(os.path, "isjunction", None)
+        if callable(isjunction) and bool(isjunction(path)):
+            return True
+        info = os.lstat(path)
+    except OSError:
+        return False
+    if stat.S_ISLNK(info.st_mode):
+        return True
+    attrs = int(getattr(info, "st_file_attributes", 0))
+    return bool(attrs & _FILE_ATTRIBUTE_REPARSE_POINT)
+
+
+def _assert_not_symlink_or_reparse(path: Path, *, label: str) -> None:
+    if _is_symlink_or_reparse(path):
+        raise PluginManifestError(f"{label} cannot be a symlink or reparse point: {path.name}.")
+
+
 def load_manifest(path: str | os.PathLike[str]) -> PluginManifest:
     """Read and validate ``vietsub-plugin.json`` from a plugin directory or manifest file path."""
     target = Path(path)
-    manifest_path = target / MANIFEST_FILENAME if target.is_dir() else target
+    _assert_not_symlink_or_reparse(target, label="Plugin path")
+    if target.is_dir():
+        resolved_folder = target.resolve()
+        manifest_path = target / MANIFEST_FILENAME
+        _assert_not_symlink_or_reparse(manifest_path, label="Plugin manifest")
+    else:
+        _assert_not_symlink_or_reparse(target.parent, label="Plugin directory")
+        resolved_folder = target.parent.resolve()
+        manifest_path = target
     if not manifest_path.is_file():
         raise PluginManifestError(f"Missing plugin manifest: {manifest_path.name}.")
+    resolved_manifest = manifest_path.resolve()
+    if not resolved_manifest.is_relative_to(resolved_folder):
+        raise PluginManifestError(f"Plugin manifest escapes plugin directory: {manifest_path.name}.")
     try:
-        if manifest_path.stat().st_size > MAX_MANIFEST_BYTES:
+        info = os.lstat(manifest_path)
+        if not stat.S_ISREG(info.st_mode):
+            raise PluginManifestError(f"Plugin manifest must be a regular file: {manifest_path.name}.")
+        if info.st_size > MAX_MANIFEST_BYTES:
             raise PluginManifestError(f"Manifest exceeds {MAX_MANIFEST_BYTES} bytes.")
-        raw_text = manifest_path.read_text(encoding="utf-8-sig")
+        raw_text = resolved_manifest.read_text(encoding="utf-8-sig")
     except OSError as error:
         raise PluginManifestError(f"Could not read plugin manifest: {error}") from error
     try:
@@ -248,8 +289,40 @@ def load_manifest(path: str | os.PathLike[str]) -> PluginManifest:
     return parse_manifest(decoded)
 
 
+def _make_secret_getter(secret_resolver: SecretResolver, plugin_id: str) -> Callable[[str], str]:
+    """Bind secret lookup to one fixed ``plugin_id`` so a plugin cannot query another plugin's bucket."""
+    def _get_secret(key: str) -> str:
+        return secret_resolver(plugin_id, key)
+
+    return _get_secret
+
+
 class PluginContext:
-    """Scoped capability surface passed to a plugin's ``register(context)`` entry point."""
+    """Scoped, read-only capability surface passed to a plugin's ``register(context)`` entry point."""
+
+    __slots__ = (
+        "_granted_permissions",
+        "_logger",
+        "_manifest",
+        "_plugin_dir",
+        "_register_callback",
+        "_registered",
+        "_registration_open",
+        "_secret_getter",
+        "_settings",
+        "_teardowns",
+    )
+
+    _manifest: PluginManifest
+    _plugin_dir: Path
+    _granted_permissions: frozenset[str]
+    _settings: Mapping[str, Any]
+    _register_callback: Callable[[Provider], None]
+    _secret_getter: Callable[[str], str] | None
+    _logger: LogCallback | None
+    _teardowns: list[TeardownCallback]
+    _registered: list[ProviderSpec]
+    _registration_open: bool
 
     def __init__(
         self,
@@ -262,61 +335,104 @@ class PluginContext:
         secret_resolver: SecretResolver | None = None,
         logger: LogCallback | None = None,
     ) -> None:
-        self.manifest = manifest
-        self.plugin_dir = plugin_dir
-        self.granted_permissions = frozenset(granted_permissions)
-        self.settings: Mapping[str, Any] = MappingProxyType(dict(settings or {}))
-        self._register_callback = register_callback
-        self._secret_resolver = secret_resolver
-        self._logger = logger
-        self._teardowns: list[TeardownCallback] = []
-        self._registered: list[ProviderSpec] = []
+        granted = frozenset(granted_permissions)
+        secret_getter = (
+            _make_secret_getter(secret_resolver, manifest.id)
+            if "secrets" in granted and secret_resolver is not None
+            else None
+        )
+        object.__setattr__(self, "_manifest", manifest)
+        object.__setattr__(self, "_plugin_dir", plugin_dir)
+        object.__setattr__(self, "_granted_permissions", granted)
+        object.__setattr__(self, "_settings", MappingProxyType(dict(settings or {})))
+        object.__setattr__(self, "_register_callback", register_callback)
+        object.__setattr__(self, "_secret_getter", secret_getter)
+        object.__setattr__(self, "_logger", logger)
+        object.__setattr__(self, "_teardowns", [])
+        object.__setattr__(self, "_registered", [])
+        object.__setattr__(self, "_registration_open", True)
+
+    def __setattr__(self, name: str, value: object) -> None:
+        raise AttributeError(f"PluginContext is read-only; cannot set {name!r}.")
+
+    def __delattr__(self, name: str) -> None:
+        raise AttributeError(f"PluginContext is read-only; cannot delete {name!r}.")
+
+    @property
+    def manifest(self) -> PluginManifest:
+        return self._manifest
+
+    @property
+    def plugin_dir(self) -> Path:
+        return self._plugin_dir
+
+    @property
+    def granted_permissions(self) -> frozenset[str]:
+        return self._granted_permissions
+
+    @property
+    def settings(self) -> Mapping[str, Any]:
+        return self._settings
+
+    def close_registration(self) -> None:
+        """Irreversibly lock provider registration once the load phase finishes or rolls back."""
+        object.__setattr__(self, "_registration_open", False)
 
     def has_permission(self, permission: str) -> bool:
-        return permission in self.granted_permissions
+        return permission in self._granted_permissions
 
     def require_permission(self, permission: str) -> None:
         if permission not in PERMISSIONS:
             raise PluginPermissionError(f"Unknown permission {permission!r}.")
-        if permission not in self.granted_permissions:
+        if permission not in self._granted_permissions:
             raise PluginPermissionError(
-                f"Plugin {self.manifest.id!r} lacks permission {permission!r}."
+                f"Plugin {self._manifest.id!r} lacks permission {permission!r}."
             )
 
     def get_secret(self, key: str) -> str:
         """Read a host-provided secret scoped to this plugin; requires the ``secrets`` permission."""
         self.require_permission("secrets")
+        if not isinstance(cast(object, key), str):
+            raise TypeError("Secret key must be a string.")
         cleaned = key.strip()
         if not cleaned:
             raise ValueError("Secret key must be a non-empty string.")
-        if self._secret_resolver is None:
+        if self._secret_getter is None:
             return ""
-        return self._secret_resolver(self.manifest.id, cleaned)
+        return self._secret_getter(cleaned)
 
     def log(self, message: str, level: str = "info") -> None:
         if self._logger is not None:
-            self._logger(f"[plugin:{self.manifest.id}] {message}", level)
+            self._logger(f"[plugin:{self._manifest.id}] {message}", level)
 
     def on_unload(self, callback: TeardownCallback) -> None:
         """Register a cleanup hook invoked when this plugin is unloaded."""
+        if not self._registration_open:
+            raise PluginLoadError(
+                f"Plugin {self._manifest.id!r} cannot register unload hooks after loading has finished."
+            )
         if not callable(callback):
             raise TypeError("on_unload callback must be callable.")
         self._teardowns.append(callback)
 
     def register_provider(self, provider: Provider) -> ProviderSpec:
         """Validate kind declaration and protocol conformance, then register ``provider``."""
+        if not self._registration_open:
+            raise PluginLoadError(
+                f"Plugin {self._manifest.id!r} cannot register providers after loading has finished."
+            )
         spec = getattr(provider, "spec", None)
         if not isinstance(spec, ProviderSpec):
             raise TypeError("Provider must expose a ProviderSpec via its 'spec' attribute.")
-        if spec.kind not in self.manifest.provider_kinds:
+        if spec.kind not in self._manifest.provider_kinds:
             raise PluginPermissionError(
-                f"Plugin {self.manifest.id!r} tried to register {spec.kind!r} provider {spec.id!r}, "
-                f"but its manifest only declares {list(self.manifest.provider_kinds)}."
+                f"Plugin {self._manifest.id!r} tried to register {spec.kind!r} provider {spec.id!r}, "
+                f"but its manifest only declares {list(self._manifest.provider_kinds)}."
             )
         expected_protocol = _PROTOCOL_BY_KIND[spec.kind]
         if not isinstance(provider, expected_protocol):
             raise TypeError(
-                f"Plugin {self.manifest.id!r} provider {spec.id!r} ({spec.kind}) "
+                f"Plugin {self._manifest.id!r} provider {spec.id!r} ({spec.kind}) "
                 f"must implement {expected_protocol.__name__}."
             )
         self._register_callback(provider)
@@ -388,48 +504,160 @@ class PluginLoadReport:
         }
 
 
+_PLUGIN_IMPORT_LOCK = threading.RLock()
+_PLUGIN_ROOTS: dict[str, Path] = {}
+
+
+def _plugin_namespace(plugin_id: str) -> str:
+    """Build a collision-free synthetic root package name for ``plugin_id``."""
+    safe_id = plugin_id.replace("-", "_")
+    digest = hashlib.sha256(plugin_id.encode("utf-8")).hexdigest()[:8]
+    return f"{_PLUGIN_NAMESPACE_PREFIX}{safe_id}_{digest}"
+
+
+def _assert_contained_entry(path: Path, root: Path, *, label: str) -> Path:
+    if _is_symlink_or_reparse(path):
+        raise PluginLoadError(f"{label} cannot be a symlink or reparse point: {path.name}.")
+    resolved = path.resolve()
+    if not resolved.is_relative_to(root):
+        raise PluginLoadError(f"{label} escapes plugin directory: {path.name}.")
+    return resolved
+
+
+def _resolve_submodule_target(
+    plugin_root: Path,
+    segments: tuple[str, ...],
+) -> tuple[Path, Literal["module", "package", "namespace"]] | None:
+    current = plugin_root
+    for part in segments[:-1]:
+        current = current / part
+        if _is_symlink_or_reparse(current):
+            raise PluginLoadError(f"Plugin submodule path cannot use a symlink or reparse point: {part!r}.")
+        if not current.is_dir():
+            return None
+        if not current.resolve().is_relative_to(plugin_root):
+            raise PluginLoadError(f"Plugin submodule path escapes plugin directory: {part!r}.")
+    leaf = segments[-1]
+    pkg_dir = current / leaf
+    pkg_init = pkg_dir / "__init__.py"
+    mod_file = current / f"{leaf}.py"
+    if _is_symlink_or_reparse(pkg_dir):
+        raise PluginLoadError(f"Plugin submodule directory cannot be a symlink or reparse point: {leaf!r}.")
+    if _is_symlink_or_reparse(pkg_init):
+        raise PluginLoadError(f"Plugin submodule file cannot be a symlink or reparse point: {pkg_init.name}.")
+    if _is_symlink_or_reparse(mod_file):
+        raise PluginLoadError(f"Plugin submodule file cannot be a symlink or reparse point: {mod_file.name}.")
+    if pkg_dir.is_dir():
+        resolved_dir = _assert_contained_entry(pkg_dir, plugin_root, label="Plugin submodule directory")
+        if pkg_init.is_file():
+            resolved_init = _assert_contained_entry(pkg_init, plugin_root, label="Plugin submodule")
+            return resolved_init, "package"
+        return resolved_dir, "namespace"
+    if mod_file.is_file():
+        resolved_mod = _assert_contained_entry(mod_file, plugin_root, label="Plugin submodule")
+        return resolved_mod, "module"
+    return None
+
+
+class _PluginSubmoduleFinder(importlib.abc.MetaPathFinder):
+    """Contain relative submodule imports under ``_vietsub_plugin_*`` inside each plugin directory."""
+
+    def find_spec(
+        self,
+        fullname: str,
+        path: Sequence[str] | None,
+        target: ModuleType | None = None,
+    ) -> importlib.machinery.ModuleSpec | None:
+        del target
+        if not fullname.startswith(_PLUGIN_NAMESPACE_PREFIX):
+            return None
+        root_pkg, sep, remainder = fullname.partition(".")
+        with _PLUGIN_IMPORT_LOCK:
+            plugin_root = _PLUGIN_ROOTS.get(root_pkg)
+        if plugin_root is None or not sep or not remainder:
+            return None
+        segments = tuple(remainder.split("."))
+        if any(not _MODULE_SEGMENT.match(segment) for segment in segments):
+            raise PluginLoadError(f"Invalid plugin submodule name: {fullname!r}.")
+        if path:
+            for entry in path:
+                entry_path = Path(entry)
+                if _is_symlink_or_reparse(entry_path) or not entry_path.resolve().is_relative_to(plugin_root):
+                    raise PluginLoadError(f"Plugin module search path escapes plugin directory: {entry!r}.")
+        located = _resolve_submodule_target(plugin_root, segments)
+        if located is None:
+            return None
+        resolved_target, kind = located
+        if kind == "namespace":
+            spec = importlib.machinery.ModuleSpec(fullname, loader=None, is_package=True)
+            spec.submodule_search_locations = []
+            return spec
+        is_package = kind == "package"
+        loader = importlib.machinery.SourceFileLoader(fullname, str(resolved_target))
+        return importlib.util.spec_from_file_location(
+            fullname,
+            str(resolved_target),
+            loader=loader,
+            submodule_search_locations=[] if is_package else None,
+        )
+
+
+_PLUGIN_FINDER = _PluginSubmoduleFinder()
+
+
+def _ensure_plugin_finder() -> None:
+    with _PLUGIN_IMPORT_LOCK:
+        if _PLUGIN_FINDER not in sys.meta_path:
+            sys.meta_path.insert(0, _PLUGIN_FINDER)
+
+
+def _purge_plugin_modules(root_pkg: str) -> None:
+    """Remove ``root_pkg``, every loaded submodule beneath it, and its finder registration."""
+    with _PLUGIN_IMPORT_LOCK:
+        _PLUGIN_ROOTS.pop(root_pkg, None)
+    prefix = root_pkg + "."
+    for name in [mod for mod in list(sys.modules) if mod == root_pkg or mod.startswith(prefix)]:
+        sys.modules.pop(name, None)
+
+
 def _resolve_entry_file(plugin_dir: Path, segments: tuple[str, ...]) -> tuple[Path, bool]:
     """Locate the Python file for ``segments`` inside ``plugin_dir``, blocking path escape."""
+    if _is_symlink_or_reparse(plugin_dir):
+        raise PluginLoadError(f"Plugin directory cannot be a symlink or reparse point: {plugin_dir.name}.")
     root = plugin_dir.resolve()
-    module_file = root.joinpath(*segments[:-1], f"{segments[-1]}.py")
-    package_init = root.joinpath(*segments, "__init__.py")
-    candidate = package_init if package_init.is_file() else module_file
-    if not candidate.is_file():
+    located = _resolve_submodule_target(root, segments)
+    if located is None or located[1] == "namespace":
         raise PluginLoadError(f"Plugin entry module '{'.'.join(segments)}' not found inside {plugin_dir.name}.")
-    resolved = candidate.resolve()
-    if not resolved.is_relative_to(root):
-        raise PluginLoadError(f"Plugin entry module escapes plugin directory: {candidate.name}.")
-    return resolved, candidate == package_init
+    resolved, kind = located
+    return resolved, kind == "package"
 
 
 def _import_plugin_module(plugin_id: str, plugin_dir: Path, segments: tuple[str, ...]) -> ModuleType:
     """Import the plugin's module under a private namespace without mutating ``sys.path``."""
     entry_file, is_package = _resolve_entry_file(plugin_dir, segments)
-    safe_id = plugin_id.replace("-", "_")
-    root_pkg = f"_vietsub_plugin_{safe_id}"
-    loaded_names: list[str] = []
+    root_pkg = _plugin_namespace(plugin_id)
+    pkg_dir = plugin_dir.resolve()
+    _ensure_plugin_finder()
+    with _PLUGIN_IMPORT_LOCK:
+        _PLUGIN_ROOTS[root_pkg] = pkg_dir
     try:
-        # Ensure parent synthetic packages exist so relative imports inside the plugin work.
-        pkg_dir = plugin_dir.resolve()
+        # Ensure parent synthetic packages exist so relative imports inside the plugin work
+        # while delegating all submodule resolution through _PluginSubmoduleFinder.
         if root_pkg not in sys.modules:
             pkg = ModuleType(root_pkg)
-            pkg.__path__ = [str(pkg_dir)]
+            pkg.__path__ = []
             pkg.__package__ = root_pkg
             sys.modules[root_pkg] = pkg
-            loaded_names.append(root_pkg)
         current_name = root_pkg
-        current_dir = pkg_dir
         for part in segments[:-1]:
             current_name = f"{current_name}.{part}"
-            current_dir = current_dir / part
             if current_name not in sys.modules:
                 sub = ModuleType(current_name)
-                sub.__path__ = [str(current_dir)]
+                sub.__path__ = []
                 sub.__package__ = current_name
                 sys.modules[current_name] = sub
-                loaded_names.append(current_name)
         full_name = f"{root_pkg}.{'.'.join(segments)}"
-        sub_locations = [str(entry_file.parent)] if is_package else None
+        sub_locations: list[str] | None = [] if is_package else None
         loader = importlib.machinery.SourceFileLoader(full_name, str(entry_file))
         spec = importlib.util.spec_from_file_location(
             full_name, str(entry_file), loader=loader, submodule_search_locations=sub_locations
@@ -438,16 +666,13 @@ def _import_plugin_module(plugin_id: str, plugin_dir: Path, segments: tuple[str,
             raise PluginLoadError(f"Could not construct module spec for {entry_file.name}.")
         module = importlib.util.module_from_spec(spec)
         sys.modules[full_name] = module
-        loaded_names.append(full_name)
         spec.loader.exec_module(module)
         return module
     except PluginError:
-        for name in reversed(loaded_names):
-            sys.modules.pop(name, None)
+        _purge_plugin_modules(root_pkg)
         raise
     except Exception as error:
-        for name in reversed(loaded_names):
-            sys.modules.pop(name, None)
+        _purge_plugin_modules(root_pkg)
         raise PluginLoadError(f"Failed to import plugin {plugin_id!r}: {error}") from error
 
 
@@ -477,18 +702,38 @@ class PluginManager:
     def discover(self, directory: str | os.PathLike[str]) -> list[PluginDiscoveryItem]:
         """Inspect immediate subdirectories of ``directory`` for ``vietsub-plugin.json``."""
         root = Path(directory)
+        if _is_symlink_or_reparse(root):
+            return [PluginDiscoveryItem(root, error="Plugins root cannot be a symlink or reparse point.")]
         if not root.is_dir():
             return []
         resolved_root = root.resolve()
         items: list[PluginDiscoveryItem] = []
         for entry in sorted(root.iterdir(), key=lambda p: p.name.casefold()):
-            if entry.name.startswith((".", "_")) or not entry.is_dir():
+            if entry.name.startswith((".", "_")):
+                continue
+            if _is_symlink_or_reparse(entry):
+                items.append(
+                    PluginDiscoveryItem(entry, error="Plugin directory cannot be a symlink or reparse point.")
+                )
+                continue
+            if not entry.is_dir():
                 continue
             resolved_entry = entry.resolve()
             if not resolved_entry.is_relative_to(resolved_root):
                 items.append(PluginDiscoveryItem(entry, error="Plugin directory escapes plugins root via symlink."))
                 continue
-            if not (entry / MANIFEST_FILENAME).is_file():
+            manifest_path = entry / MANIFEST_FILENAME
+            if _is_symlink_or_reparse(manifest_path):
+                items.append(
+                    PluginDiscoveryItem(resolved_entry, error="Plugin manifest cannot be a symlink or reparse point.")
+                )
+                continue
+            if not manifest_path.is_file():
+                continue
+            if not manifest_path.resolve().is_relative_to(resolved_entry):
+                items.append(
+                    PluginDiscoveryItem(resolved_entry, error="Plugin manifest escapes plugin directory.")
+                )
                 continue
             try:
                 manifest = load_manifest(entry)
@@ -509,6 +754,14 @@ class PluginManager:
         for spec in reversed(tuple(specs)):
             self._registry_for(spec.kind).unregister(spec.kind, spec.id)
 
+    def _run_teardowns(self, plugin_id: str, teardowns: Iterable[TeardownCallback]) -> None:
+        for teardown in reversed(tuple(teardowns)):
+            try:
+                teardown()
+            except Exception as error:  # noqa: BLE001 - third-party teardown must not abort cleanup
+                if self._logger is not None:
+                    self._logger(f"[plugin:{plugin_id}] teardown error: {error}", "error")
+
     def load_plugin(
         self,
         plugin_dir: str | os.PathLike[str],
@@ -518,10 +771,11 @@ class PluginManager:
     ) -> LoadedPlugin:
         """Validate, permission-check, import, and register one plugin directory."""
         folder = Path(plugin_dir)
+        _assert_not_symlink_or_reparse(folder, label="Plugin directory")
         if not folder.is_dir():
             raise PluginManifestError(f"Plugin directory does not exist: {folder}")
+        manifest = load_manifest(folder)
         resolved_folder = folder.resolve()
-        manifest = load_manifest(resolved_folder)
         effective_allowed = (
             self.allowed_permissions if allow_permissions is None else frozenset(allow_permissions)
         )
@@ -531,29 +785,37 @@ class PluginManager:
         with self._lock:
             if manifest.id in self._loaded:
                 raise PluginLoadError(f"Plugin {manifest.id!r} is already loaded.")
-            module = _import_plugin_module(manifest.id, resolved_folder, segments)
-            entry_callable = getattr(module, callable_name, None)
-            if not callable(entry_callable):
-                raise PluginLoadError(
-                    f"Plugin {manifest.id!r} entry_point {manifest.entry_point!r} is missing or not callable."
-                )
+            root_pkg = _plugin_namespace(manifest.id)
             registered_specs: list[ProviderSpec] = []
-
-            def _do_register(provider: Provider) -> None:
-                target = self._registry_for(provider.spec.kind)
-                target.register(provider)
-                registered_specs.append(provider.spec)
-
-            context = PluginContext(
-                manifest,
-                resolved_folder,
-                granted_permissions=granted,
-                register_callback=_do_register,
-                settings=settings,
-                secret_resolver=self._secret_resolver,
-                logger=self._logger,
-            )
+            context: PluginContext | None = None
+            registration_open = True
+            succeeded = False
             try:
+                module = _import_plugin_module(manifest.id, resolved_folder, segments)
+                entry_callable = getattr(module, callable_name, None)
+                if not callable(entry_callable):
+                    raise PluginLoadError(
+                        f"Plugin {manifest.id!r} entry_point {manifest.entry_point!r} is missing or not callable."
+                    )
+
+                def _do_register(provider: Provider) -> None:
+                    if not registration_open:
+                        raise PluginLoadError(
+                            f"Plugin {manifest.id!r} cannot register providers after loading has finished."
+                        )
+                    target = self._registry_for(provider.spec.kind)
+                    target.register(provider)
+                    registered_specs.append(provider.spec)
+
+                context = PluginContext(
+                    manifest,
+                    resolved_folder,
+                    granted_permissions=granted,
+                    register_callback=_do_register,
+                    settings=settings,
+                    secret_resolver=self._secret_resolver if "secrets" in granted else None,
+                    logger=self._logger,
+                )
                 returned = entry_callable(context)
                 if callable(returned):
                     context.on_unload(cast(TeardownCallback, returned))
@@ -561,23 +823,30 @@ class PluginManager:
                     raise PluginLoadError(
                         f"Plugin {manifest.id!r} did not register any providers."
                     )
+                record = LoadedPlugin(
+                    manifest=manifest,
+                    path=resolved_folder,
+                    granted_permissions=granted,
+                    providers=tuple(registered_specs),
+                    teardowns=context.teardown_hooks,
+                )
+                self._loaded[manifest.id] = record
+                succeeded = True
+                context.log(f"Loaded {len(record.providers)} provider(s): {', '.join(s.id for s in record.providers)}")
+                return record
             except PluginError:
-                self._rollback(registered_specs)
                 raise
             except Exception as error:
-                self._rollback(registered_specs)
                 raise PluginLoadError(f"Plugin {manifest.id!r} registration failed: {error}") from error
-
-            record = LoadedPlugin(
-                manifest=manifest,
-                path=resolved_folder,
-                granted_permissions=granted,
-                providers=tuple(registered_specs),
-                teardowns=context.teardown_hooks,
-            )
-            self._loaded[manifest.id] = record
-            context.log(f"Loaded {len(record.providers)} provider(s): {', '.join(s.id for s in record.providers)}")
-            return record
+            finally:
+                registration_open = False
+                if context is not None:
+                    context.close_registration()
+                if not succeeded:
+                    self._rollback(registered_specs)
+                    if context is not None:
+                        self._run_teardowns(manifest.id, context.teardown_hooks)
+                    _purge_plugin_modules(root_pkg)
 
     def load_directory(
         self,
@@ -622,15 +891,8 @@ class PluginManager:
             if record is None:
                 return False
             self._rollback(record.providers)
-            for teardown in reversed(record.teardowns):
-                try:
-                    teardown()
-                except Exception as error:  # noqa: BLE001 - third-party teardown must not abort unload cleanup
-                    if self._logger is not None:
-                        self._logger(f"[plugin:{plugin_id}] teardown error: {error}", "error")
-            prefix = f"_vietsub_plugin_{plugin_id.replace('-', '_')}"
-            for name in [mod for mod in sys.modules if mod == prefix or mod.startswith(prefix + ".")]:
-                sys.modules.pop(name, None)
+            self._run_teardowns(plugin_id, record.teardowns)
+            _purge_plugin_modules(_plugin_namespace(plugin_id))
             return True
 
     def get(self, plugin_id: str) -> LoadedPlugin | None:
