@@ -42,6 +42,17 @@ class Choice:
             raise ValueError(f"{key}: giá trị không được hỗ trợ.")
 
 
+class DynamicChoice:
+    """One of a runtime-supplied set of strings (e.g. built-in + plugin TTS providers)."""
+
+    def __init__(self, supplier):
+        self.supplier = supplier
+
+    def check(self, key, value):
+        if not isinstance(value, str) or value not in self.supplier():
+            raise ValueError(f"{key}: giá trị không được hỗ trợ.")
+
+
 class Number:
     """A finite int or float inside a closed range."""
 
@@ -106,7 +117,7 @@ SCHEMA = (
     ("encoder", Choice("auto", "libx264", "h264_nvenc")),
     ("audio_mode", Choice("original", "mute", "instrumental")),
     ("audio_format", Choice("wav", "mp3")),
-    ("tts_provider", Choice(*tts_names())),
+    ("tts_provider", DynamicChoice(tts_names)),
     ("blur_strength", Number(1, 40)),
     ("padding_px", Number(0, 100)),
     ("solid_opacity", Number(0, 1)),

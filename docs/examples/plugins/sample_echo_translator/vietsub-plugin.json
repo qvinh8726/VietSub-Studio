@@ -1,0 +1,12 @@
+{
+  "id": "sample_echo_translator",
+  "name": "Sample Echo Translator",
+  "version": "1.0.0",
+  "api_version": 1,
+  "entry_point": "plugin:register",
+  "provider_kinds": ["translation"],
+  "permissions": ["filesystem_read", "filesystem_write"],
+  "description": "Reference VietSub Studio v3 translation plugin that parses an input SRT, annotates each cue, and writes the output SRT atomically.",
+  "author": "VietSub Studio",
+  "enabled_by_default": true
+}

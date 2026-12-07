@@ -104,6 +104,15 @@ class ProviderRegistry:
                 raise ValueError(f"The {spec.kind} provider {spec.id!r} is already registered")
             self._providers[(spec.kind, spec.id)] = provider
 
+    def unregister(self, kind: ProviderKind, provider_id: str) -> bool:
+        """Remove a registered provider (used when unloading plugins). Returns True if it existed."""
+        with self._lock:
+            return self._providers.pop((kind, provider_id), None) is not None
+
+    def has(self, kind: ProviderKind, provider_id: str) -> bool:
+        with self._lock:
+            return (kind, provider_id) in self._providers
+
     def get(self, kind: ProviderKind, provider_id: str, protocol: type[P]) -> P:
         with self._lock:
             provider = self._providers.get((kind, provider_id))
@@ -125,6 +134,11 @@ class ProviderRegistry:
     def specs(self, kind: ProviderKind) -> tuple[ProviderSpec, ...]:
         with self._lock:
             return tuple(provider.spec for (entry_kind, _), provider in self._providers.items() if entry_kind == kind)
+
+    def all_specs(self) -> tuple[ProviderSpec, ...]:
+        """Every registered spec across all kinds, in registration order."""
+        with self._lock:
+            return tuple(provider.spec for provider in self._providers.values())
 
     def ids(self, kind: ProviderKind) -> tuple[str, ...]:
         return tuple(spec.id for spec in self.specs(kind))
