@@ -226,6 +226,7 @@ MAX_LOCAL_VIDEO_BYTES = 8 * 1024 * 1024 * 1024
 APP_VERSION = "2.1.0"
 GITHUB_REPOSITORY = "qvinh8726/VietSub-Studio"
 LATEST_RELEASE_API = f"https://api.github.com/repos/{GITHUB_REPOSITORY}/releases/latest"
+RELEASES_API = app_updater.RELEASES_API
 LATEST_RELEASE_URL = f"https://github.com/{GITHUB_REPOSITORY}/releases/latest"
 UPDATE_CACHE_TTL_SECONDS = 15 * 60
 UPDATE_DOWNLOAD_MAX_BYTES = 512 * 1024 * 1024
@@ -382,7 +383,23 @@ validate_release_url = app_updater.validate_release_url
 validate_release_download_url = app_updater.validate_release_download_url
 
 
-def fetch_latest_release_payload():
+select_latest_release = app_updater.select_latest_release
+
+
+def reset_update_cache():
+    with update_cache_lock:
+        update_cache.update({"checked_at": 0.0, "status": None, "include_prereleases": False})
+
+
+def fetch_latest_release_payload(*, include_prereleases=None):
+    use_prereleases = (
+        update_prereleases_enabled() if include_prereleases is None else bool(include_prereleases)
+    )
+    if use_prereleases:
+        return app_updater.fetch_latest_release_payload(
+            current_version=APP_VERSION,
+            include_prereleases=True,
+        )
     return app_updater.fetch_latest_release_payload(current_version=APP_VERSION)
 
 
@@ -392,14 +409,23 @@ signed_release_asset_names = app_updater.signed_release_asset_names
 select_update_assets = app_updater.select_update_assets
 
 
-def get_update_status(force=False):
+def get_update_status(force=False, *, include_prereleases=None):
+    use_prereleases = (
+        update_prereleases_enabled() if include_prereleases is None else bool(include_prereleases)
+    )
+    fetch_fn = (
+        (lambda: fetch_latest_release_payload(include_prereleases=True))
+        if use_prereleases
+        else fetch_latest_release_payload
+    )
     return app_updater.get_update_status(
         force=force,
         cache=update_cache,
         cache_lock=update_cache_lock,
         current_version=APP_VERSION,
-        fetch_payload=fetch_latest_release_payload,
+        fetch_payload=fetch_fn,
         supports_update=supports_in_place_update,
+        include_prereleases=use_prereleases,
     )
 
 
@@ -4215,6 +4241,7 @@ app.register_blueprint(routes_settings.bp)
 app.register_blueprint(routes_vietsub.bp)
 app.register_blueprint(routes_audio.bp)
 update_check_enabled = routes_system.update_check_enabled
+update_prereleases_enabled = routes_system.update_prereleases_enabled
 
 
 def project_for_job(job_id):

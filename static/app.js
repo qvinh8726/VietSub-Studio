@@ -179,6 +179,10 @@
                     automaticUpdateSupported = Boolean(data.automatic_update_supported);
                     pill.className = 'status-pill update';
                     pill.querySelector('span').textContent = t('app.co_v_latest_version', {latest_version: data.latest_version});
+                    const bannerLabel = byId('update-banner-label');
+                    if (bannerLabel) {
+                        bannerLabel.textContent = data.is_prerelease ? t('app.ban_cap_nhat_beta') : t('shell.ban_cap_nhat_moi');
+                    }
                     byId('update-title').textContent = t('app.vietsub_studio_v_latest_version', {latest_version: data.latest_version});
                     byId('update-copy').textContent = automaticUpdateSupported
                         ? t('app.ban_dang_dung_v_current', {current_version: data.current_version})
@@ -186,12 +190,21 @@
                     byId('update-btn').textContent = automaticUpdateSupported ? t('app.tai_cai_ngay') : t('app.mo_trang_tai');
                     byId('update-banner').hidden = false;
                     showToast(t('app.co_ban_cap_nhat_v', {latest_version: data.latest_version}));
-                    if (help && force) help.textContent = t('app.co_ban_moi_v_latest', {latest_version: data.latest_version});
+                    if (help && force) {
+                        help.textContent = data.is_prerelease
+                            ? t('app.co_ban_beta_v_latest', {latest_version: data.latest_version})
+                            : t('app.co_ban_moi_v_latest', {latest_version: data.latest_version});
+                    }
                 } else {
                     pill.className = 'status-pill ready';
                     pill.querySelector('span').textContent = t('app.v_current_version_moi_nhat', {current_version: data.current_version});
                     pill.title = '';
-                    if (help && force) help.textContent = t('app.ban_dang_dung_ban_moi', {current_version: data.current_version});
+                    byId('update-banner').hidden = true;
+                    if (help && force) {
+                        help.textContent = data.channel === 'beta'
+                            ? t('app.ban_dang_dung_ban_moi_beta', {current_version: data.current_version})
+                            : t('app.ban_dang_dung_ban_moi', {current_version: data.current_version});
+                    }
                 }
             } catch (_) {
                 pill.querySelector('span').textContent = `v${appVersion}`;
@@ -1507,6 +1520,7 @@
                 byId('setting-frames-skip').value = data.ocr_frames_to_skip == null ? '' : String(data.ocr_frames_to_skip);
                 byId('setting-edge-background').checked = data.edge_background !== false;
                 byId('setting-check-updates').checked = data.check_updates_on_start !== false;
+                byId('setting-update-prereleases').checked = data.update_include_prereleases === true;
                 byId('setting-ui-language').value = window.VietSubI18n?.language() || 'vi';
                 saveRequestedLanguage(data.ui_language);
                 byId('setting-auto-delete-source-video').checked = data.auto_delete_source_video === true;
@@ -1573,7 +1587,7 @@
         async function saveSettingsNow(options = {}) {
             try {
                 const provider = byId('setting-translation-provider').value;
-                const payload = {translation_provider:provider, translation_instructions:byId('setting-translation-instructions').value.trim(), notebook_url:byId('setting-notebook').value.trim(), output_dir:byId('setting-output').value.trim(), ocr_lang:byId('ocr-lang').value, ocr_model_mode:byId('setting-ocr-speed').value, ocr_frames_to_skip:byId('setting-frames-skip').value === '' ? null : Number(byId('setting-frames-skip').value), edge_background:byId('setting-edge-background').checked, check_updates_on_start:byId('setting-check-updates').checked};
+                const payload = {translation_provider:provider, translation_instructions:byId('setting-translation-instructions').value.trim(), notebook_url:byId('setting-notebook').value.trim(), output_dir:byId('setting-output').value.trim(), ocr_lang:byId('ocr-lang').value, ocr_model_mode:byId('setting-ocr-speed').value, ocr_frames_to_skip:byId('setting-frames-skip').value === '' ? null : Number(byId('setting-frames-skip').value), edge_background:byId('setting-edge-background').checked, check_updates_on_start:byId('setting-check-updates').checked, update_include_prereleases:byId('setting-update-prereleases').checked === true};
                 payload.auto_delete_source_video = byId('setting-auto-delete-source-video').checked === true;
                 payload.generate_publish_metadata = byId('setting-generate-publish-metadata').checked === true;
                 if (byId('queue-auto-edit')) {
@@ -2983,6 +2997,10 @@
             byId('create-shortcut-btn').onclick=createDesktopShortcut;
             byId('export-diagnostics-btn').onclick=()=>runOnce('export-diagnostics', exportDiagnostics);
             byId('setting-check-updates').addEventListener('change', saveSettings);
+            byId('setting-update-prereleases').addEventListener('change', async () => {
+                await saveSettingsNow();
+                if (byId('setting-check-updates').checked) checkForUpdate(true);
+            });
             byId('setting-ui-language').addEventListener('change', event => switchLanguage(event.target.value));
             byId('check-update-btn').onclick=()=>runOnce('check-update', () => checkForUpdate(true));
             byId('health-btn').onclick=loadHealth;

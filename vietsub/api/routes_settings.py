@@ -28,7 +28,8 @@ SETTINGS_BODY = Body({
     "output_dir": Field("string", nullable=True), "crop_coords": Field("object", nullable=True),
     "edge_background": Field("boolean"), "sakuga_vfx_enabled": Field("boolean"),
     "workbench_layout": Field("object", nullable=True), "cookies_file": Field("string", nullable=True),
-    "source_cookies": Field("object"), "check_updates_on_start": Field("boolean"), "ui_language": Field("string"),
+    "source_cookies": Field("object"), "check_updates_on_start": Field("boolean"),
+    "update_include_prereleases": Field("boolean"), "ui_language": Field("string"),
 })
 GLOSSARY_BODY = Body({"name": Field("string"), "entries": Field("array"), "style_note": Field("string"),
                       "activate": Field("boolean")})
@@ -49,6 +50,20 @@ def apply_videocr_setting(config, data):
     value = data["videocr_path"]
     # An empty value clears the choice and returns to the automatic search.
     config["videocr_path"] = "" if value is None or (isinstance(value, str) and not value.strip()) else host.validate_videocr_path(value)
+
+
+def apply_update_settings(config, data):
+    """Validate and store update check and Beta (pre-release) channel settings."""
+    if "check_updates_on_start" in data:
+        if not isinstance(data["check_updates_on_start"], bool):
+            raise ValueError("Tuỳ chọn tự kiểm tra bản mới phải là true hoặc false.")
+        config["check_updates_on_start"] = data["check_updates_on_start"]
+    if "update_include_prereleases" in data:
+        if type(data["update_include_prereleases"]) is not bool:
+            raise ValueError("Tuỳ chọn nhận bản thử nghiệm (Beta) phải là true hoặc false.")
+        if config.get("update_include_prereleases", False) is not data["update_include_prereleases"]:
+            host.reset_update_cache()
+        config["update_include_prereleases"] = data["update_include_prereleases"]
 
 
 def apply_browser_settings(config, data):
@@ -163,10 +178,7 @@ def apply_settings_update(data):
             if not isinstance(data["edge_background"], bool):
                 raise ValueError("Tuỳ chọn chạy trình duyệt ẩn không hợp lệ.")
             config["edge_background"] = data["edge_background"]
-        if "check_updates_on_start" in data:
-            if not isinstance(data["check_updates_on_start"], bool):
-                raise ValueError("Tuỳ chọn tự kiểm tra bản mới phải là true hoặc false.")
-            config["check_updates_on_start"] = data["check_updates_on_start"]
+        apply_update_settings(config, data)
         if "ui_language" in data:
             config["ui_language"] = ui_language.validate(data["ui_language"])
         if "sakuga_vfx_enabled" in data:
@@ -315,6 +327,7 @@ def handle_settings():
             **host.videocr_settings_fields(config),
             "edge_background": bool(config.get("edge_background", True)),
             "check_updates_on_start": host.update_check_enabled(config),
+            "update_include_prereleases": host.update_prereleases_enabled(config),
             "ui_language": ui_language.saved(config),
             **host.workbench_settings_fields(config),
             **host.storage_settings_fields(config),
