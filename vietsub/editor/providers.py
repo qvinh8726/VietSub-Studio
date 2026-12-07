@@ -88,13 +88,20 @@ def requires_key(spec):
 
 
 def max_workers(spec):
-    return spec.defaults["max_workers"]
+    value = spec.defaults.get("max_workers", 2)
+    return value if type(value) is int and value >= 1 else 2
 
 
 def configured_workers(spec, config):
     """The provider's worker setting (1..max_workers); a bad setting is refused, never clamped."""
-    key, maximum = spec.defaults["workers_setting"], spec.defaults["max_workers"]
-    value = config.get(key, spec.defaults["workers"])
+    maximum = max_workers(spec)
+    default_workers = spec.defaults.get("workers", 1)
+    if type(default_workers) is not int or not 1 <= default_workers <= maximum:
+        default_workers = 1
+    key = spec.defaults.get("workers_setting")
+    if not key:
+        return default_workers
+    value = config.get(key, default_workers)
     if type(value) is not int or not 1 <= value <= maximum:
         raise ValueError(f"{key} phải là số nguyên từ 1 đến {maximum}.")
     return value

@@ -68,6 +68,9 @@ class RegistryTests(unittest.TestCase):
     def test_an_id_is_registered_once_and_a_missing_or_mismatched_provider_is_an_error(self):
         registry = ProviderRegistry()
         registry.register(EchoTranslation())
+        self.assertTrue(registry.has("translation", "echo"))
+        self.assertFalse(registry.has("ocr", "echo"))
+        self.assertEqual([spec.id for spec in registry.all_specs()], ["echo"])
         with self.assertRaisesRegex(ValueError, "already registered"):
             registry.register(EchoTranslation())
         with self.assertRaises(UnknownProvider):
@@ -76,6 +79,9 @@ class RegistryTests(unittest.TestCase):
             registry.ocr("echo")
         with self.assertRaisesRegex(TypeError, "does not implement OcrProvider"):
             registry.get("translation", "echo", OcrProvider)
+        self.assertTrue(registry.unregister("translation", "echo"))
+        self.assertFalse(registry.unregister("translation", "echo"))
+        self.assertFalse(registry.has("translation", "echo"))
 
 
 class BuiltinProviderTests(unittest.TestCase):
