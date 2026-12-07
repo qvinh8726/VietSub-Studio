@@ -353,6 +353,30 @@ class RedactionAndTestingFalseLeakTests(unittest.TestCase):
         self.assertIn("<APP_RUNTIME>", scrubbed_err)
         self.assertIn("out.log", scrubbed_err)
 
+    def test_redaction_scrubs_escaped_windows_paths_extra_headers_and_sk_underscore_keys(self):
+        eleven_key = "sk_0123456789abcdef0123456789abcdef"
+        mcp_token = "mcp-secret-token-value-12345"
+        azure_key = "azure-subscription-secret-98765"
+        line = (
+            f"PermissionError(13, 'Access denied', 'C:\\\\Users\\\\Nguyen Van A\\\\AppData\\\\Local\\\\app_config.json') "
+            f'path="D:\\\\Users\\\\Alice" '
+            f"X-VietSub-MCP-Token: {mcp_token} "
+            f"xi-api-key: {eleven_key} "
+            f"Ocp-Apim-Subscription-Key: {azure_key} "
+            f"raw={eleven_key}"
+        )
+        scrubbed = redaction.redact_error(line)
+        self.assertNotIn("Nguyen Van A", scrubbed)
+        self.assertNotIn("Alice", scrubbed)
+        self.assertNotIn(mcp_token, scrubbed)
+        self.assertNotIn(eleven_key, scrubbed)
+        self.assertNotIn(azure_key, scrubbed)
+        self.assertIn("<USER_HOME>", scrubbed)
+        self.assertIn("app_config.json", scrubbed)
+        self.assertIn("X-VietSub-MCP-Token: [REDACTED]", scrubbed)
+        self.assertIn("Ocp-Apim-Subscription-Key: [REDACTED]", scrubbed)
+        self.assertIn("raw=[REDACTED_KEY]", scrubbed)
+
     def test_logs_and_progress_tab_scrub_dpapi_secrets_and_tokens(self):
         dpapi_secret = "custom-dpapi-secret-value-xyz"
         protected = app.protect_text_secret(dpapi_secret)

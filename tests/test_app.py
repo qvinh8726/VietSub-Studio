@@ -1682,6 +1682,28 @@ class ConfigFileSafetyTests(unittest.TestCase):
             self.assertEqual(config_path.read_bytes(), original_bytes)
             self.assertEqual(list(Path(temporary_dir).glob("*.corrupt-*")), [])
 
+    def test_config_write_lock_is_reentrant_and_serializes_reads(self):
+        with tempfile.TemporaryDirectory() as temporary_dir:
+            config_path = Path(temporary_dir) / "app_config.json"
+            config_path.write_text(json.dumps({"notebook_url": self.NOTEBOOK_URL}), encoding="utf-8")
+            with patch.object(app, "CONFIG_PATH", str(config_path)):
+                with app.config_write_lock:
+                    # Same thread can re-enter config_write_lock inside load_app_config without deadlocking.
+                    self.assertEqual(app.load_app_config()["notebook_url"], self.NOTEBOOK_URL)
+                    finished = threading.Event()
+                    loaded = []
+
+                    def reader():
+                        loaded.append(app.load_app_config()["notebook_url"])
+                        finished.set()
+
+                    thread = threading.Thread(target=reader, daemon=True)
+                    thread.start()
+                    self.assertFalse(finished.wait(0.08), "reader must wait while config_write_lock is held")
+                self.assertTrue(finished.wait(5.0))
+                thread.join(5.0)
+                self.assertEqual(loaded, [self.NOTEBOOK_URL])
+
 
 class SecurityBoundaryTests(unittest.TestCase):
     def setUp(self):
@@ -1707,6 +1729,16 @@ class SecurityBoundaryTests(unittest.TestCase):
         )
         response = self.client.get("/api/progress", headers=self.api_headers())
         self.assertEqual(response.status_code, 200)
+
+    def test_local_host_allows_ipv6_loopback_without_port_and_rejects_malformed_hosts(self):
+        for host_header in ("[::1]", "[::1]:5000", "127.0.0.1", "127.0.0.1:5000", "localhost", "LOCALHOST:8080"):
+            with self.subTest(host=host_header):
+                res = self.client.get("/api/progress", headers=self.api_headers(Host=host_header))
+                self.assertEqual(res.status_code, 200)
+        for bad_host in ("[::1]evil", "[::1]:notaport", "[::1]:", "[127.0.0.1]", "127.0.0.1:abc", "evil.example"):
+            with self.subTest(bad_host=bad_host):
+                res = self.client.get("/api/progress", headers=self.api_headers(Host=bad_host))
+                self.assertEqual(res.status_code, 403)
 
     def test_api_rejects_cross_origin_and_simple_mutation(self):
         cross_origin = self.client.get(
@@ -1895,6 +1927,23 @@ class DesktopShortcutTests(unittest.TestCase):
                 patch.object(app, "CONFIG_PATH", config_path),
                 patch.object(app, "CONFIG_DIR_OVERRIDE", temporary_dir),
                 patch.object(app, "is_packaged_app", return_value=True),
+                patch.object(app, "create_desktop_shortcut") as create_shortcut,
+            ):
+                self.assertEqual(app.ensure_initial_desktop_shortcut(), "")
+                self.assertFalse(app.load_app_config()["desktop_shortcut_initialized"])
+        create_shortcut.assert_not_called()
+
+    def test_onedir_install_skips_automatic_desktop_shortcut(self):
+        with tempfile.TemporaryDirectory() as temporary_dir:
+            config_path = str(Path(temporary_dir) / "app_config.json")
+            executable = Path(temporary_dir) / "VietSub Studio.exe"
+            executable.write_bytes(b"MZ")
+            (Path(temporary_dir) / "_internal").mkdir()
+            with (
+                patch.object(app, "CONFIG_PATH", config_path),
+                patch.object(app, "CONFIG_DIR_OVERRIDE", ""),
+                patch.object(app, "is_packaged_app", return_value=True),
+                patch.object(app.sys, "executable", str(executable)),
                 patch.object(app, "create_desktop_shortcut") as create_shortcut,
             ):
                 self.assertEqual(app.ensure_initial_desktop_shortcut(), "")

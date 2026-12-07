@@ -178,6 +178,40 @@ class EventStreamTests(unittest.TestCase):
         with patch.dict(app.app.config, TESTING=False):
             self.assertEqual(client.get("/api/events").status_code, 403, "the stream needs the API token")
 
+    def test_idle_timeouts_do_not_recompute_queue_state_or_progress_snapshot(self):
+        now = [0.0]
+
+        class IdleSignal(ChangeSignal):
+            def wait(self, seen, timeout):
+                now[0] += 1.0
+                return super().wait(seen, 0.0)
+
+        idle_signal = IdleSignal()
+        real_queue_state = workflow_events.queue_state
+        real_snapshot = app.progress_snapshot
+        with (
+            patch.object(app, "EVENTS", idle_signal),
+            patch.object(workflow_events, "queue_state", side_effect=real_queue_state) as q_spy,
+            patch.object(app, "progress_snapshot", side_effect=real_snapshot) as p_spy,
+        ):
+            events = workflow_events.event_stream(
+                queue_revision=7, heartbeat=5.0, settle=0, clock=lambda: now[0]
+            )
+            self.assertEqual(parse(next(events))[0], "hello")
+            self.assertEqual(parse(next(events))[0], "progress")
+            # Initial hello + initial dirty check: 2 queue_state calls, 1 progress_snapshot call.
+            self.assertEqual((q_spy.call_count, p_spy.call_count), (2, 1))
+            # Five 1s idle waits pass until keep-alive fires; neither snapshot helper should re-run.
+            self.assertEqual(parse(next(events)), (None, ": keep-alive"))
+            self.assertEqual((q_spy.call_count, p_spy.call_count), (2, 1))
+            # Once a real change bumps signal.version, both helpers run once to emit the update.
+            app.log_to_app("cập nhật mới", durable=False)
+            name, payload = parse(next(events))
+            self.assertEqual(name, "progress")
+            self.assertEqual(payload["logs"], ["[*] cập nhật mới"])
+            self.assertEqual((q_spy.call_count, p_spy.call_count), (3, 2))
+            events.close()
+
 
 if __name__ == "__main__":
     unittest.main()

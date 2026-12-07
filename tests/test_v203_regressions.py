@@ -319,9 +319,21 @@ class M02ParallelAndSerialTtsPruneTests(unittest.TestCase):
             ):
                 result = svc.synthesize_srt(srt, root / "out.wav", voice="v1", provider="custom_p")
             self.assertTrue(Path(result["path"]).is_file())
-            self.assertGreaterEqual(len(calls), 2)
-            # First batch prune protected cue 2's raw audio; final prune ran after publish.
-            self.assertTrue(calls[0])
+            # Single chunk (2 cues < CHUNK_CUES): no mid-chunk per-batch prune, only final prune after publish.
+            self.assertEqual(len(calls), 1)
+            self.assertEqual(calls[-1], set())
+            self.assertLessEqual(len(list((root / "cache" / "raw-v1").glob("*.audio"))), 1)
+
+            calls.clear()
+            with (
+                patch("vietsub.editor.tts_pipeline.CHUNK_CUES", 1),
+                patch("vietsub.editor.tts_pipeline.canonical_batch", side_effect=fake_canon),
+                patch("vietsub.editor.tts_pipeline.align_batch", side_effect=fake_align),
+            ):
+                result = svc.synthesize_srt(srt, root / "out2.wav", voice="v1", provider="custom_p")
+            self.assertTrue(Path(result["path"]).is_file())
+            # Multi-chunk (2 chunks of 1 cue): prunes once after chunk 1 and once after publish.
+            self.assertEqual(len(calls), 2)
             self.assertEqual(calls[-1], set())
 
 

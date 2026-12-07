@@ -21,7 +21,12 @@ from .capcut_tts import TTSCancelled, TTSError, TTSTimeout, check_cancel
 
 CHUNK_CUES = 200
 MAX_TRACK_BYTES = 8 * 1024 * 1024
-TRACK_LIMITS = {"max_cues": 20_000, "max_total_text": 2_000_000, "max_duration_ms": 12 * 3_600_000}
+TRACK_LIMITS = {
+    "max_cues": 20_000,
+    "max_total_text": 2_000_000,
+    "max_duration_ms": 12 * 3_600_000,
+    "max_chars": MAX_TRACK_BYTES,
+}
 
 
 class CombinedCancel:
@@ -80,7 +85,8 @@ def safe_workers(service, provider):
     return value
 
 
-def fetch_cues(service, cues, voice, provider, speed, pitch, allow_fallback, *, before=0, total=None, fallback=None):
+def fetch_cues(service, cues, voice, provider, speed, pitch, allow_fallback, *, before=0, total=None, fallback=None,
+               throttle=None):
     """Results by source index, and the Edge voice a CapCut failure switched to (None when it did not).
 
     Progress counts actual completions, not order, after ``before`` of ``total`` cues of the track.
@@ -88,7 +94,7 @@ def fetch_cues(service, cues, voice, provider, speed, pitch, allow_fallback, *, 
     count = len(cues)
     total = total or count
     maximum = safe_workers(service, provider)
-    throttle = AdaptiveThrottle(maximum)
+    throttle = AdaptiveThrottle(maximum) if throttle is None else throttle
     stop, events, local = threading.Event(), Queue(), threading.local()
     cancel = CombinedCancel(service.cancel, stop)
     executor = ThreadPoolExecutor(max_workers=maximum, thread_name_prefix="tts-cue")
@@ -193,6 +199,7 @@ def canonical_batch(service, items, directory, speed, pitch):
     from .tts import SAMPLE_RATE, _atomic_json, _wav_info, audio_demuxer, cache_key
     from vietsub.manifest import _safe_path
     inputs, outputs, filters, pending, results = [], [], [], [], []
+    cached_info, pending_positions = {}, {}
     factor = 2 ** (pitch / 12)
     effects = f"aresample={SAMPLE_RATE},aformat=sample_fmts=s16:channel_layouts=mono"
     if pitch:
@@ -203,8 +210,8 @@ def canonical_batch(service, items, directory, speed, pitch):
         key = cache_key(cue["text"], raw["provider"], raw.get("cache_voice", raw["voice"]), speed, pitch)
         cached, metadata = service.cache_dir / (key + ".wav"), service.cache_dir / (key + ".json")
         _safe_path(str(cached)); _safe_path(str(metadata))
-        info = None
-        if cached.is_file() and metadata.is_file():
+        info = cached_info.get(key)
+        if info is None and key not in pending_positions and cached.is_file() and metadata.is_file():
             try:
                 if metadata.stat().st_size > 16384:
                     raise ValueError("Metadata limit")
@@ -213,6 +220,7 @@ def canonical_batch(service, items, directory, speed, pitch):
                     raise ValueError("Cache mismatch")
                 info = _wav_info(cached)
                 os.utime(cached, None)
+                cached_info[key] = info
             except TTSCancelled:
                 raise
             except (OSError, ValueError, TTSError, AttributeError):
@@ -220,25 +228,31 @@ def canonical_batch(service, items, directory, speed, pitch):
         results.append({**raw, "path": str(cached), **(info or {})})
         if info is not None:
             continue
+        if key in pending_positions:
+            pending_positions[key].append(position)
+            continue
         index = len(pending)
         target = directory / f"normalized-{position}.wav"
         inputs += ["-protocol_whitelist", "file,pipe", "-f", audio_demuxer(raw["path"]), "-i", raw["path"]]
         filters.append(f"[{index}:a:0]{effects}[cue{index}]")
         outputs += ["-map", f"[cue{index}]", "-ar", str(SAMPLE_RATE), "-ac", "1", "-c:a", "pcm_s16le", "-t", "600", "-f", "wav", str(target)]
-        pending.append((position, target, cached, metadata))
+        pending_positions[key] = [position]
+        pending.append((key, target, cached, metadata))
     if pending:
         service._ffmpeg(["-filter_complex_threads", "1", *inputs, "-filter_complex", ";".join(filters), *outputs])
-        for position, target, cached, metadata in pending:
+        for key, target, cached, metadata in pending:
             check_cancel(service.cancel)
             info = _wav_info(target)
             if info["duration_ms"] >= 600000:
                 raise TTSError("Cue audio exceeds the 10-minute processed duration limit")
-            result = results[position]
-            data = {key: result[key] for key in ("provider", "voice", "warnings")}
+            positions = pending_positions[key]
+            result = results[positions[0]]
+            data = {field: result[field] for field in ("provider", "voice", "warnings")}
             data["sha256"] = service._digest(target)
             os.replace(target, cached)
             _atomic_json(metadata, data)
-            result.update(info)
+            for position in positions:
+                results[position].update(info)
     return results
 
 
@@ -290,7 +304,7 @@ def synthesize_srt(service, srt_path, output_path, *, voice, provider, speed, pi
     if not speakable:
         raise AlignmentError("Phụ đề không có câu chứa chữ hoặc số để tạo giọng.")
     speed, pitch = _number(speed, "speed", .5, 2), _number(pitch, "pitch", -12, 12)
-    safe_workers(service, provider)
+    throttle = AdaptiveThrottle(safe_workers(service, provider))
     if type(service.batch_size) is not int or not 1 <= service.batch_size <= 30:
         raise ValueError("TTS batch_size must be from 1 to 30")
     _safe_path(str(service.cache_dir))
@@ -324,12 +338,12 @@ def synthesize_srt(service, srt_path, output_path, *, voice, provider, speed, pi
             checkpoint()
             chunk = speakable[first:first + CHUNK_CUES]
             raw, fallback = fetch_cues(service, chunk, voice, provider, speed, pitch, allow_fallback,
-                                       before=first, total=len(speakable), fallback=fallback)
+                                       before=first, total=len(speakable), fallback=fallback, throttle=throttle)
             for offset in range(0, len(chunk), service.batch_size):
                 yield first + offset, list(zip(chunk[offset:offset + service.batch_size], raw[offset:offset + service.batch_size]))
-                later = {item["path"] for item in raw[offset + service.batch_size:] if item.get("path")}
+            if first + CHUNK_CUES < len(speakable):
                 try:
-                    service.prune_cache(protected=later)
+                    service.prune_cache()
                 except (OSError, ValueError):
                     pass
 

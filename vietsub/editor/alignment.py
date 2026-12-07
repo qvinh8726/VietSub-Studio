@@ -46,8 +46,14 @@ def _srt_error_message(error: srt_utils.SrtSyntaxError, max_text: int) -> str:
     text_length = f"Cue {cue}: text must contain 1–{max_text} characters"
     timing = f"Cue {cue}: invalid, unordered, or excessive timing"
     shape = f"Cue {position}: expected an index, timestamps, and text"
+    too_large = (
+        f"SRT exceeds {limit // (1024 * 1024)} MiB of text"
+        if isinstance(limit, int) and limit > 0 and limit % (1024 * 1024) == 0
+        else f"SRT exceeds {limit} characters" if isinstance(limit, int)
+        else "SRT exceeds 4 MiB of text"
+    )
     return {
-        "too_large": "SRT exceeds 4 MiB of text",
+        "too_large": too_large,
         "empty": "SRT contains no cues",
         "control_chars": "SRT contains unsupported control characters or invalid Unicode",
         "too_many_cues": f"SRT exceeds {limit} cues",
@@ -66,22 +72,23 @@ def _srt_error_message(error: srt_utils.SrtSyntaxError, max_text: int) -> str:
 
 def parse_srt(contents: str, *, max_text: int = 2000, max_cues: int = 1000,
               max_total_text: int = 200_000, max_duration_ms: int = 7_200_000,
-              allow_empty: bool = False) -> list[dict]:
+              max_chars: int = 4 * 1024 * 1024, allow_empty: bool = False) -> list[dict]:
     """Parse SRT for TTS with the app's single grammar (``srt_utils.parse_cues``).
 
     Only the capacity limits are specific to TTS: cue count, characters per cue
-    (``max_text``), total characters and timeline length. Invalid blocks are never
-    silently skipped. ``allow_empty`` retains timed empty cues for TTS to omit
-    speech while keeping the original timeline.
+    (``max_text``), total characters, raw text length (``max_chars``) and timeline
+    length. Invalid blocks are never silently skipped. ``allow_empty`` retains
+    timed empty cues for TTS to omit speech while keeping the original timeline.
     """
     if not isinstance(contents, str):
         raise AlignmentError("SRT contents must be text")
     for value, name in ((max_text, "max_text"), (max_cues, "max_cues"),
-                        (max_total_text, "max_total_text"), (max_duration_ms, "max_duration_ms")):
+                        (max_total_text, "max_total_text"), (max_duration_ms, "max_duration_ms"),
+                        (max_chars, "max_chars")):
         if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
             raise AlignmentError(f"{name} must be a positive integer")
     limits = srt_utils.SrtLimits(max_cues=max_cues, max_cue_chars=max_text, max_total_chars=max_total_text,
-                                 max_end_ms=max_duration_ms, max_bytes=None, max_chars=4 * 1024 * 1024)
+                                 max_end_ms=max_duration_ms, max_bytes=None, max_chars=max_chars)
     try:
         return srt_utils.parse_cues(contents, allow_empty=allow_empty, limits=limits, strip_lines=True)
     except srt_utils.SrtSyntaxError as error:

@@ -1,4 +1,7 @@
 """The desktop window gets the API token over the native bridge, not inside the page."""
+import sys
+import threading
+import types
 import unittest
 from unittest.mock import patch
 
@@ -27,6 +30,61 @@ class DesktopTokenTests(unittest.TestCase):
                  ("api-token.js", "workbench.js", "editor.js", "uploader.js", "app.js")]
         self.assertEqual(order, sorted(order))
         self.assertEqual(self.client.get("/static/api-token.js").status_code, 200)
+
+    def test_run_desktop_app_enables_bridge_token_before_serving_and_clears_after_close(self):
+        events = []
+        serving = threading.Event()
+
+        class FakeServer:
+            server_port = 54321
+
+            def serve_forever(self):
+                events.append(("serve_forever", app.desktop_bridge_token))
+                serving.set()
+
+            def shutdown(self):
+                events.append(("shutdown", app.desktop_bridge_token))
+
+            def server_close(self):
+                events.append(("server_close", app.desktop_bridge_token))
+
+        class FakeEventSlot:
+            def __iadd__(self, callback):
+                self._callback = callback
+                return self
+
+        class FakeWindow:
+            def __init__(self):
+                self.events = types.SimpleNamespace(loaded=FakeEventSlot())
+
+        fake_window = FakeWindow()
+        fake_webview = types.SimpleNamespace(
+            create_window=lambda *_args, **_kwargs: fake_window,
+            start=lambda **_kwargs: (serving.wait(5), fake_window.events.loaded._callback()),
+        )
+
+        with (
+            patch.dict(sys.modules, {"webview": fake_webview}),
+            patch.object(app, "ensure_initial_desktop_shortcut"),
+            patch.object(app, "initialize_queue_state"),
+            patch.object(app, "initialize_uploader_state"),
+            patch.object(app, "initialize_editor_history"),
+            patch.object(app, "make_server", return_value=FakeServer()),
+            patch.object(app, "native_window_watchdog"),
+            patch.object(app, "request_app_shutdown", side_effect=lambda: events.append(("shutdown_app", app.desktop_bridge_token))),
+        ):
+            app.run_desktop_app()
+
+        self.assertEqual(
+            events,
+            [
+                ("serve_forever", True),
+                ("shutdown_app", True),
+                ("shutdown", True),
+                ("server_close", True),
+            ],
+        )
+        self.assertFalse(app.desktop_bridge_token)
 
 
 if __name__ == "__main__":

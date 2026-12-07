@@ -4,6 +4,7 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from unittest.mock import MagicMock, patch
 
 from vietsub.core import jobstore
 from vietsub.core.resources import ResourceBusy, ResourceLocks
@@ -206,6 +207,38 @@ class JobStoreTests(unittest.TestCase):
         for thread in threads:
             thread.join()
         self.assertEqual(self.store.count_jobs("vietsub"), 400)
+
+    def test_pragma_failure_during_init_closes_connection(self):
+        fake_db = MagicMock()
+        fake_db.execute.side_effect = sqlite3.OperationalError("database is locked")
+        with (
+            patch.object(jobstore.sqlite3, "connect", return_value=fake_db),
+            self.assertRaises(sqlite3.OperationalError),
+        ):
+            jobstore.JobStore(self.path.parent / "locked.sqlite3")
+        fake_db.close.assert_called_once_with()
+
+    def test_read_only_mode_uses_ro_uri_skips_schema_and_refuses_writes(self):
+        spaced = self.path.parent / "dự án #1" / "jobs.sqlite3"
+        writer = jobstore.JobStore(spaced, clock=lambda: self.now)
+        writer.save_job("editor", "ro-1", "success", {"ok": True})
+        writer.record_step("editor", "ro-1", "render", "success", percent=100.0)
+        writer.set_meta("version_note", "v3")
+        writer.close()
+
+        with jobstore.JobStore(spaced, read_only=True) as reader:
+            self.assertTrue(reader.read_only)
+            self.assertEqual(reader.get_meta("version_note"), "v3")
+            self.assertEqual(reader.count_jobs("editor"), 1)
+            self.assertEqual(reader.get_job("editor", "ro-1").payload, {"ok": True})
+            self.assertEqual([step.name for step in reader.steps("editor", "ro-1")], ["render"])
+            with self.assertRaises(sqlite3.OperationalError):
+                reader.save_job("editor", "ro-2", "queued", {})
+
+        missing_dir = self.path.parent / "does-not-exist"
+        with self.assertRaises(sqlite3.OperationalError):
+            jobstore.JobStore(missing_dir / "jobs.sqlite3", read_only=True)
+        self.assertFalse(missing_dir.exists(), "read_only must not create directories or files")
 
 
 class ResourceLockTests(unittest.TestCase):

@@ -5,8 +5,10 @@ the other TTS tests, and are skipped without it.
 """
 import json
 import shutil
+import ssl
 import tempfile
 import threading
+import time
 import unittest
 import urllib.error
 from pathlib import Path
@@ -90,6 +92,9 @@ class HttpTests(unittest.TestCase):
         self.assertEqual(http.retry_after({"retry-after": "2"}), 2.0)
         self.assertEqual(http.retry_after({"retry-after": "120"}), http.MAX_RETRY_AFTER)
         self.assertEqual(http.retry_after({"retry-after": "Wed, 21 Oct 2015 07:28:05 GMT"}, now=1445412480.0), 5.0)
+        # Naive HTTP dates (e.g. -0000 or asctime format) must be interpreted as UTC, never local time.
+        self.assertEqual(http.retry_after({"retry-after": "Wed, 21 Oct 2015 07:28:05 -0000"}, now=1445412480.0), 5.0)
+        self.assertEqual(http.retry_after({"retry-after": "Wed Oct 21 07:28:05 2015"}, now=1445412480.0), 5.0)
         self.assertIsNone(http.retry_after({}))
         self.assertIsNone(http.retry_after({"retry-after": "soon"}))
 
@@ -103,9 +108,10 @@ class HttpTests(unittest.TestCase):
         self.assertEqual([event["http_status"] for event in events], [429])
 
     def test_network_failures_end_as_provider_unavailable_and_cancel_stops_waiting(self):
-        transport = FakeTransport(OSError("reset"), urllib.error.URLError("down"), TimeoutError())
-        with self.assertRaises(capcut_tts.ProviderUnavailable):
+        transport = FakeTransport(OSError("reset"), urllib.error.URLError("down"), OSError("eof"))
+        with patch.object(http, "pause"), self.assertRaises(capcut_tts.ProviderUnavailable):
             http.send(http.Request("GET", "https://example.invalid/"), label="Demo", provider="demo", transport=transport)
+        self.assertEqual(len(transport.requests), 3)
         cancel = threading.Event()
         cancel.set()
         with self.assertRaises(capcut_tts.TTSCancelled):
@@ -116,6 +122,25 @@ class HttpTests(unittest.TestCase):
         with self.assertRaises(capcut_tts.TTSTimeout):
             http.send(http.Request("GET", "https://example.invalid/"), label="Demo", provider="demo", timeout=0,
                       transport=FakeTransport())
+
+    def test_timeouts_raise_tts_timeout_and_ssl_cert_errors_are_not_retried(self):
+        for exc in (TimeoutError("read timed out"), urllib.error.URLError(TimeoutError("connect timed out"))):
+            with self.subTest(exc=type(exc).__name__):
+                transport = FakeTransport(exc, exc)
+                with patch.object(http, "pause"), self.assertRaises(capcut_tts.TTSTimeout):
+                    http.send(http.Request("GET", "https://example.invalid/"), label="Demo", provider="demo",
+                              attempts=2, transport=transport)
+                self.assertEqual(len(transport.requests), 2)
+
+        cert_err = ssl.SSLCertVerificationError(1, "certificate verify failed")
+        for exc in (cert_err, urllib.error.URLError(cert_err)):
+            with self.subTest(ssl_exc=type(exc).__name__):
+                transport = FakeTransport(exc, reply(200, b"unreachable"))
+                with patch.object(http, "pause") as pause_mock, self.assertRaises(capcut_tts.ProviderUnavailable):
+                    http.send(http.Request("GET", "https://example.invalid/"), label="Demo", provider="demo",
+                              attempts=3, transport=transport)
+                self.assertEqual(len(transport.requests), 1)
+                pause_mock.assert_not_called()
 
     def test_statuses_become_safe_messages(self):
         cases = ((401, capcut_tts.ProviderUnavailable), (402, capcut_tts.ProviderUnavailable), (404, capcut_tts.TTSError),
@@ -321,6 +346,45 @@ class WiringTests(unittest.TestCase):
         self.assertEqual((azure.api_key, azure.region), ("", "eastus"))
         self.assertFalse(service.availability("azure_speech")["available"])
         self.assertTrue(service.availability("elevenlabs")["available"])
+
+    def test_adapter_synthesize_clamps_timeout_to_deadline_for_official_and_custom_adapters(self):
+        with tempfile.TemporaryDirectory(prefix="tts-deadline-") as tmp:
+            root = Path(tmp)
+            service = tts.TTSService("ffmpeg", "ffprobe", root / "cache")
+            observed = []
+
+            def make_transport(provider_name):
+                def _transport(request, timeout, max_bytes):
+                    observed.append((provider_name, timeout))
+                    return reply(200, wav_bytes(duration=.1))
+                return _transport
+
+            eleven = elevenlabs.ElevenLabsProvider(api_key=KEY, timeout=60.0, transport=make_transport("elevenlabs"))
+            azure = azure_speech.AzureSpeechProvider(api_key=KEY, region="eastus", timeout=60.0,
+                                                     transport=make_transport("azure_speech"))
+
+            class CustomAdapter:
+                timeout = 60.0
+
+                def voices(self, language="vi"):
+                    return []
+
+                def synthesize(self, text, voice, output):
+                    observed.append(("custom", self.timeout))
+                    Path(output).write_bytes(wav_bytes(duration=.1))
+                    return {"path": str(output), "provider": "custom", "voice": voice, "warnings": []}
+
+            custom = CustomAdapter()
+            service._deadline = time.monotonic() + 2.5
+            service._adapter_synthesize(eleven, "Xin chào", VOICE_ID, root / "e.wav")
+            service._adapter_synthesize(azure, "Xin chào", "vi-VN-HoaiMyNeural", root / "a.wav")
+            service._adapter_synthesize(custom, "Xin chào", "v1", root / "c.wav")
+
+            self.assertEqual([name for name, _ in observed], ["elevenlabs", "azure_speech", "custom"])
+            for name, seen_timeout in observed:
+                self.assertGreater(seen_timeout, 0.0, name)
+                self.assertLessEqual(seen_timeout, 2.6, name)
+            self.assertEqual((eleven.timeout, azure.timeout, custom.timeout), (60.0, 60.0, 60.0))
 
 
 @unittest.skipUnless(FFMPEG and FFPROBE, "FFmpeg/ffprobe required")
