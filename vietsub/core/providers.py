@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 import threading
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Any, Literal, Protocol, TypeVar, get_args, runtime_checkable
@@ -18,6 +18,7 @@ from vietsub.core.ratelimit import RateLimit
 
 ProviderKind = Literal["source", "ocr", "asr", "translation", "tts", "publish"]
 PROVIDER_KINDS: tuple[ProviderKind, ...] = get_args(ProviderKind)
+ProgressCallback = Callable[[dict[str, Any]], None]
 _PROVIDER_ID = re.compile(r"[a-z][a-z0-9_]{0,39}")
 
 
@@ -62,6 +63,24 @@ class TranslationProvider(Provider, Protocol):
     def translate_srt(self, srt_path: str, config: Mapping[str, Any], *, output_srt: str, source_lang: str) -> str:
         """Translate the SRT at ``srt_path`` with the job's translation ``config``; return the path written."""
         ...
+
+
+@runtime_checkable
+class ProviderFactory(Provider, Protocol):
+    """A provider built for each task (TTS, ASR): the instance carries that task's cancel token, progress and key."""
+
+    def create(self, **options: Any) -> Any: ...
+
+
+@dataclass(frozen=True)
+class Factory:
+    """A ``ProviderFactory`` from a spec and the function that builds an instance."""
+
+    spec: ProviderSpec
+    build: Callable[..., Any]
+
+    def create(self, **options: Any) -> Any:
+        return self.build(**options)
 
 
 P = TypeVar("P", bound=Provider)

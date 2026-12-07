@@ -19,6 +19,10 @@ import wave
 from .alignment import atempo_chain, cue_audio_filter, cue_windows, fit_cue, parse_srt
 from .capcut_tts import TTSCancelled, TTSError, TTSTimeout, check_cancel
 
+CHUNK_CUES = 200
+MAX_TRACK_BYTES = 8 * 1024 * 1024
+TRACK_LIMITS = {"max_cues": 20_000, "max_total_text": 2_000_000, "max_duration_ms": 12 * 3_600_000}
+
 
 class CombinedCancel:
     def __init__(self, parent, stop):
@@ -68,22 +72,29 @@ class AdaptiveThrottle:
 
 
 def safe_workers(service, provider):
-    maximum = 6 if provider == "capcut_internal" else 8
+    from .providers import max_workers, tts_names, tts_spec
+    maximum = max_workers(tts_spec(provider)) if provider in tts_names() else 8
     value = service.workers.get(provider, 1)
     if type(value) is not int or not 1 <= value <= maximum:
         raise ValueError(f"TTS workers for {provider} must be an integer from 1 to {maximum}")
     return value
 
 
-def fetch_cues(service, cues, voice, provider, speed, pitch, allow_fallback):
-    """Yield results by source index while reporting actual completions, not order."""
+def fetch_cues(service, cues, voice, provider, speed, pitch, allow_fallback, *, before=0, total=None, fallback=None):
+    """Results by source index, and the Edge voice a CapCut failure switched to (None when it did not).
+
+    Progress counts actual completions, not order, after ``before`` of ``total`` cues of the track.
+    """
     count = len(cues)
+    total = total or count
     maximum = safe_workers(service, provider)
     throttle = AdaptiveThrottle(maximum)
     stop, events, local = threading.Event(), Queue(), threading.local()
     cancel = CombinedCancel(service.cancel, stop)
     executor = ThreadPoolExecutor(max_workers=maximum, thread_name_prefix="tts-cue")
-    completed, next_index, fallback = 0, 0, None
+    from .providers import tts_names, tts_spec
+    label = tts_spec(provider).label if provider in tts_names() else provider
+    completed, next_index = 0, 0
     pending, results = {}, {}
 
     def fetch(cue, effective_provider, effective_voice):
@@ -107,11 +118,11 @@ def fetch_cues(service, cues, voice, provider, speed, pitch, allow_fallback):
                 return
             if event.get("http_status") == 429 and throttle.rate_limited():
                 service._emit(stage="tts_throttle", provider=provider, workers=throttle.limit,
-                              message=f"CapCut HTTP 429: tạm giảm còn {throttle.limit} luồng; giãn nhịp {throttle.cooldown:g}s.")
+                              message=f"{label} HTTP 429: tạm giảm còn {throttle.limit} luồng; giãn nhịp {throttle.cooldown:g}s.")
             service._emit(**event)
 
     try:
-        service._cue_update(current=1, completed=0, total=count)
+        service._cue_update(current=before + 1, completed=before, total=total)
         service._emit(stage="tts_cue", provider=provider)
         while pending or next_index < count:
             check_cancel(cancel)
@@ -138,10 +149,10 @@ def fetch_cues(service, cues, voice, provider, speed, pitch, allow_fallback):
                                   message="Đã chuyển sang Edge-TTS cho các câu chưa gửi; giữ kết quả các câu đang chạy.")
                 completed += 1
                 throttle.success()
-                service._cue_update(current=completed, completed=completed, total=count)
+                service._cue_update(current=before + completed, completed=before + completed, total=total)
                 service._emit(stage="tts_cue_done", provider=result["provider"])
         drain()
-        return [results[index] for index in range(count)]
+        return [results[index] for index in range(count)], fallback
     finally:
         stop.set()
         for future in pending:
@@ -216,9 +227,7 @@ def canonical_batch(service, items, directory, speed, pitch):
         outputs += ["-map", f"[cue{index}]", "-ar", str(SAMPLE_RATE), "-ac", "1", "-c:a", "pcm_s16le", "-t", "600", "-f", "wav", str(target)]
         pending.append((position, target, cached, metadata))
     if pending:
-        script = directory / "normalize.filters"
-        script.write_text(";\n".join(filters), encoding="utf-8")
-        service._ffmpeg(["-filter_complex_threads", "1", *inputs, "-filter_complex_script", str(script), *outputs])
+        service._ffmpeg(["-filter_complex_threads", "1", *inputs, "-filter_complex", ";".join(filters), *outputs])
         for position, target, cached, metadata in pending:
             check_cancel(service.cancel)
             info = _wav_info(target)
@@ -247,23 +256,34 @@ def align_batch(service, items, canonical, directory):
     labels = "".join(f"[cue{index}]" for index in range(len(items)))
     filters.append(f"{labels}amix=inputs={len(items)}:duration=longest:normalize=0,"
                    f"apad,atrim=end_sample={(end - start) * SAMPLE_RATE // 1000}[batch]")
-    script, target = directory / "align.filters", directory / "aligned.wav"
-    script.write_text(";\n".join(filters), encoding="utf-8")
-    service._ffmpeg(["-filter_complex_threads", "1", *inputs, "-filter_complex_script", str(script), "-map", "[batch]",
+    target = directory / "aligned.wav"
+    service._ffmpeg(["-filter_complex_threads", "1", *inputs, "-filter_complex", ";".join(filters), "-map", "[batch]",
                      "-ar", str(SAMPLE_RATE), "-ac", "1", "-c:a", "pcm_s16le", "-f", "wav", str(target)])
     return target, fits, start, end
 
 
+def read_track_cues(source):
+    """The cues of a long SRT, within the capacity of a chunked track (``TRACK_LIMITS``)."""
+    from .alignment import AlignmentError
+    if source.stat().st_size > MAX_TRACK_BYTES:
+        raise AlignmentError("SRT exceeds the 8 MiB input limit")
+    return cue_windows(parse_srt(source.read_text(encoding="utf-8-sig"), allow_empty=True, **TRACK_LIMITS))
+
+
 def synthesize_srt(service, srt_path, output_path, *, voice, provider, speed, pitch, allow_fallback):
+    """The voice track of an SRT, ``CHUNK_CUES`` cues at a time.
+
+    Each chunk is fetched in parallel, then aligned and appended in FFmpeg batches before
+    the next one starts, so a long video keeps its cache, memory and progress bounded. A
+    chunk gets its own ``track_timeout`` budget; a CapCut-to-Edge switch carries over.
+    """
     from .tts import SAMPLE_RATE, _number, speech_text
     from .alignment import AlignmentError
     from vietsub.manifest import _safe_path
     source, output = Path(srt_path), Path(output_path)
     if output.suffix.lower() != ".wav":
         raise ValueError("Aligned SRT output must use .wav")
-    if source.stat().st_size > 4 * 1024 * 1024:
-        raise AlignmentError("SRT exceeds the 4 MiB input limit")
-    cues = cue_windows(parse_srt(source.read_text(encoding="utf-8-sig"), allow_empty=True))
+    cues = read_track_cues(source)
     for cue in cues:
         cue["text"] = speech_text(cue["text"])
     speakable = [cue for cue in cues if cue["text"] and cue["window_ms"]]
@@ -295,9 +315,26 @@ def synthesize_srt(service, srt_path, output_path, *, voice, provider, speed, pi
             track.writeframesraw(b"\x00" * (count * 2))
             frames -= count
 
+    def batches():
+        """(cue, raw audio) batches of the whole track, fetching one chunk at a time."""
+        fallback = None
+        for first in range(0, len(speakable), CHUNK_CUES):
+            budget = time.monotonic() + service.track_timeout
+            service._deadline = min(previous_deadline, budget) if previous_deadline is not None else budget
+            checkpoint()
+            chunk = speakable[first:first + CHUNK_CUES]
+            raw, fallback = fetch_cues(service, chunk, voice, provider, speed, pitch, allow_fallback,
+                                       before=first, total=len(speakable), fallback=fallback)
+            for offset in range(0, len(chunk), service.batch_size):
+                yield first + offset, list(zip(chunk[offset:offset + service.batch_size], raw[offset:offset + service.batch_size]))
+                later = {item["path"] for item in raw[offset + service.batch_size:] if item.get("path")}
+                try:
+                    service.prune_cache(protected=later)
+                except (OSError, ValueError):
+                    pass
+
     try:
         checkpoint()
-        raw = fetch_cues(service, speakable, voice, provider, speed, pitch, allow_fallback)
         with tempfile.NamedTemporaryFile(dir=output.parent, prefix=".tts-track-", suffix=".wav", delete=False) as stream:
             temporary = Path(stream.name)
         with tempfile.TemporaryDirectory(prefix=".tts-batch-", dir=service.cache_dir) as temp, wave.open(str(temporary), "wb") as track:
@@ -305,9 +342,8 @@ def synthesize_srt(service, srt_path, output_path, *, voice, provider, speed, pi
             track.setparams((1, 2, SAMPLE_RATE, 0, "NONE", "not compressed"))
             written = 0
             recovered = {}
-            for offset in range(0, len(speakable), service.batch_size):
+            for offset, items in batches():
                 checkpoint()
-                items = list(zip(speakable[offset:offset + service.batch_size], raw[offset:offset + service.batch_size]))
                 service._emit(stage="tts_align", provider=provider,
                               message=f"Đang căn giọng theo lô: {offset + 1}–{offset + len(items)}/{len(speakable)} câu.")
                 normalized = recover_batch(service, items, directory, speed, pitch, allow_fallback, recovered)
@@ -332,13 +368,6 @@ def synthesize_srt(service, srt_path, output_path, *, voice, provider, speed, pi
                     records[cue["index"]] = {key: cue[key] for key in ("index", "start_ms", "end_ms", "window_ms")}
                     records[cue["index"]].update(provider=result["provider"], voice=result["voice"], fit_speed=fit["speed"],
                                                 trimmed=fit["trimmed"], skipped=False, duration_ms=fit["duration_ms"], warnings=cue_warnings)
-                next_offset = offset + service.batch_size
-                if next_offset < len(speakable):
-                    protected = {item["path"] for item in raw[next_offset:] if item.get("path")}
-                    try:
-                        service.prune_cache(protected=protected)
-                    except (OSError, ValueError):
-                        pass
             silence(track, max(0, max(cue["end_ms"] for cue in cues) * SAMPLE_RATE // 1000 - written))
         for cue in cues:
             if cue["index"] not in records:

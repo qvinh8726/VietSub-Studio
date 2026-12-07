@@ -107,10 +107,11 @@ class ThrottleTests(unittest.TestCase):
 
     def test_configuration_limits_and_defaults(self):
         service = providers.service("ffmpeg", "ffprobe", "unused")
-        self.assertEqual(service.workers, {"capcut_internal": 3, "edge_tts": 5})
+        self.assertEqual(service.workers, {"capcut_internal": 3, "edge_tts": 5, "elevenlabs": 2, "azure_speech": 4})
         self.assertEqual(service.batch_size, 25)
         for key, value in (("editor_tts_capcut_workers", 0), ("editor_tts_capcut_workers", True),
-                           ("editor_tts_edge_workers", 99), ("editor_tts_batch_size", 31)):
+                           ("editor_tts_edge_workers", 99), ("editor_tts_batch_size", 31),
+                           ("editor_tts_elevenlabs_workers", 11), ("editor_tts_azure_workers", 0)):
             with self.subTest(key=key), self.assertRaises(ValueError):
                 providers.service("ffmpeg", "ffprobe", "unused", config={key: value})
 
@@ -131,15 +132,17 @@ class ParallelTTSTests(unittest.TestCase):
     def run_track(self, **kwargs):
         return self.service.synthesize_srt(self.source, self.output, voice=VOICE, **kwargs)
 
-    def test_parallel_completion_order_correct_timeline_and_filter_scripts(self):
+    def test_parallel_completion_order_correct_timeline_and_inline_filter_graphs(self):
         self.service.batch_size = 3
         commands = []
         original = self.service._ffmpeg
         def record(argv):
             commands.append(argv)
-            self.assertIn("-filter_complex_script", argv)
-            script = Path(argv[argv.index("-filter_complex_script") + 1])
-            self.assertTrue(script.is_file())
+            self.assertFalse({"-filter_complex_script", "-/filter_complex"} & set(argv),
+                             "FFmpeg 9 removed -filter_complex_script; an inline graph works on every version")
+            graph = argv[argv.index("-filter_complex") + 1]
+            self.assertIn("[cue0]", graph)
+            self.assertNotIn("\n", graph)
             return original(argv)
         with patch.object(self.service, "_ffmpeg", side_effect=record):
             result = self.run_track()
@@ -213,6 +216,47 @@ class ParallelTTSTests(unittest.TestCase):
         self.assertLessEqual(len(self.provider.shared["calls"]), 3)
         self.assertEqual(len(edge.shared["calls"]), 7)
         self.assertTrue(any(e["stage"] == "tts_fallback" for e in self.events))
+
+    def test_long_tracks_are_fetched_and_aligned_chunk_by_chunk(self):
+        self.service.batch_size = 2
+        commands = []
+        original = self.service._ffmpeg
+        def record(argv):
+            commands.append(argv)
+            return original(argv)
+        with patch.object(tts_pipeline, "CHUNK_CUES", 3), patch.object(self.service, "_ffmpeg", side_effect=record):
+            result = self.run_track()
+        self.assertEqual(len(commands), 10, "chunks of 3 cues in batches of 2: 2+2+1 batches, two FFmpeg runs each")
+        self.assertEqual(self.provider.shared["peak"], 3)
+        self.assertEqual([cue["index"] for cue in result["cues"]], list(range(1, 8)))
+        self.assertEqual(tts._wav_info(self.output)["duration_ms"], 2800)
+        self.assertEqual([e["completed"] for e in self.events if e["stage"] == "tts_cue_done"], list(range(1, 8)))
+        aligned = [e["message"].rsplit(" · ", 1)[-1] for e in self.events if e["stage"] == "tts_align"]
+        self.assertEqual(aligned, [f"Đang căn giọng theo lô: {first}–{last}/7 câu."
+                                   for first, last in ((1, 2), (3, 3), (4, 5), (6, 6), (7, 7))])
+
+    def test_a_capcut_failure_is_not_retried_in_later_chunks(self):
+        self.provider.fail = True
+        edge = ConcurrentProvider("edge_tts")
+        self.service.register("edge_tts", edge)
+        with patch.object(tts_pipeline, "CHUNK_CUES", 3):
+            result = self.run_track()
+        self.assertEqual(result["provider"], "edge_tts")
+        self.assertLessEqual(len(self.provider.shared["calls"]), 3)
+        self.assertEqual(len(edge.shared["calls"]), 7)
+
+    def test_long_srt_files_fit_the_chunked_track_limits(self):
+        from vietsub.core.srt_utils import format_timestamp_ms
+        def long_srt(count, step):
+            return "\n\n".join(f"{i + 1}\n{format_timestamp_ms(i * step)} --> {format_timestamp_ms((i + 1) * step)}\nCâu {i}"
+                               for i in range(count))
+        source = self.root / "long.srt"
+        source.write_text(long_srt(1500, 6000), encoding="utf-8")
+        cues = tts_pipeline.read_track_cues(source)
+        self.assertEqual((len(cues), cues[-1]["end_ms"]), (1500, 9_000_000))
+        source.write_text(long_srt(20_001, 100), encoding="utf-8")
+        with self.assertRaises(tts.AlignmentError):
+            tts_pipeline.read_track_cues(source)
 
     def test_edge_uses_five_workers_and_repeated_text_coalesces_network(self):
         edge = ConcurrentProvider("edge_tts", delay=.1)

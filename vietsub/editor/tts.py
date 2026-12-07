@@ -40,6 +40,7 @@ import wave
 from vietsub.core import fsio
 
 from .alignment import AlignmentError, atempo_chain, cue_audio_filter, cue_windows, fit_cue, parse_srt
+from .audio import aac_args
 from .capcut_tts import (CapCutClient, ProviderUnavailable, TTSCancelled, TTSError,
                          TTSTimeout, catalog_voices, check_cancel, validate_text)
 
@@ -412,6 +413,15 @@ class TTSService:
                 digest.update(chunk)
         return digest.hexdigest()
 
+    def _cache_voice(self, provider, voice):
+        """What identifies a voice's audio; an adapter whose output also depends on a setting (a model) extends it.
+
+        Only a method its class defines counts, so a mock adapter keeps the plain voice.
+        """
+        adapter = self.providers.get(provider)
+        identity = getattr(type(adapter), "cache_identity", None)
+        return identity(adapter, voice) if callable(identity) else voice
+
     def _adapter_synthesize(self, adapter, text, voice, output):
         # One service instance belongs to one queue job. Propagate the caller's
         # current cancellation and the full-track remaining budget to built-ins.
@@ -453,7 +463,8 @@ class TTSService:
         """
         from vietsub.manifest import _safe_path
         text = unicodedata.normalize("NFC", " ".join(validate_text(text).split()))
-        key = cache_key(text, provider, voice, 1, 0)
+        identity = self._cache_voice(provider, voice)
+        key = cache_key(text, provider, identity, 1, 0)
         root = self.cache_dir / "raw-v1"
         _safe_path(str(root))
         root.mkdir(parents=True, exist_ok=True)
@@ -477,7 +488,7 @@ class TTSService:
                         raise ValueError("Cache mismatch")
                     audio_demuxer(cached)
                     os.utime(cached, None)
-                    return {**data, "path": str(cached), "cached": True, "cache_voice": voice}
+                    return {**data, "path": str(cached), "cached": True, "cache_voice": identity}
                 except TTSCancelled:
                     raise
                 except (TTSError, OSError, ValueError, UnicodeError):
@@ -500,7 +511,7 @@ class TTSService:
                 check_cancel(self.cancel)
                 os.replace(raw, cached)
                 _atomic_json(metadata, data)
-            return {**data, "path": str(cached), "cached": False, "cache_voice": voice}
+            return {**data, "path": str(cached), "cached": False, "cache_voice": identity}
         finally:
             lock.release()
 
@@ -555,7 +566,7 @@ class TTSService:
             return self._raw_cache(text, voice, provider)
         from vietsub.manifest import _safe_path
         _safe_path(str(self.cache_dir))
-        key = cache_key(text, provider, voice, speed, pitch)
+        key = cache_key(text, provider, self._cache_voice(provider, voice), speed, pitch)
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         cached = self.cache_dir / (key + ".wav")
         metadata = self.cache_dir / (key + ".json")
@@ -672,7 +683,8 @@ class TTSService:
                     os.fsync(dst.fileno())
             else:
                 form, codec = formats[extension]
-                self._ffmpeg(["-i", str(source), "-vn", "-c:a", codec, "-f", form, str(temporary)])
+                codec_args = aac_args() if codec == "aac" else ("-c:a", codec)
+                self._ffmpeg(["-i", str(source), "-vn", *codec_args, "-f", form, str(temporary)])
             if not temporary.stat().st_size:
                 raise TTSError("Audio output is empty")
             check_cancel(self.cancel)
@@ -711,10 +723,12 @@ class TTSService:
                        pitch=0.0, allow_fallback=True) -> dict:
         """Build a full-track PCM WAV; streaming assembly keeps memory/argv bounded.
 
-        At most 1000 cues/2h/200k text characters. Overlap is clipped at next cue,
-        short cues padded with silence, long cues accelerated <=1.35x then trimmed
-        with a warning. Empty overlap windows are omitted explicitly. A failed or
-        cancelled run never replaces the previous output.
+        Concurrent providers (all built-ins) take long files: at most 20,000 cues/12h/
+        2M text characters, processed in chunks of ``tts_pipeline.CHUNK_CUES`` cues,
+        each with its own ``track_timeout``. Legacy serial adapters keep 1000 cues/2h/
+        200k characters. Overlap is clipped at next cue, short cues padded with silence,
+        long cues accelerated <=1.35x then trimmed with a warning. Empty overlap windows
+        are omitted explicitly. A failed or cancelled run never replaces the previous output.
         """
         adapter = self._provider(provider)
         if getattr(adapter, "concurrent_safe", False):

@@ -260,7 +260,8 @@ class PitchScopeIntegrationTests(unittest.TestCase):
         self.assert_spectrum(media, (220, 2640), (440, 1320), start=1.2, end=1.8)
         playback = self.root / 'capcut-native-speed.wav'
         self.run_ffmpeg('-i', media, '-vn', '-af', 'atempo=2', '-c:a', 'pcm_s16le', str(playback))
-        self.assert_spectrum(playback, (220, 2640), (440, 1320))
+        self.assert_spectrum(playback, (220,), (440,), start=.1, end=.4)
+        self.assert_spectrum(playback, (2640,), (1320,))
         self.assertIn('cao độ TTS đã bake', guide)
         self.assertTrue(self.source.is_file())
 

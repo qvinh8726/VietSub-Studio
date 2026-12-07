@@ -10,7 +10,7 @@ import threading
 
 from . import process
 from .options import normalize
-from .audio import track_audio_effects
+from .audio import aac_args, track_audio_effects
 
 _ENCODERS = {}
 _ENCODER_LOCK = threading.Lock()
@@ -466,7 +466,7 @@ def _encode(task, inputs, graph, full_graph, audio_label, temporary):
         # made the video filters, not the encoder, the bottleneck (1.4-1.7x slower).
         command = [task.ffmpeg, "-hide_banner", "-y", *inputs,
                    "-filter_complex", full_graph, "-map", graph["output_label"]]
-        command += ["-map", audio_label, "-c:a", "aac", "-b:a", "192k"] if audio_label else ["-an"]
+        command += ["-map", audio_label, *aac_args(), "-b:a", "192k"] if audio_label else ["-an"]
         command += [*_encoder_args(selected), "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-metadata:s:v:0", "rotate=0", "-t", str(task.duration),
                     "-progress", "pipe:1", "-nostats", str(temporary)]
         task.update(phase="render", percent=0, fps=0, encoder=selected)
@@ -508,11 +508,39 @@ def _render_video(task):
             "width": rendered["width"], "height": rendered["height"], "duration": task.duration}
 
 
+def _transcribe(task):
+    """The ``asr`` action: subtitles from the speech of the source video, as a new SRT next to it."""
+    from vietsub.services.asr import service as asr_service
+    from vietsub.services.asr import settings as asr_settings
+    if not task.metadata["has_audio"]:
+        raise ValueError("Video nguồn không có track âm thanh để nhận dạng giọng nói.")
+
+    def progress(event):
+        percent = event.get("percent")
+        values = {"phase": event.get("stage") or "asr", "fps": 0,
+                  **({"percent": percent} if isinstance(percent, (int, float)) else {})}
+        if event.get("message"):
+            values["message"] = event["message"]
+        task.update(**values)
+
+    temporary = task.work / "speech.srt"
+    result = asr_service.transcribe_media(task.source, temporary, ffmpeg=task.ffmpeg,
+                                          settings=asr_settings.from_config(task.capcut_config or {}),
+                                          runtime_python=task.runtime_python, cancel=task.cancel, progress=progress)
+    output = task.root / f"{task.stem}.asr.{task.task_id[:10]}.srt"
+    task.publish(temporary, output)
+    process.check_cancel(task.cancel)
+    return {"output_path": str(output), "output_kind": "subtitle", "warnings": [*task.warnings, *result["warnings"]],
+            "language": result["language"], "cues": result["cues"]}
+
+
 def _run_action(task, action):
     if action == "audio_preview":
         return _audio_preview(task)
     if action == "extract_audio":
         return _extract_audio(task)
+    if action == "asr":
+        return _transcribe(task)
     if action == "tts" or task.options["tts_enabled"]:
         _synthesize_voice(task)
         if action == "tts":
