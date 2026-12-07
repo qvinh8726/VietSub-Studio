@@ -34,16 +34,31 @@ jobs:
       - name: Resolve release version
         id: meta
         shell: pwsh
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          GITHUB_REF_TYPE_VALUE: ${{ github.ref_type }}
+          GITHUB_REF_NAME_VALUE: ${{ github.ref_name }}
         run: |
-          $override = "${{ inputs.version }}".Trim()
+          $appVer = (python -c "import app; print(app.APP_VERSION)").Trim()
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $override = "$env:INPUT_VERSION".Trim()
           if ($override) {
-            $version = $override.TrimStart("v")
-          } elseif ("${{ github.ref_type }}" -eq "tag") {
-            $version = "${{ github.ref_name }}".TrimStart("v")
+            $version = $override -replace '^v', ''
+          } elseif ($env:GITHUB_REF_TYPE_VALUE -eq "tag") {
+            $tagName = "$env:GITHUB_REF_NAME_VALUE".Trim()
+            $version = $tagName -replace '^v', ''
+            if ($version -ne $appVer) {
+              throw "Release tag '$tagName' ($version) does not match app.APP_VERSION ($appVer). Update APP_VERSION before tagging."
+            }
           } else {
-            $version = (python -c "import app; print(app.APP_VERSION)").Trim()
+            $version = $appVer
           }
+          $env:RESOLVED_VERSION = $version
+          python -c "import os; from vietsub.desktop import updater; updater.parse_release_version(os.environ['RESOLVED_VERSION'])"
+          if ($LASTEXITCODE -ne 0) { throw "Invalid release version: $version" }
+          $isStable = if ($version.Contains("-")) { "false" } else { "true" }
           "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "is_stable=$isStable" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
       - name: Subset bundled fonts
         run: python tools/subset_fonts.py --output build_fonts_subset --clean --report build_font_subset_report.json
       - name: Build portable executable
@@ -51,17 +66,43 @@ jobs:
           VIETSUB_BUILD_LAYOUT: onefile
           VIETSUB_SUBSET_FONTS_DIR: build_fonts_subset
         run: python -m PyInstaller --noconfirm --clean --distpath dist_portable --workpath build_portable "VietSub Studio.spec"
-      - name: Package portable release ZIP and checksum
-        run: python tools/make_release.py --exe "dist_portable/VietSub Studio.exe" --output release --version "${{ steps.meta.outputs.version }}" --clean
-      - name: Verify portable release contract (when version matches APP_VERSION)
+      - name: Smoke-check portable Ed25519 self-check
         shell: pwsh
         run: |
+          $exe = (Resolve-Path "dist_portable\VietSub Studio.exe").Path
+          $cryptoOutFile = Join-Path $env:RUNNER_TEMP "vietsub-portable-crypto-selfcheck.txt"
+          if (Test-Path $cryptoOutFile) { Remove-Item -Force $cryptoOutFile }
+          $cryptoProc = Start-Process -FilePath $exe -ArgumentList @("--self-check-crypto", $cryptoOutFile) -PassThru
+          if (-not $cryptoProc.WaitForExit(60000)) {
+            Stop-Process -Id $cryptoProc.Id -Force -ErrorAction SilentlyContinue
+            throw "Portable Ed25519 self-check timed out after 60 seconds."
+          }
+          $cryptoText = if (Test-Path $cryptoOutFile) { (Get-Content -Raw -Path $cryptoOutFile).Trim() } else { "" }
+          if ($cryptoProc.ExitCode -ne 0 -or $cryptoText -notmatch "Ed25519 RFC 8032 OK" -or $cryptoText -notmatch "47fad5684b02ccba") {
+            throw "Portable Ed25519 self-check failed (exit $($cryptoProc.ExitCode)): $cryptoText"
+          }
+          Remove-Item -Force $cryptoOutFile -ErrorAction SilentlyContinue
+          Write-Host "PASS portable --self-check-crypto: $cryptoText"
+      - name: Package portable release ZIP and checksum
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          python tools/make_release.py --exe "dist_portable/VietSub Studio.exe" --output release --version "$env:RELEASE_VERSION" --clean
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify portable release contract (when version matches APP_VERSION)
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ steps.meta.outputs.version }}
+        run: |
           $appVer = (python -c "import app; print(app.APP_VERSION)").Trim()
-          if ($appVer -eq "${{ steps.meta.outputs.version }}") {
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($appVer -eq $env:RELEASE_VERSION) {
             $env:RELEASE_DIR = "release"
             python -m unittest discover -s tests -p test_release_contract.py -v
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           } else {
-            Write-Host "Skipping APP_VERSION equality check because --version override (${{ steps.meta.outputs.version }}) differs from APP_VERSION ($appVer)."
+            Write-Host "Skipping APP_VERSION equality check because --version override ($env:RELEASE_VERSION) differs from APP_VERSION ($appVer)."
           }
       - uses: actions/upload-artifact@v7
         with:
@@ -89,16 +130,31 @@ jobs:
       - name: Resolve release version
         id: meta
         shell: pwsh
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          GITHUB_REF_TYPE_VALUE: ${{ github.ref_type }}
+          GITHUB_REF_NAME_VALUE: ${{ github.ref_name }}
         run: |
-          $override = "${{ inputs.version }}".Trim()
+          $appVer = (python -c "import app; print(app.APP_VERSION)").Trim()
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $override = "$env:INPUT_VERSION".Trim()
           if ($override) {
-            $version = $override.TrimStart("v")
-          } elseif ("${{ github.ref_type }}" -eq "tag") {
-            $version = "${{ github.ref_name }}".TrimStart("v")
+            $version = $override -replace '^v', ''
+          } elseif ($env:GITHUB_REF_TYPE_VALUE -eq "tag") {
+            $tagName = "$env:GITHUB_REF_NAME_VALUE".Trim()
+            $version = $tagName -replace '^v', ''
+            if ($version -ne $appVer) {
+              throw "Release tag '$tagName' ($version) does not match app.APP_VERSION ($appVer). Update APP_VERSION before tagging."
+            }
           } else {
-            $version = (python -c "import app; print(app.APP_VERSION)").Trim()
+            $version = $appVer
           }
+          $env:RESOLVED_VERSION = $version
+          python -c "import os; from vietsub.desktop import updater; updater.parse_release_version(os.environ['RESOLVED_VERSION'])"
+          if ($LASTEXITCODE -ne 0) { throw "Invalid release version: $version" }
+          $isStable = if ($version.Contains("-")) { "false" } else { "true" }
           "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "is_stable=$isStable" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
       - name: Subset bundled fonts
         run: python tools/subset_fonts.py --output build_fonts_subset --clean --report build_font_subset_report.json
       - name: Build onedir application
@@ -106,30 +162,61 @@ jobs:
           VIETSUB_BUILD_LAYOUT: onedir
           VIETSUB_SUBSET_FONTS_DIR: build_fonts_subset
         run: python -m PyInstaller --noconfirm --clean --distpath dist_installer --workpath build_installer "VietSub Studio.spec"
-      - name: Ensure Inno Setup 6 is installed
+      - name: Smoke-check onedir Ed25519 self-check
+        shell: pwsh
+        run: |
+          $exe = (Resolve-Path "dist_installer\VietSub Studio\VietSub Studio.exe").Path
+          $cryptoOutFile = Join-Path $env:RUNNER_TEMP "vietsub-onedir-crypto-selfcheck.txt"
+          if (Test-Path $cryptoOutFile) { Remove-Item -Force $cryptoOutFile }
+          $cryptoProc = Start-Process -FilePath $exe -ArgumentList @("--self-check-crypto", $cryptoOutFile) -PassThru
+          if (-not $cryptoProc.WaitForExit(60000)) {
+            Stop-Process -Id $cryptoProc.Id -Force -ErrorAction SilentlyContinue
+            throw "Onedir Ed25519 self-check timed out after 60 seconds."
+          }
+          $cryptoText = if (Test-Path $cryptoOutFile) { (Get-Content -Raw -Path $cryptoOutFile).Trim() } else { "" }
+          if ($cryptoProc.ExitCode -ne 0 -or $cryptoText -notmatch "Ed25519 RFC 8032 OK" -or $cryptoText -notmatch "47fad5684b02ccba") {
+            throw "Onedir Ed25519 self-check failed (exit $($cryptoProc.ExitCode)): $cryptoText"
+          }
+          Remove-Item -Force $cryptoOutFile -ErrorAction SilentlyContinue
+          Write-Host "PASS onedir --self-check-crypto: $cryptoText"
+      - name: Ensure Inno Setup 6.3+ is installed
         shell: pwsh
         run: |
           $iscc = Get-Command ISCC -ErrorAction SilentlyContinue
           if (-not $iscc -and -not (Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe") -and -not (Test-Path "C:\Program Files\Inno Setup 6\ISCC.exe")) {
             choco install innosetup --yes --no-progress
           }
-      - name: Compile Windows Setup installer and Winget manifests
+      - name: Compile Windows Setup installer (and Winget manifests for stable releases)
         shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ steps.meta.outputs.version }}
+          IS_STABLE: ${{ steps.meta.outputs.is_stable }}
         run: |
-          $releaseDate = (Get-Date -Format "yyyy-MM-dd")
-          python tools/build_installer.py `
-            --source "dist_installer/VietSub Studio" `
-            --output release_installer `
-            --version "${{ steps.meta.outputs.version }}" `
-            --clean `
-            --winget-output release_winget `
-            --release-date $releaseDate
-      - name: Validate Winget manifests (when winget is available)
+          $argsList = @(
+            "tools/build_installer.py",
+            "--source", "dist_installer/VietSub Studio",
+            "--output", "release_installer",
+            "--version", $env:RELEASE_VERSION,
+            "--clean"
+          )
+          if ($env:IS_STABLE -eq "true") {
+            $releaseDate = (Get-Date -Format "yyyy-MM-dd")
+            $argsList += @("--winget-output", "release_winget", "--release-date", $releaseDate)
+          } else {
+            Write-Host "Skipping Winget manifest generation for pre-release version '$env:RELEASE_VERSION'."
+          }
+          python @argsList
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Validate Winget manifests (stable releases, when winget is available)
+        if: ${{ steps.meta.outputs.is_stable == 'true' }}
         shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ steps.meta.outputs.version }}
         run: |
-          $manifestDir = "release_winget\manifests\q\qvinh8726\VietSubStudio\${{ steps.meta.outputs.version }}"
+          $manifestDir = "release_winget\manifests\q\qvinh8726\VietSubStudio\$env:RELEASE_VERSION"
           if (Get-Command winget -ErrorAction SilentlyContinue) {
             winget validate --manifest $manifestDir
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           } else {
             Write-Host "winget CLI is not available on this runner; skipping winget validate."
           }
@@ -139,6 +226,7 @@ jobs:
           path: release_installer/*
           if-no-files-found: error
       - uses: actions/upload-artifact@v7
+        if: ${{ steps.meta.outputs.is_stable == 'true' }}
         with:
           name: VietSub-Studio-v${{ steps.meta.outputs.version }}-winget-manifests
           path: release_winget/**

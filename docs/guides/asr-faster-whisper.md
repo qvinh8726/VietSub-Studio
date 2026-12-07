@@ -159,7 +159,7 @@ $body = @{
 Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:5000/api/editor/jobs" -Headers $headers -Body $body
 ```
 
-API trả mã `202 Accepted` kèm `id` của tác vụ để theo dõi tiến độ tại `GET /api/editor/jobs/<task_id>` hoặc tải kết quả tại `GET /api/editor/jobs/<task_id>/output`.
+API trả mã `202 Accepted` kèm `id` của tác vụ để theo dõi tiến độ tại `GET /api/editor/jobs/<task_id>`. Khi tác vụ hoàn tất, hãy lấy **nguyên giá trị `output_url`** trả về trong JSON của `GET /api/editor/jobs/<task_id>` (đã bao gồm tham số ký HMAC `?signature=...`, dạng `/api/editor/jobs/<task_id>/output?signature=<hmac>`) để tải tệp SRT kết quả — endpoint `/api/editor/jobs/<task_id>/output` sẽ từ chối truy cập nếu thiếu hoặc sai `?signature=`.
 
 ---
 

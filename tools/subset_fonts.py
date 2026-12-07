@@ -9,8 +9,9 @@ Every output font is verified to retain the complete Vietnamese alphabet
 (NFC precomposed and NFD combining), ASCII, Latin-1, common subtitle
 punctuation/symbols, and every character used by the UI templates and locales.
 For CJK fallback (``noto-sans-sc.ttf``), Simplified Chinese (GB2312), common
-Traditional Chinese (Big5 Level 1), Hiragana, Katakana, and CJK punctuation
-are also preserved so bilingual and raw CJK subtitles render without tofu.
+Traditional Chinese (Big5 Level 1), Japanese JIS X 0208 Level 1 Kanji, common
+CJK/Cantonese characters, Hiragana, Katakana, and CJK punctuation are also
+preserved so bilingual and raw CJK subtitles render without tofu.
 
 Usage:
     python tools/subset_fonts.py --output build/fonts_subset --clean
@@ -43,8 +44,13 @@ VIETNAMESE_LETTERS = (
     "ỤụỦủỨứỪừỬửỮữỰự"
     "ỲỳỴỵỶỷỸỹ"
 )
+# The 8 Vietnamese NFD combining diacritical marks:
+# 5 tone marks (grave, acute, tilde, hook above, dot below) and
+# 3 vowel modifiers (circumflex, breve, horn).
+VIETNAMESE_NFD_MARKS = "\u0300\u0301\u0302\u0303\u0306\u0309\u031b\u0323"
 SUBTITLE_PUNCTUATION = ".,!?;:'\"()-–—…/\\[]{}@#%&*+=<>|~$^_`₫“”‘’•·→←↑↓×÷±°©®™♪♫★✓✕"
-CJK_SAMPLE_CHARS = "视频预览与字幕区域中文第句繁體漢字ひらがなカタカナ。、「」！？"
+CJK_COMMON_EXTRA_CHARS = "啰囧冇嘅啲佢喺咗嘢嚟諗咁嗰裏爲説"
+CJK_SAMPLE_CHARS = "视频预览与字幕区域中文第句繁體漢字日本語駅桜ひらがなカタカナ。、「」！？"
 
 # Inclusive Unicode ranges kept for every bundled font (UI + Vietnamese subtitles).
 LATIN_SUBTITLE_RANGES: tuple[tuple[int, int], ...] = (
@@ -133,6 +139,20 @@ def big5_common_codepoints() -> set[int]:
     return codepoints
 
 
+def jis0208_level1_codepoints() -> set[int]:
+    """JIS X 0208 Level 1 Kanji (2,965 characters, rows 16-47 in EUC-JP)."""
+    codepoints: set[int] = set()
+    for lead in range(0xB0, 0xD0):
+        for trail in range(0xA1, 0xFF):
+            try:
+                char = bytes((lead, trail)).decode("euc_jp")
+            except UnicodeDecodeError:
+                continue
+            if len(char) == 1:
+                codepoints.add(ord(char))
+    return codepoints
+
+
 def scan_ui_codepoints(repo_root: Path = REPO_ROOT) -> set[int]:
     """Collect every non-control Unicode codepoint used in templates and locale catalogs."""
     codepoints: set[int] = set()
@@ -152,6 +172,7 @@ def build_latin_codepoints(repo_root: Path = REPO_ROOT) -> set[int]:
     """Codepoints kept for Latin / Vietnamese UI & subtitle fonts."""
     codepoints = _expand_ranges(LATIN_SUBTITLE_RANGES)
     codepoints.update(ord(ch) for ch in VIETNAMESE_LETTERS)
+    codepoints.update(ord(ch) for ch in VIETNAMESE_NFD_MARKS)
     codepoints.update(ord(ch) for ch in SUBTITLE_PUNCTUATION)
     codepoints.update(scan_ui_codepoints(repo_root))
     return codepoints
@@ -168,6 +189,8 @@ def build_cjk_codepoints(
     codepoints.update(gb2312_codepoints())
     if include_traditional:
         codepoints.update(big5_common_codepoints())
+    codepoints.update(jis0208_level1_codepoints())
+    codepoints.update(ord(ch) for ch in CJK_COMMON_EXTRA_CHARS)
     codepoints.update(ord(ch) for ch in CJK_SAMPLE_CHARS)
     return codepoints
 
@@ -221,7 +244,7 @@ def subset_font_file(
     unicodes: Iterable[int],
     *,
     static_weight: int | None = None,
-    required_chars: str = VIETNAMESE_LETTERS,
+    required_chars: str = VIETNAMESE_LETTERS + VIETNAMESE_NFD_MARKS,
 ) -> FontSubsetStats:
     """Subset a single TTF/OTF file while preserving OpenType layout & naming tables."""
     TTFont, Options, Subsetter, ft_instancer = _import_fonttools()
@@ -317,7 +340,12 @@ def subset_directory(
         if entry.suffix.lower() in {".ttf", ".otf"}:
             cjk = is_cjk_font(entry)
             codepoints = cjk_cps if cjk else latin_cps
-            required = VIETNAMESE_LETTERS + SUBTITLE_PUNCTUATION + (CJK_SAMPLE_CHARS if cjk else "")
+            required = (
+                VIETNAMESE_LETTERS
+                + VIETNAMESE_NFD_MARKS
+                + SUBTITLE_PUNCTUATION
+                + (CJK_SAMPLE_CHARS + CJK_COMMON_EXTRA_CHARS if cjk else "")
+            )
             stats = subset_font_file(
                 entry,
                 destination,
@@ -325,6 +353,13 @@ def subset_directory(
                 static_weight=static_cjk_weight if cjk else None,
                 required_chars=required,
             )
+            if not cjk:
+                missing_nfd = verify_font_coverage(destination, VIETNAMESE_NFD_MARKS)
+                if missing_nfd:
+                    codes = ", ".join(f"U+{ord(ch):04X}" for ch in missing_nfd)
+                    raise RuntimeError(
+                        f"Subsetted font {destination.name} is missing required Vietnamese NFD combining mark(s): {codes}"
+                    )
             stats_list.append(stats)
         else:
             shutil.copy2(entry, destination)

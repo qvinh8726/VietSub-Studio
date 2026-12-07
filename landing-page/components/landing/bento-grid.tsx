@@ -398,9 +398,10 @@ export function BentoGrid() {
         <ScanText size={17} aria-hidden="true" />
         <p>
           <strong>Đúng những gì có trong v{VERSION}.</strong> Mã nguồn mở MIT
-          cho Windows 10/11 (x64), cập nhật 1-click ký số Ed25519 fail-closed,
-          tắt nén UPX hạn chế báo nhầm diệt virus, hỗ trợ xuất MP4, SRT, WebVTT,
-          SRT song ngữ và gói CapCut Draft thử nghiệm.
+          cho Windows 10/11 (x64), bản Portable hỗ trợ cập nhật 1-click ký số
+          Ed25519 (.sig) fail-closed, tắt nén UPX hạn chế báo nhầm diệt virus,
+          hỗ trợ xuất MP4, SRT, WebVTT, SRT song ngữ và gói CapCut Draft thử
+          nghiệm.
         </p>
         <Sparkles size={17} aria-hidden="true" />
       </div>

@@ -17,6 +17,7 @@ submission to ``microsoft/winget-pkgs``.
 from __future__ import annotations
 
 import argparse
+import datetime
 import hashlib
 import re
 import shutil
@@ -57,19 +58,19 @@ def sha256_file(path: Path) -> str:
 
 
 def default_installer_filename(version: str) -> str:
-    normalized = str(version).strip().lstrip("v")
+    normalized = str(version).strip().removeprefix("v")
     app_updater.parse_release_version(normalized)
     return f"VietSub-Studio-Setup-v{normalized}.exe"
 
 
 def default_installer_url(version: str, repository: str = app_updater.GITHUB_REPOSITORY) -> str:
-    normalized = str(version).strip().lstrip("v")
+    normalized = str(version).strip().removeprefix("v")
     filename = default_installer_filename(normalized)
     return f"https://github.com/{repository}/releases/download/v{normalized}/{filename}"
 
 
 def default_release_notes_url(version: str, repository: str = app_updater.GITHUB_REPOSITORY) -> str:
-    normalized = str(version).strip().lstrip("v")
+    normalized = str(version).strip().removeprefix("v")
     app_updater.parse_release_version(normalized)
     return f"https://github.com/{repository}/releases/tag/v{normalized}"
 
@@ -86,6 +87,19 @@ def validate_installer_url(url: str, *, allow_custom_url: bool = False, reposito
                 "(pass --allow-custom-url to override)."
             )
     return url.strip()
+
+
+def validate_release_date(value: str) -> str:
+    cleaned = value.strip()
+    if not cleaned:
+        return ""
+    if not _DATE_RE.fullmatch(cleaned):
+        raise ValueError("Release date must use YYYY-MM-DD format.")
+    try:
+        datetime.date.fromisoformat(cleaned)
+    except ValueError as error:
+        raise ValueError(f"Release date is not a valid calendar date: {cleaned!r}") from error
+    return cleaned
 
 
 def validate_sha256(value: str) -> str:
@@ -158,7 +172,7 @@ def generate_manifests(
     clean: bool = False,
     allow_custom_url: bool = False,
 ) -> Path:
-    resolved_version = str(version or app.APP_VERSION).strip().lstrip("v")
+    resolved_version = str(version or app.APP_VERSION).strip().removeprefix("v")
     app_updater.parse_release_version(resolved_version)
 
     resolved_sha = resolve_sha256(
@@ -173,9 +187,7 @@ def generate_manifests(
     )
     release_notes_url = default_release_notes_url(resolved_version)
 
-    cleaned_date = release_date.strip()
-    if cleaned_date and not _DATE_RE.fullmatch(cleaned_date):
-        raise ValueError("Release date must use YYYY-MM-DD format.")
+    cleaned_date = validate_release_date(release_date)
     release_date_line = f"ReleaseDate: {cleaned_date}\n" if cleaned_date else ""
 
     target_dir = manifest_directory_for(Path(output_dir), resolved_version, flat=flat)
