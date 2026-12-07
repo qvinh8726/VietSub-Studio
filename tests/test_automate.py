@@ -1,8 +1,11 @@
 """CLI automation tests for automate.py: legacy compatibility plus v3 queue, progress, ASR, TTS, plugins, MCP, health."""
+import http.server
 import io
 import json
+import shutil
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -223,6 +226,119 @@ class AsrTtsPluginAndMcpCliTests(unittest.TestCase):
             code, _, _ = _run_cli(["mcp", "--transport", "stdio"])
         self.assertEqual(code, 0)
         mcp_main.assert_called_once_with(["--transport", "stdio"])
+
+    def test_progress_api_url_honors_job_id_and_kind(self):
+        requests_seen = []
+
+        class StubApiHandler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, format, *args):
+                return
+
+            def _reply(self, status, data):
+                body = json.dumps(data).encode("utf-8")
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_GET(self):
+                requests_seen.append(self.path)
+                if self.path == "/api/projects/j1":
+                    self._reply(200, {"job_id": "j1", "ready": True, "manifest": {"status": "success"}})
+                elif self.path.startswith("/api/editor/history"):
+                    self._reply(200, {"available": True, "total": 1, "tasks": [{"id": "e1", "status": "success", "phase": "done"}]})
+                elif self.path.startswith("/api/progress"):
+                    self._reply(200, {"status": "running", "step": "translate", "logs": []})
+                else:
+                    self._reply(404, {"error": "not found"})
+
+        httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), StubApiHandler)
+        thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+        thread.start()
+        try:
+            base = f"http://127.0.0.1:{httpd.server_port}"
+            code, stdout, _ = _run_cli(["progress", "--api-url", base, "--api-token", "tok-123", "--job-id", "j1", "--json"])
+            self.assertEqual(code, 0)
+            self.assertEqual(json.loads(stdout)["job_id"], "j1")
+
+            code, stdout, _ = _run_cli([
+                "progress", "--api-url", base, "--api-token", "tok-123", "--job-id", "e1", "--kind", "editor", "--json"
+            ])
+            self.assertEqual(code, 0)
+            payload = json.loads(stdout)
+            self.assertEqual(payload["kind"], "editor")
+            self.assertEqual(payload["job"]["id"], "e1")
+
+            # Without --job-id, --kind editor fetches recent editor tasks.
+            code, stdout, _ = _run_cli([
+                "progress", "--api-url", base, "--api-token", "tok-123", "--kind", "editor", "--json"
+            ])
+            self.assertEqual(code, 0)
+            prog = json.loads(stdout)
+            self.assertEqual(prog["status"], "running")
+            self.assertEqual([item["id"] for item in prog["recent_jobs"]], ["e1"])
+            self.assertTrue(any(p.startswith("/api/editor/history?offset=0&limit=5") for p in requests_seen))
+
+            # Human-readable output for /api/projects/<id> does not crash.
+            code, stdout, _ = _run_cli(["progress", "--api-url", base, "--api-token", "tok-123", "--job-id", "j1"])
+            self.assertEqual(code, 0)
+            self.assertIn("Job j1 (vietsub): success", stdout)
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+
+    def test_plugins_providers_loads_from_config_dir_and_unloads_cleanly(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_dir = Path(tmp)
+            plugins_dir = cfg_dir / "plugins"
+            plugins_dir.mkdir()
+            shutil.copytree(SAMPLE_PLUGIN_DIR, plugins_dir / "sample_echo_translator")
+
+            with patch.object(app, "CONFIG_DIR", str(cfg_dir)):
+                code, stdout, stderr = _run_cli(["plugins", "providers", "--kind", "translation", "--json"])
+            self.assertEqual(code, 0, stderr)
+            data = json.loads(stdout)
+            ids = [item["id"] for item in data["providers"]["translation"]]
+            self.assertIn("sample_echo", ids)
+            self.assertIn("deepseek", ids)
+            self.assertEqual([p["id"] for p in data["plugins"]], ["sample_echo_translator"])
+            # Provider must be unloaded cleanly after command completes.
+            self.assertFalse(app.PROVIDERS.has("translation", "sample_echo"))
+
+        # Explicit --dir flag also works symmetrically with `plugins list --dir`.
+        code, stdout, _ = _run_cli([
+            "plugins", "providers", "--dir", str(SAMPLE_PLUGIN_DIR.parent), "--kind", "translation", "--json"
+        ])
+        self.assertEqual(code, 0)
+        self.assertIn("sample_echo", [item["id"] for item in json.loads(stdout)["providers"]["translation"]])
+        self.assertFalse(app.PROVIDERS.has("translation", "sample_echo"))
+
+    def test_json_errors_emit_clean_json_and_strip_keyerror_quotes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "jobs.sqlite3"
+            with jobstore.JobStore(db_path):
+                pass
+            code, stdout, stderr = _run_cli(["queue", "show", "missing-id", "--db", str(db_path), "--json"])
+            self.assertEqual(code, 1)
+            self.assertEqual(stderr, "")
+            err_json = json.loads(stdout)
+            self.assertFalse(err_json["ok"])
+            self.assertEqual(err_json["error"], "Job 'missing-id' (vietsub) not found.")
+
+            # Non-JSON mode also strips outer KeyError repr quotes.
+            code, stdout, stderr = _run_cli(["queue", "show", "missing-id", "--db", str(db_path)])
+            self.assertEqual(code, 1)
+            self.assertEqual(stdout, "")
+            self.assertEqual(stderr.strip(), "Lỗi: Job 'missing-id' (vietsub) not found.")
+
+            # PluginError with --json also emits structured error JSON.
+            code, stdout, stderr = _run_cli(["plugins", "inspect", str(Path(tmp) / "nope"), "--json"])
+            self.assertEqual(code, 1)
+            self.assertEqual(stderr, "")
+            err_json = json.loads(stdout)
+            self.assertFalse(err_json["ok"])
+            self.assertIn("Missing plugin manifest", err_json["error"])
 
 
 if __name__ == "__main__":

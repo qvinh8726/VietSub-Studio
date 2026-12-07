@@ -3,6 +3,9 @@ import http.client
 import http.server
 import io
 import json
+import os
+import socket
+import subprocess
 import tempfile
 import threading
 import unittest
@@ -39,6 +42,7 @@ from vietsub.mcp import (
     write_token_file,
 )
 from vietsub.mcp import __main__ as mcp_cli
+from vietsub.services.mcp_http import is_loopback_host, is_valid_session_id
 
 
 class FakeBackend:
@@ -359,6 +363,190 @@ class McpHttpSecurityTests(unittest.TestCase):
             status, _, _ = raw_request("DELETE", headers={"Authorization": f"Bearer {httpd.token}", MCP_SESSION_HEADER: session_id})
             self.assertEqual(status, 204)
 
+    def test_strict_host_origin_session_validation_and_custom_token_length(self):
+        for good in ("127.0.0.1", "127.0.0.1:8765", "localhost", "LOCALHOST:80", "::1", "[::1]", "[::1]:8765"):
+            with self.subTest(good=good):
+                self.assertTrue(is_loopback_host(good))
+        for bad in (
+            "[::1].evil.example",
+            "[::1].evil.example:8765",
+            "[::1]:abc",
+            "[::1]:0",
+            "[::1]:70000",
+            "[::1]:",
+            "[::1",
+            "[127.0.0.1]",
+            "::1:8765",
+            "127.0.0.1:abc",
+            "127.0.0.1:0",
+            "127.0.0.1:99999",
+            "127.0.0.1:",
+            "127.0.0.1:80:80",
+            "localhost.evil.example",
+            "",
+            "localhost\r\nX-Inject: 1",
+        ):
+            with self.subTest(bad=bad):
+                self.assertFalse(is_loopback_host(bad))
+
+        self.assertTrue(is_valid_session_id("abc-123_XYZ.9"))
+        for bad_sid in ("", "has space", "bad\r\nid", "../escape", "a" * 129, "semi;colon"):
+            with self.subTest(bad_sid=bad_sid):
+                self.assertFalse(is_valid_session_id(bad_sid))
+
+        # Custom MCP token minimum length >= 16 characters.
+        with self.assertRaisesRegex(ValueError, "at least 16"):
+            McpHttpConfig(token="short_15_chars!")
+        with self.assertRaisesRegex(ValueError, "at least 16"):
+            McpHttpConfig(token="   ")
+        with self.assertRaisesRegex(ValueError, "control characters"):
+            McpHttpConfig(token="valid_token_16ch\n")
+        ok_cfg = McpHttpConfig(token="valid_token_16ch", host="::1", port=0)
+        self.assertEqual(ok_cfg.token, "valid_token_16ch")
+
+        # Raw HTTP socket tests for duplicate Host, empty/duplicate Origin, [::1].evil.example, and bad session IDs.
+        server = create_server(FakeBackend())
+        config = McpHttpConfig(
+            host="127.0.0.1",
+            port=0,
+            allow_origins=frozenset({"http://localhost:3000"}),
+            max_sessions=2,
+            session_ttl_seconds=60.0,
+        )
+        with McpHttpServer(server, config) as httpd:
+            payload = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "ping"}).encode("utf-8")
+
+            def raw_wire(header_lines):
+                req = (
+                    "POST /mcp HTTP/1.1\r\n"
+                    + "\r\n".join(header_lines)
+                    + f"\r\nContent-Length: {len(payload)}\r\nConnection: close\r\n\r\n"
+                ).encode("utf-8") + payload
+                with socket.create_connection(("127.0.0.1", httpd.port), timeout=5) as sock:
+                    sock.sendall(req)
+                    chunks = []
+                    while chunk := sock.recv(4096):
+                        chunks.append(chunk)
+                raw_resp = b"".join(chunks).decode("utf-8", "replace")
+                status_line = raw_resp.splitlines()[0]
+                return int(status_line.split()[1])
+
+            auth = f"Authorization: Bearer {httpd.token}"
+            ctype = "Content-Type: application/json"
+            host_ok = f"Host: 127.0.0.1:{httpd.port}"
+
+            self.assertEqual(raw_wire(["Host: [::1].evil.example", auth, ctype]), 403)
+            self.assertEqual(raw_wire(["Host: 127.0.0.1:notaport", auth, ctype]), 403)
+            self.assertEqual(raw_wire([host_ok, "Host: evil.example", auth, ctype]), 403)
+            self.assertEqual(raw_wire([auth, ctype]), 403)
+            self.assertEqual(raw_wire([host_ok, "Origin:", auth, ctype]), 403)
+            self.assertEqual(raw_wire([host_ok, "Origin: http://localhost:3000", "Origin: https://evil.example", auth, ctype]), 403)
+            self.assertEqual(raw_wire([host_ok, "Origin: http://localhost:3000", auth, ctype]), 200)
+            self.assertEqual(raw_wire([host_ok, f"{MCP_SESSION_HEADER}: bad value!", auth, ctype]), 400)
+            self.assertEqual(raw_wire([host_ok, f"{MCP_SESSION_HEADER}:", auth, ctype]), 400)
+
+            # Session bounding and TTL eviction.
+            srv = httpd._httpd
+            srv.sessions.clear()
+            s1 = srv.register_or_touch_session("sess-1", now=100.0)
+            s2 = srv.register_or_touch_session("sess-2", now=101.0)
+            srv.register_or_touch_session(s1, now=102.0)  # touch s1 so s2 is oldest
+            s3 = srv.register_or_touch_session("sess-3", now=103.0)
+            self.assertEqual(set(srv.sessions), {s1, s3})
+            self.assertNotIn(s2, srv.sessions)
+            # Expire all after TTL (60s).
+            srv.prune_sessions(now=200.0)
+            self.assertEqual(srv.sessions, {})
+
+    def test_ipv6_loopback_mcp_server_and_http_api_backend(self):
+        server = create_server(FakeBackend())
+        config = McpHttpConfig(host="::1", port=0)
+        try:
+            httpd = McpHttpServer(server, config)
+        except OSError as error:
+            self.skipTest(f"IPv6 loopback unavailable in this environment: {error}")
+        with httpd:
+            self.assertTrue(httpd.url.startswith("http://[::1]:"))
+            conn = http.client.HTTPConnection("::1", httpd.port, timeout=5)
+            try:
+                payload = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "ping"}).encode("utf-8")
+                conn.request(
+                    "POST",
+                    "/mcp",
+                    body=payload,
+                    headers={"Authorization": f"Bearer {httpd.token}", "Content-Type": "application/json"},
+                )
+                resp = conn.getresponse()
+                self.assertEqual(resp.status, 200)
+                self.assertEqual(json.loads(resp.read())["result"], {})
+            finally:
+                conn.close()
+
+        # HttpApiBackend wraps [::1] in Host header.
+        seen_hosts = []
+
+        class Ipv6StubServer(http.server.ThreadingHTTPServer):
+            address_family = socket.AF_INET6
+
+        class Ipv6StubHandler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, format, *args):
+                return
+
+            def do_GET(self):
+                seen_hosts.append(self.headers.get("Host"))
+                body = json.dumps({"status": "idle", "logs": []}).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        api_srv = Ipv6StubServer(("::1", 0), Ipv6StubHandler)
+        thread = threading.Thread(target=api_srv.serve_forever, daemon=True)
+        thread.start()
+        try:
+            api_port = api_srv.server_address[1]
+            backend = HttpApiBackend(f"http://[::1]:{api_port}", "explicit-token-123")
+            prog = backend.get_progress()
+            self.assertEqual(prog["status"], "idle")
+            self.assertEqual(seen_hosts, [f"[::1]:{api_port}"])
+        finally:
+            api_srv.shutdown()
+            api_srv.server_close()
+
+    def test_token_file_windows_acl_and_cli_short_token_rejection(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "owner.token"
+            write_token_file(path, "0123456789abcdef_secret")
+            self.assertEqual(read_token_file(path), "0123456789abcdef_secret")
+            if os.name == "nt":
+                icacls = os.path.join(os.environ.get("SystemRoot") or r"C:\Windows", "System32", "icacls.exe")
+                acl_out = subprocess.run([icacls, str(path)], check=True, capture_output=True, text=True).stdout
+                self.assertIn(":(R,W)", acl_out)
+                self.assertNotIn("(I)", acl_out)
+
+            # Empty token rejected.
+            with self.assertRaises(ValueError):
+                write_token_file(path, "   ")
+
+            # Simulated icacls failure on Windows raises and leaves no temp file.
+            if os.name == "nt":
+                fail_path = Path(tmp) / "fail.token"
+                failed_proc = subprocess.CompletedProcess(["icacls"], 5, stdout="", stderr="Access denied")
+                with (
+                    patch("vietsub.services.mcp_http.subprocess.run", return_value=failed_proc),
+                    self.assertRaisesRegex(RuntimeError, "icacls"),
+                ):
+                    write_token_file(fail_path, "0123456789abcdef")
+                self.assertFalse(fail_path.exists())
+
+        # CLI rejects short custom MCP tokens.
+        err = io.StringIO()
+        with patch.object(mcp_cli, "_resolve_backend", return_value=FakeBackend()), patch("sys.stderr", err):
+            code = mcp_cli.main(["--transport", "http", "--port", "0", "--token", "too-short"])
+        self.assertEqual(code, 1)
+        self.assertIn("16", err.getvalue())
+
 
 class DirectAndHttpBackendTests(unittest.TestCase):
     def test_direct_backend_reads_sqlite_filters_queues_and_redacts_editor_paths(self):
@@ -482,6 +670,87 @@ class DirectAndHttpBackendTests(unittest.TestCase):
             code = mcp_cli.main(["--transport", "stdio"])
         self.assertEqual(code, 0)
         self.assertEqual(json.loads(out.getvalue().strip())["result"], {})
+
+    def test_http_api_backend_get_job_editor_paginates_within_limit_200(self):
+        requested_paths = []
+        tasks = [{"id": f"ed-{i}", "status": "success", "action": "render"} for i in range(250)]
+
+        class EditorApiHandler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, format, *args):
+                return
+
+            def _reply(self, status, data):
+                body = json.dumps(data).encode("utf-8")
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_GET(self):
+                requested_paths.append(self.path)
+                if self.path.startswith("/api/editor/history"):
+                    from urllib.parse import parse_qs, urlparse
+
+                    qs = parse_qs(urlparse(self.path).query)
+                    limit = int(qs.get("limit", ["50"])[0])
+                    offset = int(qs.get("offset", ["0"])[0])
+                    if limit > 200 or limit < 1:
+                        self._reply(400, {"error": "limit must be between 1 and 200"})
+                        return
+                    self._reply(200, {"available": True, "total": len(tasks), "tasks": tasks[offset:offset + limit]})
+                else:
+                    self._reply(404, {"error": "not found"})
+
+        httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), EditorApiHandler)
+        thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+        thread.start()
+        try:
+            backend = HttpApiBackend(f"http://127.0.0.1:{httpd.server_port}", "explicit-token-123")
+            found = backend.get_job("ed-240", kind="editor")
+            self.assertEqual(found["kind"], "editor")
+            self.assertEqual(found["job"]["id"], "ed-240")
+            # Must never send limit > 200.
+            self.assertTrue(all("limit=200" in p for p in requested_paths))
+            self.assertEqual(len(requested_paths), 2)
+
+            # list_queue(kind="editor", limit=500) also clamps to 200.
+            page = backend.list_queue(kind="editor", limit=500)
+            self.assertEqual(len(page["tasks"]), 200)
+            self.assertIn("limit=200", requested_paths[-1])
+
+            with self.assertRaises(KeyError):
+                backend.get_job("missing-ed", kind="editor")
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+
+    def test_direct_backend_passes_read_only_when_jobstore_supports_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "jobs.sqlite3"
+            with jobstore.JobStore(db_path) as store:
+                store.save_job("vietsub", "v1", "queued", {"id": "v1", "status": "queued"})
+
+            seen_flags = []
+            real_store = jobstore.JobStore
+
+            class ReadOnlyAwareStore:
+                def __init__(self, path, *, read_only=False):
+                    seen_flags.append(read_only)
+                    self._inner = real_store(path)
+
+                def __enter__(self):
+                    return self._inner.__enter__()
+
+                def __exit__(self, *exc):
+                    return self._inner.__exit__(*exc)
+
+            backend = DirectBackend(app_module=app, store_path=db_path)
+            with patch.object(jobstore, "JobStore", ReadOnlyAwareStore):
+                backend.get_status()
+                backend.list_queue(kind="vietsub")
+                backend.get_job("v1", kind="vietsub")
+            self.assertEqual(seen_flags, [True, True, True])
 
 
 if __name__ == "__main__":

@@ -9,7 +9,9 @@ Two backends are supported:
 """
 from __future__ import annotations
 
+import contextlib
 import http.client
+import inspect
 import json
 import math
 import os
@@ -32,6 +34,8 @@ from vietsub.sources import ytdlp_source
 
 QUEUE_KINDS: tuple[str, ...] = ("vietsub", "editor", "upload")
 MAX_API_RESPONSE_BYTES = 4 * 1024 * 1024
+EDITOR_HISTORY_MAX_LIMIT = 200
+_EDITOR_HISTORY_SCAN_CAP = 10_000
 
 
 class McpBackend(Protocol):
@@ -169,12 +173,26 @@ def _matches_generic_filter(item: Mapping[str, Any], *, q: str, statuses: frozen
     return all(word in haystack for word in words)
 
 
+def _open_read_only_store(store_path: Path) -> jobstore.JobStore:
+    """Open ``JobStore`` in read-only mode when supported, keeping compatibility with older signatures."""
+    factory: Any = jobstore.JobStore
+    params: Mapping[str, inspect.Parameter] = {}
+    with contextlib.suppress(TypeError, ValueError):
+        params = inspect.signature(factory).parameters
+    if "read_only" in params or any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values()):
+        try:
+            return cast(jobstore.JobStore, factory(store_path, read_only=True))
+        except TypeError:
+            return jobstore.JobStore(store_path)
+    return jobstore.JobStore(store_path)
+
+
 def _store_counts(store_path: Path) -> dict[str, dict[str, int]]:
     if not store_path.is_file():
         return {kind: {} for kind in QUEUE_KINDS}
     summary: dict[str, dict[str, int]] = {}
     try:
-        with jobstore.JobStore(store_path) as store:
+        with _open_read_only_store(store_path) as store:
             for kind in QUEUE_KINDS:
                 counts: dict[str, int] = {}
                 for record in store.list_jobs(kind):
@@ -272,7 +290,7 @@ class DirectBackend:
         db = self._db_path()
         if not db.is_file():
             return {"kind": kind, "jobs": [], "total": 0, "matched": 0, "offset": offset, "limit": limit, "counts": {}}
-        with jobstore.JobStore(db) as store:
+        with _open_read_only_store(db) as store:
             records = store.list_jobs(kind, newest_first=(kind == "editor"), by_insertion=(kind == "vietsub"))
         counts: dict[str, int] = {}
         for rec in records:
@@ -309,7 +327,7 @@ class DirectBackend:
         db = self._db_path()
         if not db.is_file():
             raise KeyError(f"Job {cleaned_id!r} not found.")
-        with jobstore.JobStore(db) as store:
+        with _open_read_only_store(db) as store:
             record = store.get_job(kind, cleaned_id)
             if record is None:
                 raise KeyError(f"Job {cleaned_id!r} ({kind}) not found.")
@@ -417,7 +435,13 @@ class HttpApiBackend:
 
     def __init__(self, base_url: str, token: str, *, timeout: float = 30.0) -> None:
         parsed = urllib.parse.urlparse(base_url.strip().rstrip("/"))
-        if parsed.scheme != "http" or not parsed.hostname or not is_loopback_host(parsed.hostname):
+        if (
+            parsed.scheme != "http"
+            or parsed.username
+            or parsed.password
+            or not parsed.hostname
+            or not is_loopback_host(parsed.hostname)
+        ):
             raise ValueError("HttpApiBackend only connects to http://127.0.0.1, localhost, or [::1].")
         if not token or not token.strip():
             raise ValueError("HttpApiBackend requires an explicit VietSub API token (never scraped from HTML).")
@@ -429,8 +453,9 @@ class HttpApiBackend:
         redaction.register_secret(self._token, pinned=True)  # pyright: ignore[reportUnknownMemberType]
 
     def _request(self, method: str, path: str, *, body: Mapping[str, Any] | None = None) -> Any:
+        host_header = f"[{self._host}]:{self._port}" if ":" in self._host else f"{self._host}:{self._port}"
         headers: dict[str, str] = {
-            "Host": f"{self._host}:{self._port}",
+            "Host": host_header,
             "X-VietSub-Token": self._token,
             "Accept": "application/json",
         }
@@ -491,7 +516,11 @@ class HttpApiBackend:
             data = cast(dict[str, Any], self._request("GET", f"/api/queue?{query}"))
             return {"kind": "vietsub", **data}
         if kind == "editor":
-            data = cast(dict[str, Any], self._request("GET", f"/api/editor/history?offset={max(0, offset)}&limit={limit}"))
+            page_limit = max(1, min(int(limit), EDITOR_HISTORY_MAX_LIMIT))
+            data = cast(
+                dict[str, Any],
+                self._request("GET", f"/api/editor/history?offset={max(0, int(offset))}&limit={page_limit}"),
+            )
             return {"kind": "editor", **data}
         if kind == "upload":
             data = cast(dict[str, Any], self._request("GET", "/api/uploader/queue"))
@@ -499,14 +528,35 @@ class HttpApiBackend:
         raise ValueError(f"Unknown queue kind {kind!r}.")
 
     def get_job(self, job_id: str, *, kind: str = "vietsub") -> dict[str, Any]:
-        cleaned = urllib.parse.quote(job_id.strip(), safe="")
+        if kind not in QUEUE_KINDS:
+            raise ValueError(f"Unknown queue kind {kind!r}.")
+        cleaned_id = job_id.strip()
+        if not cleaned_id:
+            raise ValueError("job_id is required.")
         if kind == "vietsub":
-            return cast(dict[str, Any], self._request("GET", f"/api/projects/{cleaned}"))
-        listing = self.list_queue(kind=kind, limit=500)
+            quoted = urllib.parse.quote(cleaned_id, safe="")
+            return cast(dict[str, Any], self._request("GET", f"/api/projects/{quoted}"))
+        if kind == "editor":
+            offset = 0
+            while offset < _EDITOR_HISTORY_SCAN_CAP:
+                listing = self.list_queue(kind="editor", offset=offset, limit=EDITOR_HISTORY_MAX_LIMIT)
+                items = cast(list[dict[str, Any]], listing.get("tasks") or listing.get("jobs") or [])
+                found = next((item for item in items if item.get("id") == cleaned_id), None)
+                if found is not None:
+                    return {"kind": "editor", "job": found}
+                raw_total: object = listing.get("total")
+                total = raw_total if type(raw_total) is int else None
+                offset += len(items)
+                if not items or len(items) < EDITOR_HISTORY_MAX_LIMIT:
+                    break
+                if total is not None and offset >= total:
+                    break
+            raise KeyError(f"Job {cleaned_id!r} (editor) not found.")
+        listing = self.list_queue(kind=kind)
         items = cast(list[dict[str, Any]], listing.get("tasks") or listing.get("jobs") or [])
-        found = next((item for item in items if item.get("id") == job_id.strip()), None)
+        found = next((item for item in items if item.get("id") == cleaned_id), None)
         if found is None:
-            raise KeyError(f"Job {job_id!r} ({kind}) not found.")
+            raise KeyError(f"Job {cleaned_id!r} ({kind}) not found.")
         return {"kind": kind, "job": found}
 
     def add_job(

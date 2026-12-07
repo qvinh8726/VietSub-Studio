@@ -52,6 +52,7 @@ def create_host_manager(
     allowed_permissions: Iterable[str] = DEFAULT_ALLOWED_PERMISSIONS,
     include_asr: bool = True,
     include_tts: bool = True,
+    quiet: bool = False,
 ) -> PluginManager:
     """Create a ``PluginManager`` connected to VietSub Studio's live provider registries."""
     registries: dict[ProviderKind, ProviderRegistry] = {}
@@ -66,9 +67,15 @@ def create_host_manager(
             log_fn(message, "error" if level == "error" else "system")
 
     def _resolve_secret(plugin_id: str, key: str) -> str:
+        if not isinstance(cast(object, plugin_id), str) or not isinstance(cast(object, key), str):
+            return ""
+        cleaned_plugin = plugin_id.strip()
+        cleaned_key = key.strip()
+        if not cleaned_plugin or not cleaned_key:
+            return ""
         config_loader = getattr(app_module, "load_app_config", None)
         unprotect = getattr(app_module, "unprotect_config_secret", None)
-        if not callable(config_loader):
+        if not callable(config_loader) or not callable(unprotect):
             return ""
         raw_config: object = config_loader()
         if not isinstance(raw_config, dict):
@@ -78,21 +85,22 @@ def create_host_manager(
         if not isinstance(raw_protected, dict):
             return ""
         protected_map = cast(Mapping[str, Any], raw_protected)
-        raw_bucket: object = protected_map.get(plugin_id)
+        raw_bucket: object = protected_map.get(cleaned_plugin)
         if not isinstance(raw_bucket, dict):
             return ""
         plugin_bucket = cast(Mapping[str, Any], raw_bucket)
-        raw: object = plugin_bucket.get(key)
+        raw: object = plugin_bucket.get(cleaned_key)
         if not isinstance(raw, str) or not raw:
             return ""
-        return str(unprotect(raw)) if callable(unprotect) else ""
+        decrypted: object = unprotect(raw)
+        return decrypted if isinstance(decrypted, str) else ""
 
     return PluginManager(
         app_module.PROVIDERS,
         registries=registries,
         allowed_permissions=allowed_permissions,
         secret_resolver=_resolve_secret,
-        logger=_log,
+        logger=None if quiet else _log,
     )
 
 
@@ -103,9 +111,10 @@ def load_host_plugins(
     allowed_permissions: Iterable[str] = DEFAULT_ALLOWED_PERMISSIONS,
     enabled_ids: Collection[str] | None = None,
     settings_by_plugin: Mapping[str, Mapping[str, Any]] | None = None,
+    quiet: bool = False,
 ) -> tuple[PluginManager, PluginLoadReport]:
     """Discover and load plugins into the host's live registries, then refresh derived tables."""
-    manager = create_host_manager(app_module, allowed_permissions=allowed_permissions)
+    manager = create_host_manager(app_module, allowed_permissions=allowed_permissions, quiet=quiet)
     target = Path(plugins_dir) if plugins_dir is not None else default_plugins_dir(app_module.CONFIG_DIR)
     report = manager.load_directory(
         target,
@@ -165,6 +174,17 @@ def list_all_providers(
 def unload_host_plugin(app_module: Any, manager: PluginManager, plugin_id: str) -> bool:
     """Unload a plugin from the live registries and resync the host's derived tables."""
     removed = manager.unload(plugin_id)
+    if removed:
+        sync_host_provider_tables(app_module)
+    return removed
+
+
+def unload_all_host_plugins(app_module: Any, manager: PluginManager) -> int:
+    """Unload every plugin owned by ``manager`` and resync the host's derived tables."""
+    removed = 0
+    for loaded in reversed(manager.list_loaded()):
+        if manager.unload(loaded.manifest.id):
+            removed += 1
     if removed:
         sync_host_provider_tables(app_module)
     return removed
