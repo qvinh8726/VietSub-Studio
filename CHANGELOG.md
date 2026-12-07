@@ -1,88 +1,49 @@
 # Changelog
 
-All notable changes to VietSub Studio are documented here.
+Mọi thay đổi đáng chú ý của **VietSub Studio** được ghi nhận tại đây.
+
+Định dạng tuân thủ [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) và đánh số phiên bản theo [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-### Hàng đợi
+> **Mốc nâng cấp `v2.1.0` → `v3.0.0`.** Toàn bộ các thay đổi cho bản phát hành **v3.0.0** đã được tổng hợp đầy đủ theo lịch sử commit bên dưới; khi người bảo trì nâng `APP_VERSION = "3.0.0"` theo [RELEASING.md](RELEASING.md), đổi tiêu đề mục này thành `## [3.0.0] - YYYY-MM-DD`.
 
-- Hàng đợi VietSub và hàng đợi Publish Hub nay lưu trong `jobs.sqlite3` thay cho hai file JSON. Lần mở đầu tiên, `workflow_queue.json` và `upload_queue.json` được nhập tự động rồi giữ lại dưới tên `*.migrated`; không job nào bị mất.
-- Hàng đợi hiện theo trang 50 job. Job đang chạy có thanh tiến độ thật và thời gian còn lại ước tính ("còn khoảng 3 phút").
-- Giao diện nhận thay đổi qua luồng sự kiện `/api/events` thay vì hỏi máy chủ mỗi giây; mất luồng thì tự quay về cách cũ rồi nối lại.
+### Added
 
-### Sửa lỗi
+- **Nhận dạng giọng nói cục bộ ASR (`faster-whisper`):** Tích hợp động cơ ASR cục bộ chạy `faster-whisper` (Whisper trên CTranslate2) trong Python runtime tùy chọn (`vietsub/services/asr/`, `vietsub/core/transcript.py`). Hỗ trợ chọn nguồn phụ đề `subtitle_source = "asr"` cho hàng đợi VietSub, chạy action `asr` độc lập trong Auto Edit (`POST /api/editor/jobs` xuất `<ten-video>.asr.<task-id>.srt`), lọc khoảng lặng VAD, chế độ chỉ dùng model trên máy, tự fallback sang CPU `int8` khi `device = "auto"` thiếu thư viện CUDA, cùng các endpoint `GET/POST /api/audio/settings` và `GET /api/asr/status`.
+- **TTS chính thức ElevenLabs & Azure AI Speech + xử lý SRT dài theo lô:** Bổ sung `ElevenLabsProvider` (mặc định `eleven_flash_v2_5`, hỗ trợ `eleven_turbo_v2_5`, `eleven_multilingual_v2`, `eleven_v3`, nhập trực tiếp `voice_id` hoặc nạp giọng từ tài khoản, xuất WAV 24 kHz) và `AzureSpeechProvider` (Key + Region, dùng chung giọng neural `vi-VN-HoaiMyNeural` / `vi-VN-NamMinhNeural`, SSML an toàn, WAV 24 kHz mono PCM) trong `vietsub/services/tts/`, nối đầy đủ vào Ngăn Thiết lập và Auto Edit. Nâng cấp pipeline TTS sang xử lý theo lô 200 câu (`CHUNK_CUES = 200`) với sức chứa tới **20.000 câu / 12 giờ / 2.000.000 ký tự / 8 MiB**.
+- **Provider Registry hợp nhất, dịch song song & OCR worker thường trú:** Thêm `vietsub/core/providers.py` và `vietsub/services/providers.py` thống nhất đăng ký backend OCR, ASR, Dịch thuật và TTS; thêm `vietsub/core/ratelimit.py` dịch song song nhiều đoạn SRT theo giới hạn từng nhà cung cấp (DeepSeek & OpenRouter 4 luồng, OpenRouter `:free` 2 luồng / 20 req/phút, API tùy chỉnh 2 luồng, máy chủ local 1 luồng) với backoff tự động trên HTTP 429/503; thêm luồng OCR thường trú (`vietsub/services/ocr/worker.py`, `ocr/ahead.py`) tự OCR trước video kế tiếp trong hàng đợi khi job hiện tại đang dịch.
+- **Hàng đợi SQLite WAL, luồng sự kiện SSE, tiến độ/ETA, phân trang & lọc:** Thêm `JobStore` trên SQLite WAL (`vietsub/core/jobstore.py`) và `ResourceLocks` (`vietsub/core/resources.py`). Lưu bền hàng đợi VietSub, hàng đợi Publish Hub và lịch sử Auto Edit trong `jobs.sqlite3` (tự động nhập một lần `workflow_queue.json` và `upload_queue.json` rồi giữ bản sao lưu `*.migrated`). Bổ sung kênh Server-Sent Events `GET /api/events` (tự dự phòng polling và tự nối lại khi mất kết nối), thanh tiến độ thực kèm ETA, phân trang 50 job/trang (`GET /api/queue?offset=&limit=`), tìm kiếm không phân biệt dấu tiếng Việt và lọc theo trạng thái/nguồn (`vietsub/core/queue_filter.py`), cùng API lịch sử Auto Edit `GET /api/editor/history`.
+- **Trình sửa SRT ảo hóa & Công cụ hậu kỳ phụ đề:** Ảo hóa danh sách câu trong trình sửa SRT (`static/editor.js`) chỉ render các dòng quanh viewport (đo trên 2.500 câu: mở file 528 ms → 85 ms, lọc tìm kiếm 351 ms → 6 ms, nút DOM 19.166 → 61). Thêm `vietsub/core/subtitle_ops.py` và menu **Công cụ** trong trình sửa SRT: kiểm tra câu khó đọc (CPS, độ dài dòng, chồng mốc), giãn câu đọc quá nhanh, dời toàn bộ mốc thời gian (± ms), tách/gộp câu (API), xuất WebVTT (`.vtt`) và SRT song ngữ (`.bilingual.srt`).
+- **Đa ngôn ngữ giao diện i18n (`vi` / `en`):** Đưa toàn bộ chuỗi giao diện ra catalog `static/locales/vi.js` và `static/locales/en.js`, bổ sung bộ nạp `static/i18n.js` và tùy chọn `ui_language` (`vietsub/core/ui_language.py`) trong **Thiết lập → Chung** với chuyển đổi sạch không nhấp nháy ngôn ngữ cũ.
+- **Xuất/nhập Từ điển, Gói chẩn đoán, Công tắc cập nhật & OpenAPI 3.1:** Thêm nút **Xuất ra file** và **Nhập từ file…** cho Từ điển (`POST /api/glossaries/export`, `POST /api/glossaries/import`, nhập toàn vẹn không ghi đè bộ hiện có); thêm nút **Xuất gói chẩn đoán** (`POST /api/diagnostics/export`, ZIP tối đa 5 gói đã che bí mật); thêm công tắc **Tự kiểm tra bản mới khi mở app** (`check_updates_on_start`) và nút **Kiểm tra bản mới ngay**; thêm đặc tả OpenAPI 3.1 tự sinh tại `GET /api/openapi.json` và `docs/openapi.json` (88 đường dẫn, 100 thao tác) kèm xác thực request body khai báo (`vietsub/api/schema.py`).
+- **Tự dò & chọn thư mục VideOCR:** Tự động tìm `videocr-cli.exe` ở các vị trí cài đặt thông dụng và cho phép chọn thư mục thủ công trong **Thiết lập → Chung → Thư mục VideOCR** (`videocr_path`).
+- **Bộ cổng kiểm thử & chất lượng tĩnh mới trong CI:** Thêm ngưỡng coverage tối thiểu 85% cho `vietsub/core` và `vietsub/services`, kiểm tra kiểu `pyright` chế độ strict cho các module mới, cổng độ phức tạp `tools/complexity_gate.py`, cổng lint baseline Ruff/Bandit (`tools/lint_baseline.py`), `pip-audit`, fixture hợp đồng HTTP/CDP ngoại tuyến (`tests/test_contracts.py`), job kiểm thử kho bí mật trên `ubuntu-latest`/`macos-latest`, job `ffmpeg-8` chạy song song FFmpeg 9, và bài kiểm smoke cửa sổ WebView2 (`tools/exe_window_smoke.py`).
+- **Tài liệu phát hành v3.0.0:** Nâng cấp `README.md` và bổ sung bộ hướng dẫn người dùng tại `docs/guides/asr-faster-whisper.md`, `docs/guides/official-tts-setup.md` và `docs/guides/troubleshooting-v3.md`.
 
-- Bản EXE chạy với `VIETSUB_STUDIO_CONFIG_DIR` (bản chạy thử, bản đặt cạnh nhau) không còn tự tạo shortcut ngoài Desktop, vốn ghi đè shortcut đang có.
+### Changed
 
-### Từ điển
+- **Tái cấu trúc kiến trúc phân tầng & rã khối `app.py`:** Tách hơn một nửa mã nguồn khỏi `app.py` (9.348 → ~4.658 dòng) sang `vietsub/core/` (`fsio`, `manifest`, `storage`, `redaction`, `srt_utils`, `context`, `cache`, `jobstore`, `providers`, `ratelimit`, `subtitle_ops`, `transcript`, `queue_filter`, `ui_language`), `vietsub/services/` (`asr`, `tts`, `ocr`, `translate`, `workflow`, `diagnostics`, `providers`), `vietsub/api/` (`routes_vietsub`, `routes_settings`, `routes_system`, `routes_audio`, `openapi`, `schema`) và `vietsub/desktop/` (`platform_win`, `secrets`, `updater`). Truyền `AppContext` tường minh thay cho module `app`; tách toàn bộ 10 hàm hạng F của ứng dụng theo pha và chuyển `options.normalize` sang schema khai báo.
+- **Hợp nhất ghi file nguyên tử & ngữ pháp SRT:** Gom 12 hàm ghi file atomic về một cài đặt duy nhất trong `vietsub/core/fsio.py`; hợp nhất các bộ đọc SRT của trình sửa SRT, TTS và bộ ghi phụ đề ASS về một ngữ pháp chung trong `vietsub/core/srt_utils.py`.
+- **Tối ưu hiệu năng render video & hàng đợi:** Làm mờ nền reframe dọc 9:16 trên bản thu nhỏ 1/4 hoặc 1/2 (nhanh 2,1–2,8×, SSIM ≥ 0,992); gỡ cờ `-filter_complex_threads 1` ở bước render video (nhanh 1,4–1,9×, đầu ra khớp từng bit); cache dung lượng đĩa của job đã kết thúc trong 30 giây (`vietsub/core/cache.py`, giảm thời gian chụp 500 job từ ~487 ms xuống ~22 ms).
+- **Hợp nhất đóng gói & tắt UPX:** Gộp về một file `VietSub Studio.spec` duy nhất (chọn `onefile` hoặc `onedir` qua `VIETSUB_BUILD_LAYOUT`) và tắt nén UPX (`USE_UPX = False`) để giảm cảnh báo nhầm của phần mềm diệt virus.
+- **Chuẩn hóa giao diện & khả năng tiếp cận (WCAG AA):** Thống nhất thang cỡ chữ 12/13/14/16 px, làm rõ trạng thái disabled, gọn hóa hàng đợi trống và sidebar (PR #24); nâng tương phản WCAG AA trên mọi token màu (`--on-accent` tối 5,92:1, `--text-3` 4,59:1) và đặt nền tối cho cửa sổ native `pywebview` tránh chớp sáng khi mở; thay epoch, mã pha nội bộ và task ID 32 ký tự trong Publish Hub/Auto Edit bằng nhãn dễ đọc và nút **Sao chép mã**.
+- **Dọn mã chết, cập nhật phụ thuộc & tài liệu đi kèm:** Gỡ bỏ toàn bộ mã sidecar Douzy và lớp tương thích v1.5.x không còn gọi (13 hàm, 308 dòng trong `app.py`; giữ phần chỉ đọc thư viện Douzy cũ); đánh dấu `usedforsecurity=False` cho MD5 giao thức CapCut; nâng `requests` → `2.34.2`, `playwright` → `1.65.3`, `yt-dlp` → `2026.11.23`, `pyinstaller` → `6.22.3`, `coverage` → `7.18.0`, `pyright` → `1.1.414`, và các GitHub Actions (`checkout`, `setup-python`, `setup-node`, `upload-artifact`) lên `v7`; khai báo `requires-python = ">=3.12"` trong `pyproject.toml`; viết lại `HUONG_DAN_SU_DUNG.txt` bằng tiếng Việt có dấu (UTF-8 kèm BOM), cập nhật `SECURITY.md` và bỏ liên kết chết trong `docs/AUTO_EDIT_GUIDE.md`.
 
-- Thiết lập → Dịch thuật & Từ điển có hai nút "Xuất ra file" và "Nhập từ file…" để chép các bộ từ điển sang máy khác. Nhập chỉ thêm bộ mới (tên trùng được đánh số), không bao giờ sửa bộ đang có; file sai thì không có gì được lưu.
+### Fixed
 
-### Tự động hoá
+- **Tương thích FFmpeg 9 (và giữ nguyên FFmpeg 8):** Thay `-filter_complex_script` (đã bị gỡ ở FFmpeg 9) trong bộ ghép TTS bằng `-filter_complex` inline và dùng `-aac_coder fast` cho render/xuất `.m4a` để tránh lỗi treo vô hạn trên FFmpeg 9.1 khi mã hóa track giọng nói (FFmpeg issue #25580).
+- **Dò GPU NVENC & giữ chất lượng `-cq 23`:** Đổi khung dò `h264_nvenc` từ `128×128` lên `256×256` để không bị GPU NVIDIA đời mới từ chối và rơi nhầm về CPU; hiển thị rõ `GPU NVENC` hoặc `CPU x264` trên tiến độ Auto Edit; giữ `NVENC_CQ = 23` sau khi đo SSIM/PSNR/VMAF trên footage thật.
+- **Cách ly shortcut Desktop khi đặt `VIETSUB_STUDIO_CONFIG_DIR`:** Bản EXE chạy thử/cô lập không còn tự tạo hoặc ghi đè shortcut `VietSub Studio.lnk` ngoài Desktop.
+- **Khởi động trình duyệt tự động hóa khi cổng 9222 bị chiếm:** Chương trình khác đang dùng cổng DevTools cũ `9222` không còn cản VietSub Studio mở trình duyệt riêng trên cổng ngẫu nhiên.
+- **Nhãn trạng thái cập nhật & độ ổn định lõi:** Không còn hiển thị sai là "mới nhất" khi không kiểm tra được bản mới (mất mạng hoặc tắt tự kiểm tra); sửa lỗi không nhả khóa nội bộ trong `JobStore` khi `BEGIN`/`COMMIT` SQLite lỗi; giữ khóa cache TTS plain cho mock adapter và đăng ký blueprint `audio` vào danh sách chủ sở hữu route; loại bỏ tính chập chờn nhạy đồng hồ thật trong `test_tts_progress` và `test_capcut_poll`.
 
-- Thêm mô tả OpenAPI của API cục bộ, sinh từ bảng route: `GET /api/openapi.json` và bản lưu `docs/openapi.json` (83 đường dẫn, 94 thao tác). Tài liệu liệt kê đường dẫn, phương thức, tham số và header token; chưa mô tả nội dung request và response.
+### Security
 
-### Đóng gói
-
-- Chỉ còn một file spec (`VietSub Studio.spec`) cho cả hai kiểu đóng gói, chọn bằng `VIETSUB_BUILD_LAYOUT=onefile` hoặc `onedir`. Tắt nén UPX để giảm cảnh báo nhầm của phần mềm diệt virus và để kết quả build không phụ thuộc việc máy build có cài UPX hay không.
-
-### Thiết lập
-
-- Thêm nút "Xuất gói chẩn đoán": tạo file ZIP trong thư mục cấu hình gồm phiên bản app và công cụ, thiết lập không nhạy cảm và phần cuối nhật ký đã che bí mật, để gửi kèm khi báo lỗi.
-- Thêm công tắc "Tự kiểm tra bản mới khi mở app" và nút "Kiểm tra bản mới ngay". Khi tắt, app không kết nối GitHub lúc mở. Nhãn phiên bản không còn ghi "mới nhất" khi app chưa kiểm tra được.
-
-### Phụ đề (công cụ mới)
-
-- Trình sửa SRT có menu "Công cụ": kiểm tra câu khó đọc, giãn câu đọc quá nhanh, dời toàn bộ mốc thời gian, xuất WebVTT và SRT song ngữ vào thư mục dự án.
-
-### Hiệu năng
-
-- Hàng đợi VietSub không còn kiểm kê lại file của mọi job mỗi lần thay đổi: dung lượng của job đã kết thúc được dùng lại khi file không đổi. Với 500 job, mỗi lần chụp hàng đợi giảm từ khoảng 0,49 giây xuống 0,02 giây.
-
-### Auto Edit
-
-- Lịch sử tác vụ Auto Edit được ghi bền vào `jobs.sqlite3` trong thư mục cấu hình. Tác vụ đang chạy lúc app bị đóng được ghi nhận là "bị gián đoạn" ở lần mở sau. API mới `GET /api/editor/history` trả danh sách tác vụ gần đây (không kèm đường dẫn file); giao diện cho danh sách này sẽ có ở bản sau.
-
-### Phụ đề
-
-- Trình sửa SRT, lồng tiếng TTS và bộ ghi phụ đề ASS dùng chung một bộ đọc SRT. File mà trình sửa nhận (ví dụ mốc giờ 1 chữ số) nay cũng được TTS và render nhận; file hỏng (thiếu dòng trống giữa hai câu, ký tự điều khiển) bị cả ba từ chối với cùng một quy tắc.
-
-### Bảo mật
-
-- Trong cửa sổ desktop, token API không còn nằm trong trang HTML: trang nhận token qua cầu nối native của pywebview, nên chương trình khác tải trang qua loopback không đọc được token. Chế độ `--server` giữ nguyên cách cũ.
-- Ngoài Windows, app từ chối lưu API key, cookie và token thay vì ghi dạng văn bản thường (`plain:`); giá trị `plain:` đã lưu trước đây vẫn đọc được.
-- Trình duyệt tự động hoá không còn mở cổng DevTools cố định `9222` kèm `--remote-allow-origins=*`: trình duyệt tự chọn một cổng loopback ngẫu nhiên, app đọc lại cổng đó từ profile riêng, và lớp kiểm tra Origin của Chrome được giữ nguyên.
-- CSP không còn `'unsafe-inline'` cho style: hai thuộc tính `style` nội tuyến cuối cùng trong giao diện đã chuyển thành class CSS.
-
-### Phụ thuộc và CI
-
-- Nâng `requests` lên 2.34.2 (vá PYSEC-2026-2275), `playwright` lên 1.64.1, `pyinstaller` lên 6.22.3; các action `checkout`, `setup-python`, `upload-artifact` lên v7.
-- CI có thêm job `static-checks`: Ruff và Bandit chạy theo baseline (chỉ chặn phát hiện mới, chưa định dạng lại mã), `pip-audit` kiểm tra các phụ thuộc đã ghim. `pyproject.toml` khai báo `requires-python >= 3.12`.
-
-### Tài liệu
-
-- `HUONG_DAN_SU_DUNG.txt` được viết lại bằng tiếng Việt có dấu (UTF-8 kèm BOM). `SECURITY.md` mô tả đúng chuỗi kiểm tra của trình cập nhật, cổng DevTools ngẫu nhiên và giới hạn của token loopback. Bỏ một link chết trong `docs/AUTO_EDIT_GUIDE.md`.
-
-### Dọn dẹp
-
-- Gỡ toàn bộ mã sidecar Douzy và lớp tương thích v1.5.x không còn được gọi (13 hàm, 308 dòng trong `app.py`). App vẫn đọc thư viện Douzy cũ để liệt kê và dùng lại video đã tải, nhưng không còn ghi vào cơ sở dữ liệu của Douzy.
-- Các lời gọi MD5 dùng để ký request theo giao thức CapCut được đánh dấu `usedforsecurity=False`; giá trị băm không đổi.
-
-### Thiết lập
-
-- **Thư mục VideOCR:** app tự dò VideOCR ở các nơi cài thông dụng và cho chọn thư mục cài trong Thiết lập, thay cho đường dẫn khoá cứng `C:\Program Files\VideOCR`.
-
-### Giao diện
-
-- Thang cỡ chữ thống nhất 12/13/14/16 px thay cho 11 cỡ chữ lẻ (đa số 11–11,5 px); trạng thái disabled dễ nhận hơn; hàng đợi trống gọn hơn; rà lại nhãn; bỏ các nhãn nội bộ "Upload · Phase 3" và "WORKSPACE 0x" (PR #24).
-- Tương phản đạt WCAG AA: chữ trên nút chính đổi sang màu tối (5,92:1 thay cho 3,18:1), chữ phụ `--text-3` sáng hơn (4,59:1 trên bề mặt tối nhất). Cửa sổ native dùng cùng màu nền tối với giao diện để không chớp sáng lúc mở app.
-- Publish Hub và Auto Edit không còn để lộ dữ liệu kỹ thuật thô: giờ hẹn đăng hiện dạng ngày giờ Việt Nam thay cho số epoch, mã pha nội bộ được dịch, mã tác vụ 32 ký tự chuyển vào nút "Sao chép mã".
-
-### Hiệu năng
-
-- **Render khung dọc:** nền mờ của chế độ reframe 9:16 được tính trên bản thu nhỏ (1/4 hoặc 1/2 tuỳ độ mờ) rồi phóng lại đúng canvas, thay cho boxblur ở độ phân giải đầy đủ. Đo trên clip tổng hợp: nhanh hơn 2,1–2,8 lần, SSIM từ 0,992 trở lên so với kết quả cũ.
-- **Luồng filter khi render:** lệnh render video không còn ép `-filter_complex_threads 1`. Đầu ra filter trùng khớp từng bit với trước đây; thời gian render giảm 1,4–1,9 lần tuỳ kịch bản trên máy đo. Pipeline ghép audio TTS giữ nguyên cờ vì đo không thấy lợi.
-- **NVENC:** lệnh dò encoder dùng khung 256×256 thay cho 128×128, vốn bị GPU NVIDIA đời mới từ chối nên chế độ Tự động lặng lẽ rơi về CPU. Ô tiến độ Auto Edit hiện rõ đang mã hoá bằng `GPU NVENC` hay `CPU x264`. Mức chất lượng NVENC giữ `-cq 23` như v2.1.0: đo trên footage thật, `-cq 28` cho SSIM thấp hơn `libx264 -crf 20`.
+- **Cấp token API desktop qua cầu nối native:** Ở chế độ cửa sổ desktop (`pywebview`), trang HTML không còn nhúng token API; `static/api-token.js` lấy token qua `window.pywebview.api.get_api_token()` nhằm ngăn tiến trình cục bộ đọc token từ HTML qua loopback (chế độ `--server` giữ nguyên hành vi cũ).
+- **Mã hóa Windows DPAPI cho TTS chính thức & từ chối lưu `plain:` ngoài Windows:** API key ElevenLabs và Azure AI Speech được mã hóa bằng Windows DPAPI (`tts_api_keys_protected`), chỉ giải mã trong RAM cho đúng tác vụ sử dụng; client HTTPS từ chối mọi HTTP redirect để tránh rò rỉ key. Trên hệ điều hành không có DPAPI, ứng dụng từ chối lưu bí mật mới thay vì ghi văn bản thường (`plain:`), vẫn giữ khả năng đọc giá trị `plain:` cũ.
+- **Thu hẹp bề mặt tấn công DevTools & CSP:** Trình duyệt tự động hóa dùng `--remote-debugging-port=0` (cổng loopback ngẫu nhiên đọc từ `DevToolsActivePort`) và gỡ `--remote-allow-origins=*`; bỏ `'unsafe-inline'` khỏi `style-src` của CSP sau khi chuyển toàn bộ thuộc tính `style` nội tuyến sang class CSS.
+- **Vá lỗ hổng phụ thuộc:** Nâng `requests` lên `2.34.2` vá lỗ hổng `PYSEC-2026-2275` và chạy `pip-audit` định kỳ trong CI.
 
 ## [2.1.0] - 2026-11-25
 
@@ -497,3 +458,26 @@ This release also contains every fix listed under 1.5.4.
 - Removed private Notebook defaults from distributed builds.
 - Stored packaged-app settings under `%APPDATA%\VietSub Studio`.
 - Excluded local configuration, shortcuts, and build artifacts from Git history.
+
+[Unreleased]: https://github.com/qvinh8726/VietSub-Studio/compare/v2.1.0...HEAD
+[2.1.0]: https://github.com/qvinh8726/VietSub-Studio/compare/v2.0.2...v2.1.0
+[2.0.2]: https://github.com/qvinh8726/VietSub-Studio/compare/v2.0.1...v2.0.2
+[2.0.1]: https://github.com/qvinh8726/VietSub-Studio/compare/v2.0.0...v2.0.1
+[2.0.0]: https://github.com/qvinh8726/VietSub-Studio/compare/v1.8.0...v2.0.0
+[1.8.0]: https://github.com/qvinh8726/VietSub-Studio/compare/v1.7.0...v1.8.0
+[1.7.0]: https://github.com/qvinh8726/VietSub-Studio/compare/v1.6.2...v1.7.0
+[1.6.2]: https://github.com/qvinh8726/VietSub-Studio/compare/v1.6.1...v1.6.2
+[1.6.1]: https://github.com/qvinh8726/VietSub-Studio/compare/v1.6.0...v1.6.1
+[1.6.0]: https://github.com/qvinh8726/VietSub-Studio/compare/v1.5.3...v1.6.0
+[1.5.3]: https://github.com/qvinh8726/VietSub-Studio/compare/v1.5.2...v1.5.3
+[1.5.2]: https://github.com/qvinh8726/VietSub-Studio/compare/v1.5.1...v1.5.2
+[1.5.1]: https://github.com/qvinh8726/VietSub-Studio/compare/v1.5.0...v1.5.1
+[1.5.0]: https://github.com/qvinh8726/VietSub-Studio/compare/v1.4.0...v1.5.0
+[1.4.0]: https://github.com/qvinh8726/VietSub-Studio/compare/v1.3.2...v1.4.0
+[1.3.2]: https://github.com/qvinh8726/VietSub-Studio/compare/v1.3.1...v1.3.2
+[1.3.1]: https://github.com/qvinh8726/VietSub-Studio/compare/v1.3.0...v1.3.1
+[1.3.0]: https://github.com/qvinh8726/VietSub-Studio/compare/v1.2.1...v1.3.0
+[1.2.1]: https://github.com/qvinh8726/VietSub-Studio/compare/v1.2.0...v1.2.1
+[1.2.0]: https://github.com/qvinh8726/VietSub-Studio/compare/v1.1.0...v1.2.0
+[1.1.0]: https://github.com/qvinh8726/VietSub-Studio/compare/v1.0.0...v1.1.0
+[1.0.0]: https://github.com/qvinh8726/VietSub-Studio/releases/tag/v1.0.0
