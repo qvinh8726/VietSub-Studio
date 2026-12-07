@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="https://github.com/qvinh8726/VietSub-Studio/actions/workflows/tests.yml"><img alt="Trạng thái CI trên nhánh main" src="https://img.shields.io/github/actions/workflow/status/qvinh8726/VietSub-Studio/tests.yml?branch=main&amp;label=CI"></a>
-  <a href="https://github.com/qvinh8726/VietSub-Studio/releases/latest"><img alt="Phiên bản mục tiêu v3.0.0" src="https://img.shields.io/badge/version-v3.0.0-4c8bf5"></a>
+  <a href="https://github.com/qvinh8726/VietSub-Studio/releases/latest"><img alt="Phiên bản v3.0.0" src="https://img.shields.io/badge/version-v3.0.0-4c8bf5"></a>
   <a href="https://github.com/qvinh8726/VietSub-Studio/releases/latest"><img alt="Bản phát hành mới nhất trên GitHub" src="https://img.shields.io/github/v/release/qvinh8726/VietSub-Studio?display_name=tag&amp;label=latest%20release"></a>
   <img alt="Nền tảng Windows 10 và 11 x64" src="https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0078D4">
   <a href=".github/workflows/tests.yml"><img alt="Python 3.12+" src="https://img.shields.io/badge/Python-3.12%2B-3776ab"></a>

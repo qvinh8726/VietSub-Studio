@@ -1,19 +1,22 @@
-﻿VIETSUB STUDIO v2.1.0 - 3-IN-1 CREATOR WORKBENCH
+﻿VIETSUB STUDIO v3.0.0 - 3-IN-1 CREATOR WORKBENCH
 ================================================
 
-0. BA WORKSPACE & NÂNG CẤP v2.1.0
-- Giao diện Neutral Studio Dark (xám than trung tính, màu nhấn Studio Blue), ngăn Thiết lập 3 tab
-  (Chung / Dịch & Từ điển / Hồ sơ kênh), bố cục thoáng tại 1280x720 trên cả 3 workspace.
+0. BA WORKSPACE & NÂNG CẤP v3.0.0
+- Giao diện Neutral Studio Dark chuẩn tương phản WCAG AA, hỗ trợ song ngữ Việt / Anh (i18n vi/en)
+  trong Thiết lập > Chung, ngăn Thiết lập 3 tab và bố cục thoáng tại 1280x720 trên cả 3 workspace.
 - Thanh bên trái: VietSub / Auto Edit / Đăng đa nền tảng. Chuyển ngay, không tải lại trang.
-- VietSub: giữ luồng OCR/dịch cũ, bổ sung Từ điển thuật ngữ/xưng hô (Glossary), Hồ sơ Kênh (Channel Presets)
-  và công tắc Chạy 1 mạch (Auto Pipeline: VietSub -> Auto Edit -> Publish Hub) ngay trên thẻ Hàng đợi.
-- Auto Edit: bổ sung Trình sửa SRT trực tiếp đồng bộ 2 chiều với Video Player + Live Preview + hoàn tác .bak
-  + cảnh báo srt_stale_assets, Phụ đề động ASS (static / karaoke_highlight / word_pop), và AI gợi ý Hook
-  để gắn nhanh lên Top Banner. Cần FFmpeg và FFprobe trong PATH.
-- CapCut TTS mặc định 3 worker / Edge 5 worker; raw cache theo dự án, FFmpeg theo lô 25 câu.
-  Đổi pitch/nghe thử/xuất Draft có thể dùng lại audio. CapCut giảm tải khi HTTP 429, deadline 20s/câu.
-  CapCut TTS là HTTP nội bộ, chỉ gửi text khi bạn yêu cầu. Edge/audio-separator là runtime Python ngoài
-  tuỳ chọn; app không tự cài pip/model và không đóng gói ONNX/Demucs/torch.
+- VietSub: bóc phụ đề bằng VideOCR (tự dò & cho phép chọn thư mục) hoặc nhận dạng giọng nói cục bộ ASR
+  (faster-whisper trong Python runtime tuỳ chọn); dịch API song song có điều tiết rate-limit kèm Từ điển
+  thuật ngữ/xưng hô (xuất/nhập JSON), OCR worker thường trú đọc trước video kế tiếp, hàng đợi bền trên
+  SQLite WAL + luồng SSE hiển thị tiến độ thực/ETA, phân trang, tìm kiếm không dấu, Hồ sơ Kênh và Auto Pipeline.
+- Auto Edit: Trình sửa SRT ảo hóa (mượt với hàng nghìn câu) đồng bộ 2 chiều với Video Player + Live Preview
+  + công cụ kiểm tra dễ đọc/giãn câu/dời mốc/xuất WebVTT & SRT song ngữ; bóc băng ASR độc lập; phụ đề động
+  ASS (static / karaoke_highlight / word_pop); AI gợi ý Hook; tương thích FFmpeg 8 & 9, NVENC / x264.
+- TTS chính thức & tùy chọn: bổ sung ElevenLabs và Azure AI Speech (API key mã hoá DPAPI), xử lý SRT dài
+  theo lô 200 câu (tối đa 20.000 câu / 12 giờ); giữ CapCut TTS (3 worker) & Edge TTS (5 worker, runtime ngoài).
+  App không tự cài pip/model và không đóng gói ONNX/Demucs/torch/faster-whisper.
+- Mở rộng & tự động hoá: Plugin SDK (API v1), MCP Server cục bộ (stdio & loopback HTTP), CLI automate.py
+  mở rộng, OpenAPI 3.1 (/api/openapi.json) và nút xuất gói chẩn đoán đã che bí mật.
 - Publish Hub v2: mặc định chế độ Bán tự động (Assisted Upload) dừng tại bước rà soát để bạn tự bấm Đăng,
   hỗ trợ Debug Mode + Playwright Trace ký HMAC, tách selectors.json ghi đè nóng, nút Dọn đã xong
   (giữ nguyên job uncertain/đang chạy), và tuỳ chọn YouTube Data API v3 (OAuth2 PKCE + Resumable Upload).
@@ -23,7 +26,8 @@
 - TikTok/Douyin: public/private/draft. YouTube/Xiaohongshu: public/private, không explicit draft.
   Facebook Page/Meta Business và Bilibili: public/draft, không private. Facebook cần Page đã chọn;
   YouTube cần audience, Bilibili cần category/copyright đã được người dùng chọn trước.
-- Cập nhật 1-click từ v2.1.0 bắt buộc xác thực SHA256 + chữ ký số Ed25519 (.zip.sig) fail-closed.
+- Phân phối & cập nhật: có cả bản Windows Setup Installer (.exe / Winget) và bản Portable (.zip);
+  cập nhật 1-click hỗ trợ kênh Stable & Beta, bắt buộc xác thực SHA256 + chữ ký số Ed25519 (.zip.sig) fail-closed.
 
 1. CHẠY APP
 - Giải nén file ZIP vào một thư mục riêng. ZIP có sẵn thư mục "VietSub Studio"
