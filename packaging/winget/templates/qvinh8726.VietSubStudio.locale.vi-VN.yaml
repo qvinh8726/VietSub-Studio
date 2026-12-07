@@ -1,0 +1,19 @@
+# Created with tools/generate_winget_manifest.py for VietSub Studio
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.locale.1.6.0.schema.json
+
+PackageIdentifier: {{PACKAGE_IDENTIFIER}}
+PackageVersion: {{VERSION}}
+PackageLocale: vi-VN
+Publisher: Le Quang Vinh (qvinh8726)
+PublisherUrl: https://github.com/qvinh8726/VietSub-Studio
+PublisherSupportUrl: https://github.com/qvinh8726/VietSub-Studio/issues
+Author: Le Quang Vinh
+PackageName: VietSub Studio
+PackageUrl: https://github.com/qvinh8726/VietSub-Studio
+License: MIT
+LicenseUrl: https://github.com/qvinh8726/VietSub-Studio/blob/main/LICENSE
+ShortDescription: Ứng dụng desktop tự động tách phụ đề (OCR/ASR), dịch tiếng Việt, dựng Auto Edit và đăng đa nền tảng.
+Description: VietSub Studio là ứng dụng desktop cho Windows hỗ trợ tách phụ đề từ video (VideOCR/ASR), dịch sang tiếng Việt qua Gemini Notebook hoặc API tương thích OpenAI, dựng video Auto Edit (FFmpeg/NVENC, hiệu ứng phụ đề, lồng tiếng TTS) và quy trình đăng đa nền tảng Publish Hub.
+ReleaseNotesUrl: {{RELEASE_NOTES_URL}}
+ManifestType: locale
+ManifestVersion: 1.6.0

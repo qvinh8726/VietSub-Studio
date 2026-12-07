@@ -32,7 +32,7 @@ jobs:
         run: python -m pip check
       - name: Compile
         run: |
-          python -m py_compile app.py automate.py tools/make_release.py tools/sign_release.py tools/workbench_qa.py tools/phase1_qa.py tools/phase2_qa.py tools/phase3_qa.py tools/system_qa.py tools/editor_live_smoke.py tools/editor_portable_smoke.py tools/lint_baseline.py tools/complexity_gate.py tools/nvenc_quality.py tools/srt_reader_check.py tools/exe_window_smoke.py tools/sqlite_sync_folder_check.py tools/record_contracts.py
+          python -m py_compile app.py automate.py tools/make_release.py tools/sign_release.py tools/subset_fonts.py tools/build_installer.py tools/generate_winget_manifest.py tools/workbench_qa.py tools/phase1_qa.py tools/phase2_qa.py tools/phase3_qa.py tools/system_qa.py tools/editor_live_smoke.py tools/editor_portable_smoke.py tools/lint_baseline.py tools/complexity_gate.py tools/nvenc_quality.py tools/srt_reader_check.py tools/exe_window_smoke.py tools/sqlite_sync_folder_check.py tools/record_contracts.py
           python -m compileall -q vietsub
       # The render, TTS-mix and OCR-transcode tests run real FFmpeg; without it they are skipped.
       # The current release here; the ffmpeg-8 job runs the media tests again on the previous major.
@@ -212,9 +212,12 @@ jobs:
           cache: pip
       - name: Install build dependencies
         run: python -m pip install -r requirements-build.txt
+      - name: Subset bundled fonts
+        run: python tools/subset_fonts.py --output build_fonts_subset --clean --report build_font_subset_report.json
       - name: Build portable executable
         env:
           VIETSUB_BUILD_LAYOUT: onefile
+          VIETSUB_SUBSET_FONTS_DIR: build_fonts_subset
         run: python -m PyInstaller --noconfirm --clean --distpath dist_portable --workpath build_portable "VietSub Studio.spec"
       - name: Generate build manifest and dependency inventory
         shell: pwsh
@@ -388,4 +391,77 @@ jobs:
           path: |
             dist_portable/build-manifest.json
             dist_portable/dependencies.txt
+            build_font_subset_report.json
+          if-no-files-found: error
+
+  package-installer:
+    needs: [unit-tests, desktop-ui, landing-page]
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          architecture: x64
+          cache: pip
+      - name: Install build dependencies
+        run: python -m pip install -r requirements-build.txt
+      - name: Subset bundled fonts
+        run: python tools/subset_fonts.py --output build_fonts_subset --clean --report build_font_subset_report.json
+      - name: Build onedir application for Windows Installer
+        env:
+          VIETSUB_BUILD_LAYOUT: onedir
+          VIETSUB_SUBSET_FONTS_DIR: build_fonts_subset
+        run: python -m PyInstaller --noconfirm --clean --distpath dist_installer --workpath build_installer "VietSub Studio.spec"
+      - name: Smoke-check onedir Ed25519 self-check
+        shell: pwsh
+        run: |
+          $exe = (Resolve-Path "dist_installer\VietSub Studio\VietSub Studio.exe").Path
+          $cryptoOutFile = Join-Path $env:RUNNER_TEMP "vietsub-onedir-crypto-selfcheck.txt"
+          if (Test-Path $cryptoOutFile) { Remove-Item -Force $cryptoOutFile }
+          $cryptoProc = Start-Process -FilePath $exe -ArgumentList @("--self-check-crypto", $cryptoOutFile) -PassThru
+          if (-not $cryptoProc.WaitForExit(60000)) {
+            Stop-Process -Id $cryptoProc.Id -Force -ErrorAction SilentlyContinue
+            throw "Onedir Ed25519 self-check timed out after 60 seconds."
+          }
+          $cryptoText = if (Test-Path $cryptoOutFile) { (Get-Content -Raw -Path $cryptoOutFile).Trim() } else { "" }
+          if ($cryptoProc.ExitCode -ne 0 -or $cryptoText -notmatch "Ed25519 RFC 8032 OK" -or $cryptoText -notmatch "47fad5684b02ccba") {
+            throw "Onedir Ed25519 self-check failed (exit $($cryptoProc.ExitCode)): $cryptoText"
+          }
+          Remove-Item -Force $cryptoOutFile -ErrorAction SilentlyContinue
+          Write-Host "PASS onedir --self-check-crypto: $cryptoText"
+      - name: Ensure Inno Setup 6 is installed
+        shell: pwsh
+        run: |
+          $iscc = Get-Command ISCC -ErrorAction SilentlyContinue
+          if (-not $iscc -and -not (Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe") -and -not (Test-Path "C:\Program Files\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup --yes --no-progress
+          }
+      - name: Compile Windows Setup installer and generate Winget manifests
+        id: installer
+        shell: pwsh
+        run: |
+          $version = (python -c "import app; print(app.APP_VERSION)").Trim()
+          $releaseDate = (Get-Date -Format "yyyy-MM-dd")
+          python tools/build_installer.py --source "dist_installer/VietSub Studio" --output release_installer --clean --winget-output release_winget --release-date $releaseDate
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+      - name: Validate Winget manifests (when winget is available)
+        shell: pwsh
+        run: |
+          $manifestDir = "release_winget\manifests\q\qvinh8726\VietSubStudio\${{ steps.installer.outputs.version }}"
+          if (Get-Command winget -ErrorAction SilentlyContinue) {
+            winget validate --manifest $manifestDir
+          } else {
+            Write-Host "winget CLI is not available on this runner; skipping winget validate."
+          }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: VietSub-Studio-Setup-v${{ steps.installer.outputs.version }}-installer-assets
+          path: release_installer/*
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          name: VietSub-Studio-v${{ steps.installer.outputs.version }}-winget-manifests
+          path: release_winget/**
           if-no-files-found: error
