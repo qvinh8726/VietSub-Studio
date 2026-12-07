@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 import uuid
 from collections.abc import Callable
 from pathlib import Path
@@ -22,6 +23,26 @@ Guard = Callable[[Path], object]
 Opener = Callable[[Path], int]
 
 TEMPORARY_SUFFIX = ".tmp"
+_WINDOWS_REPLACE_ATTEMPTS = 8
+_WINDOWS_REPLACE_BASE_DELAY = 0.005
+_WINDOWS_RETRYABLE_ERRORS = frozenset({5, 32})
+
+
+def _replace_atomic(temporary: Path, target: Path) -> None:
+    """Replace ``target`` with ``temporary``, retrying transient Windows sharing/access locks."""
+    for attempt in range(_WINDOWS_REPLACE_ATTEMPTS):
+        try:
+            os.replace(temporary, target)
+            return
+        except PermissionError as error:
+            winerror: object = getattr(error, "winerror", None)
+            if (
+                os.name != "nt"
+                or winerror not in _WINDOWS_RETRYABLE_ERRORS
+                or attempt + 1 >= _WINDOWS_REPLACE_ATTEMPTS
+            ):
+                raise
+            time.sleep(_WINDOWS_REPLACE_BASE_DELAY * (2 ** attempt))
 
 
 def _open_exclusive(temporary: Path) -> int:
@@ -75,7 +96,7 @@ def write_bytes_atomic(
         if guard is not None:
             guard(temporary)
             guard(target)
-        os.replace(temporary, target)
+        _replace_atomic(temporary, target)
     finally:
         _discard(temporary, guard)
     return target

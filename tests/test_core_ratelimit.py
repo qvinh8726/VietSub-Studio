@@ -4,7 +4,13 @@ import threading
 import time
 import unittest
 
-from vietsub.core.ratelimit import RateLimit, RequestGate
+from vietsub.core.ratelimit import (
+    JITTER_RATIO,
+    MAX_JITTER_SECONDS,
+    RateLimit,
+    RequestGate,
+    _default_jitter,
+)
 
 
 def no_cancel():
@@ -81,6 +87,43 @@ class RequestGateTests(unittest.TestCase):
             holder.join(5)
         with gate.slot(no_cancel):
             pass
+
+    def test_back_off_coalesces_concurrent_429_burst_into_one_halving(self):
+        now = [10.0]
+        gate = RequestGate(RateLimit(8), clock=lambda: now[0], coalesce_seconds=0.5, jitter=lambda _delay: 0.0)
+        gate.back_off(2.0)
+        self.assertEqual(gate.concurrency, 4)
+        # Additional 429s arriving inside the same backoff window extend pause without halving again.
+        now[0] = 10.2
+        gate.back_off(3.0)
+        self.assertEqual(gate.concurrency, 4)
+        self.assertAlmostEqual(gate._resume_at, 13.2)
+        now[0] = 13.0
+        gate.back_off(1.0)
+        self.assertEqual(gate.concurrency, 4)
+        # Once the coalescing/pause window has elapsed, a new 429 halves again.
+        now[0] = 14.5
+        gate.back_off(0.0)
+        self.assertEqual(gate.concurrency, 2)
+        # Immediate duplicate zero-second back_off within coalesce_seconds is also coalesced.
+        now[0] = 14.7
+        gate.back_off(0.0)
+        self.assertEqual(gate.concurrency, 2)
+        now[0] = 15.1
+        gate.back_off(0.0)
+        self.assertEqual(gate.concurrency, 1)
+
+    def test_back_off_adds_bounded_jitter(self):
+        now = [100.0]
+        gate = RequestGate(RateLimit(4), clock=lambda: now[0], jitter=lambda delay: min(0.5, delay * 0.1))
+        gate.back_off(2.0)
+        self.assertAlmostEqual(gate._resume_at, 102.2)
+        self.assertEqual(_default_jitter(0.0), 0.0)
+        self.assertEqual(_default_jitter(-1.0), 0.0)
+        for delay in (0.5, 2.0, 30.0):
+            sample = _default_jitter(delay)
+            self.assertGreaterEqual(sample, 0.0)
+            self.assertLessEqual(sample, min(MAX_JITTER_SECONDS, delay * JITTER_RATIO))
 
 
 if __name__ == "__main__":

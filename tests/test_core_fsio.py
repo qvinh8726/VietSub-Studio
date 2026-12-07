@@ -125,6 +125,66 @@ class AtomicWriteTests(unittest.TestCase):
         self.assertIn("NaN", target.read_text(encoding="utf-8"))
         self.assertEqual(json.loads((self.root / "data.json").read_text(encoding="utf-8").replace("NaN", "null")), {"x": None})
 
+    def test_windows_replace_retries_transient_sharing_and_access_errors(self):
+        target = self.root / "config.json"
+        target.write_bytes(b"old")
+        real_replace = os.replace
+        errors = [
+            PermissionError(13, "sharing violation", str(target), 32),
+            PermissionError(13, "access denied", str(target), 5),
+        ]
+        attempts = []
+
+        def flaky_replace(src, dst):
+            attempts.append((src, dst))
+            if errors:
+                raise errors.pop(0)
+            real_replace(src, dst)
+
+        with (
+            patch.object(fsio.os, "name", "nt"),
+            patch.object(os, "replace", side_effect=flaky_replace),
+            patch.object(fsio.time, "sleep") as sleep,
+        ):
+            fsio.write_bytes_atomic(target, b"new")
+
+        self.assertEqual(target.read_bytes(), b"new")
+        self.assertEqual(len(attempts), 3)
+        delays = [call.args[0] for call in sleep.call_args_list]
+        self.assertEqual(len(delays), 2)
+        self.assertGreater(delays[1], delays[0])
+        self.assertEqual(self.leftovers(), [])
+
+    def test_windows_replace_caps_retries_at_eight_and_skips_non_retryable_winerror(self):
+        target = self.root / "config.json"
+        target.write_bytes(b"old")
+        sharing_err = PermissionError(13, "sharing violation", str(target), 32)
+        with (
+            patch.object(fsio.os, "name", "nt"),
+            patch.object(os, "replace", side_effect=sharing_err) as replace,
+            patch.object(fsio.time, "sleep") as sleep,
+            self.assertRaises(PermissionError),
+        ):
+            fsio.write_bytes_atomic(target, b"new")
+        self.assertEqual(replace.call_count, 8)
+        delays = [call.args[0] for call in sleep.call_args_list]
+        self.assertEqual(len(delays), 7)
+        self.assertEqual(delays, sorted(delays))
+        self.assertGreater(delays[-1], delays[0])
+        self.assertEqual(target.read_bytes(), b"old")
+        self.assertEqual(self.leftovers(), [])
+
+        other_err = PermissionError(13, "other permission error", str(target), 19)
+        with (
+            patch.object(fsio.os, "name", "nt"),
+            patch.object(os, "replace", side_effect=other_err) as replace,
+            patch.object(fsio.time, "sleep") as sleep,
+            self.assertRaises(PermissionError),
+        ):
+            fsio.write_bytes_atomic(target, b"new")
+        self.assertEqual(replace.call_count, 1)
+        sleep.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

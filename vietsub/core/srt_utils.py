@@ -324,14 +324,27 @@ def match_raw_cues(vi_cues: list[dict], raw_cues: list[dict]) -> list[str]:
         return ["" for _ in vi_cues]
     matched: list[str] = []
     same_length = len(vi_cues) == len(raw_cues)
+    raw_count = len(raw_cues)
+    cursor = 0
+    active: list[dict] = []
+    previous_start = -1
     for idx, cue in enumerate(vi_cues):
         v_start, v_end = cue["start_ms"], cue["end_ms"]
+        if v_start < previous_start:
+            cursor = 0
+            active = []
+        previous_start = v_start
+        if active:
+            active = [raw for raw in active if raw["end_ms"] > v_start]
+        while cursor < raw_count and raw_cues[cursor]["start_ms"] < v_end:
+            raw = raw_cues[cursor]
+            cursor += 1
+            if raw["end_ms"] > v_start:
+                active.append(raw)
         overlaps: list[tuple[int, int, str]] = []
         best_overlap = 0
         best_text = ""
-        for raw in raw_cues:
-            if raw["end_ms"] <= v_start:
-                continue
+        for raw in active:
             if raw["start_ms"] >= v_end:
                 break
             ov = min(v_end, raw["end_ms"]) - max(v_start, raw["start_ms"])

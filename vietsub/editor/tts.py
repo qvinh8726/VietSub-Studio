@@ -422,38 +422,54 @@ class TTSService:
         identity = getattr(type(adapter), "cache_identity", None)
         return identity(adapter, voice) if callable(identity) else voice
 
-    def _adapter_synthesize(self, adapter, text, voice, output):
-        # One service instance belongs to one queue job. Propagate the caller's
-        # current cancellation and the full-track remaining budget to built-ins.
-        if self._deadline is not None and time.monotonic() >= self._deadline:
-            raise TTSTimeout("SRT speech track exceeded its bounded deadline")
-        if not isinstance(adapter, (CapCutClient, EdgeProvider)):
-            if getattr(adapter, "concurrent_safe", False):
-                return adapter.synthesize(text, voice, output)
-            # A parallel CapCut track may fall back to a legacy custom adapter.
-            # All worker copies share these locks; opt-in must apply to it too.
-            with self._cache_guard:
-                lock = self._adapter_locks.setdefault(id(adapter), threading.Lock())
-            while not lock.acquire(timeout=.05):
-                check_cancel(self.cancel)
-                if self._deadline is not None and time.monotonic() >= self._deadline:
-                    raise TTSTimeout("SRT speech track exceeded its bounded deadline")
-            try:
-                check_cancel(self.cancel)
-                return adapter.synthesize(text, voice, output)
-            finally:
-                lock.release()
-        adapter.cancel = self.cancel
-        if isinstance(adapter, CapCutClient):
-            adapter.progress = self._provider_progress
+    def _invoke_adapter(self, adapter, text, voice, output):
+        if isinstance(adapter, (CapCutClient, EdgeProvider)):
+            adapter.cancel = self.cancel
+            if isinstance(adapter, CapCutClient):
+                adapter.progress = self._provider_progress
         attribute = "task_timeout" if isinstance(adapter, CapCutClient) else "timeout"
-        original = getattr(adapter, attribute)
+        original = getattr(adapter, attribute, None)
+        clamp = (
+            self._deadline is not None
+            and isinstance(original, (int, float))
+            and not isinstance(original, bool)
+            and math.isfinite(original)
+            and original > 0
+        )
+        if not clamp:
+            return adapter.synthesize(text, voice, output)
+        remaining = self._deadline - time.monotonic()
+        if remaining <= 0:
+            raise TTSTimeout("SRT speech track exceeded its bounded deadline")
         try:
-            if self._deadline is not None:
-                setattr(adapter, attribute, min(original, max(.001, self._deadline - time.monotonic())))
+            setattr(adapter, attribute, min(original, max(.001, remaining)))
+        except AttributeError:
+            return adapter.synthesize(text, voice, output)
+        try:
             return adapter.synthesize(text, voice, output)
         finally:
             setattr(adapter, attribute, original)
+
+    def _adapter_synthesize(self, adapter, text, voice, output):
+        # One service instance belongs to one queue job. Propagate the caller's
+        # current cancellation and the full-track remaining budget to adapters.
+        if self._deadline is not None and time.monotonic() >= self._deadline:
+            raise TTSTimeout("SRT speech track exceeded its bounded deadline")
+        if isinstance(adapter, (CapCutClient, EdgeProvider)) or getattr(adapter, "concurrent_safe", False):
+            return self._invoke_adapter(adapter, text, voice, output)
+        # A parallel CapCut track may fall back to a legacy custom adapter.
+        # All worker copies share these locks; opt-in must apply to it too.
+        with self._cache_guard:
+            lock = self._adapter_locks.setdefault(id(adapter), threading.Lock())
+        while not lock.acquire(timeout=.05):
+            check_cancel(self.cancel)
+            if self._deadline is not None and time.monotonic() >= self._deadline:
+                raise TTSTimeout("SRT speech track exceeded its bounded deadline")
+        try:
+            check_cancel(self.cancel)
+            return self._invoke_adapter(adapter, text, voice, output)
+        finally:
+            lock.release()
 
     def _raw_cache(self, text, voice, provider, *, refresh=False):
         """Immutable provider audio, independent of timeline, tempo and local pitch.

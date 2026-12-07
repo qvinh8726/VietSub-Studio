@@ -342,6 +342,77 @@ class ParallelTTSTests(unittest.TestCase):
         self.assertEqual(len(entries), 3)
         self.assertEqual(scratch.read_bytes(), b"keep me")
 
+    def test_read_track_cues_accepts_srt_between_four_and_eight_mib(self):
+        from vietsub.core.srt_utils import format_timestamp_ms
+        # Pad with harmless spaces/indentation so raw file exceeds 4 MiB while total cue text stays under 2M chars.
+        padding = " " * 250
+        blocks = [
+            f"{i + 1}\n{format_timestamp_ms(i * 1000)} --> {format_timestamp_ms(i * 1000 + 500)}\n{padding}Câu {i}"
+            for i in range(15_500)
+        ]
+        payload = "\n\n".join(blocks) + "\n"
+        self.assertGreater(len(payload), 4 * 1024 * 1024)
+        self.assertLess(len(payload.encode("utf-8")), tts_pipeline.MAX_TRACK_BYTES)
+        source = self.root / "over-4mib.srt"
+        source.write_text(payload, encoding="utf-8")
+        cues = tts_pipeline.read_track_cues(source)
+        self.assertEqual(len(cues), 15_500)
+
+    def test_prune_cache_runs_once_per_chunk_not_per_batch(self):
+        self.service.batch_size = 2
+        with (
+            patch.object(tts_pipeline, "CHUNK_CUES", 200),
+            patch.object(self.service, "prune_cache", wraps=self.service.prune_cache) as prune,
+        ):
+            self.run_track()
+        # 7 cues fit in 1 chunk (4 batches of 2): prune_cache runs once at the end, not after every batch.
+        self.assertEqual(prune.call_count, 1)
+
+        with (
+            patch.object(tts_pipeline, "CHUNK_CUES", 3),
+            patch.object(self.service, "prune_cache", wraps=self.service.prune_cache) as prune,
+        ):
+            self.run_track()
+        # 7 cues with CHUNK_CUES=3 -> 3 chunks (5 batches of 2): 2 inter-chunk prunes + 1 final prune = 3.
+        self.assertEqual(prune.call_count, 3)
+
+    def test_canonical_batch_deduplicates_identical_keys_in_single_ffmpeg_run(self):
+        self.source.write_text(
+            srt_text(4).replace("Câu số 1", "Câu số 0").replace("Câu số 2", "Câu số 0"),
+            encoding="utf-8",
+        )
+        commands = []
+        original = self.service._ffmpeg
+
+        def record(argv):
+            commands.append(argv)
+            return original(argv)
+
+        with patch.object(self.service, "_ffmpeg", side_effect=record):
+            result = self.run_track()
+        # First FFmpeg call is canonical_batch: 4 cues with only 2 unique keys -> only 2 inputs, not 4.
+        self.assertEqual(commands[0].count("-i"), 2)
+        self.assertEqual([cue["skipped"] for cue in result["cues"]], [False] * 4)
+
+    def test_adaptive_throttle_is_shared_across_chunks_in_synthesize_srt(self):
+        seen_throttles = []
+        real_fetch = tts_pipeline.fetch_cues
+
+        def spy_fetch(*args, **kwargs):
+            seen_throttles.append(kwargs.get("throttle"))
+            return real_fetch(*args, **kwargs)
+
+        self.provider.throttle = True
+        with (
+            patch.object(tts_pipeline, "CHUNK_CUES", 3),
+            patch.object(tts_pipeline, "fetch_cues", side_effect=spy_fetch),
+        ):
+            self.run_track()
+        self.assertEqual(len(seen_throttles), 3)
+        self.assertIsNotNone(seen_throttles[0])
+        self.assertIs(seen_throttles[0], seen_throttles[1])
+        self.assertIs(seen_throttles[1], seen_throttles[2])
+
 
 if __name__ == "__main__":
     unittest.main()

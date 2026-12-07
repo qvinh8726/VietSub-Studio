@@ -123,6 +123,61 @@ class BuiltinProviderTests(unittest.TestCase):
             runtime = app.get_translation_runtime_config({"translation_provider": "deepseek"})
         self.assertEqual((runtime["max_concurrency"], runtime["requests_per_minute"]), (4, 0.0))
 
+    def test_plugin_translation_provider_not_in_presets_avoids_key_error(self):
+        class OfflinePluginTranslator:
+            spec = ProviderSpec(
+                kind="translation",
+                id="offline_plugin_demo",
+                label="Offline Plugin Demo",
+                capabilities=frozenset({"offline"}),
+                rate_limit=RateLimit(1),
+                defaults={"prefix": "[VI]"},
+            )
+
+            def translate_srt(self, srt_path, config, *, output_srt, source_lang):
+                return output_srt
+
+        class KeyedPluginTranslator:
+            spec = ProviderSpec(
+                kind="translation",
+                id="keyed_plugin_demo",
+                label="Keyed Plugin Demo",
+                capabilities=frozenset({"custom_api"}),
+                rate_limit=RateLimit(2),
+                defaults={"requires_key": True},
+            )
+
+            def translate_srt(self, srt_path, config, *, output_srt, source_lang):
+                return output_srt
+
+        app.PROVIDERS.register(OfflinePluginTranslator())
+        app.PROVIDERS.register(KeyedPluginTranslator())
+        app.SUPPORTED_TRANSLATION_PROVIDERS.update({"offline_plugin_demo", "keyed_plugin_demo"})
+        try:
+            self.assertNotIn("offline_plugin_demo", app.TRANSLATION_PROVIDER_PRESETS)
+            runtime = app.get_translation_runtime_config(
+                {"translation_provider": "offline_plugin_demo"},
+                require_ready=True,
+            )
+            self.assertEqual(runtime["provider"], "offline_plugin_demo")
+            self.assertEqual(runtime["label"], "Offline Plugin Demo")
+            self.assertEqual(runtime["base_url"], "")
+            self.assertEqual(runtime["model"], "")
+            self.assertEqual(runtime["prefix"], "[VI]")
+            self.assertFalse(runtime["requires_key"])
+            self.assertEqual(runtime["max_concurrency"], 1)
+
+            with self.assertRaisesRegex(ValueError, "Keyed Plugin Demo chưa có API key"):
+                app.get_translation_runtime_config(
+                    {"translation_provider": "keyed_plugin_demo"},
+                    require_ready=True,
+                )
+        finally:
+            app.PROVIDERS.unregister("translation", "offline_plugin_demo")
+            app.PROVIDERS.unregister("translation", "keyed_plugin_demo")
+            app.SUPPORTED_TRANSLATION_PROVIDERS.discard("offline_plugin_demo")
+            app.SUPPORTED_TRANSLATION_PROVIDERS.discard("keyed_plugin_demo")
+
     def test_notebook_translation_calls_gemini_like_before(self):
         config = {"provider": "notebook", "notebook_url": "https://notebooklm.google.com/notebook/abc",
                   "translation_instructions": "Giữ tên riêng", "glossary": {"a": "b"}, "glossary_hash": ""}

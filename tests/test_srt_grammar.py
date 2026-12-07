@@ -1,5 +1,6 @@
 """One SRT grammar for the editor, TTS alignment and the ASS writer; only capacity differs."""
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -129,6 +130,80 @@ class TolerantBlockReaderTests(unittest.TestCase):
             srt_utils.validate_blocks("2\n00:00:01,000 --> 00:00:02,000\na\n\n1\n00:00:03,000 --> 00:00:04,000\nb\n")
         self.assertEqual(srt_utils.format_timestamp_clamped(-5), "00:00:00,000")
         self.assertEqual(srt_utils.format_timestamp_clamped(3_723_004.9), "01:02:03,004")
+
+    def test_parse_srt_supports_custom_max_chars(self):
+        cue = srt((1, "00:00:01,000 --> 00:00:02,000", "Xin chào"))
+        self.assertEqual(len(alignment.parse_srt(cue, max_chars=len(cue))), 1)
+        with self.assertRaisesRegex(alignment.AlignmentError, "exceeds"):
+            alignment.parse_srt(cue, max_chars=len(cue) - 1)
+        for bad in (0, -1, True):
+            with self.subTest(bad=bad), self.assertRaises(alignment.AlignmentError):
+                alignment.parse_srt(cue, max_chars=bad)
+
+    def test_match_raw_cues_sliding_window_matches_reference_and_scales_linearly(self):
+        def reference(vi_cues, raw_cues):
+            if not raw_cues:
+                return ["" for _ in vi_cues]
+            out = []
+            same_length = len(vi_cues) == len(raw_cues)
+            for idx, cue in enumerate(vi_cues):
+                v_start, v_end = cue["start_ms"], cue["end_ms"]
+                overlaps, best_ov, best_text = [], 0, ""
+                for raw in raw_cues:
+                    if raw["end_ms"] <= v_start:
+                        continue
+                    if raw["start_ms"] >= v_end:
+                        break
+                    ov = min(v_end, raw["end_ms"]) - max(v_start, raw["start_ms"])
+                    if ov > 0:
+                        overlaps.append((ov, max(1, raw["end_ms"] - raw["start_ms"]), raw["text"]))
+                        if ov > best_ov:
+                            best_ov, best_text = ov, raw["text"]
+                if overlaps:
+                    significant = [t for ov, dur, t in overlaps if ov / dur >= 0.4]
+                    out.append(" / ".join(significant[:3]) if len(significant) > 1 else best_text)
+                elif same_length:
+                    out.append(raw_cues[idx]["text"])
+                else:
+                    out.append("")
+            return out
+
+        cases = (
+            # Spanning long banner cue + normal short cues + overlapping shrinking vi_cues
+            (
+                [{"start_ms": 500, "end_ms": 4500}, {"start_ms": 1000, "end_ms": 2500}, {"start_ms": 3000, "end_ms": 4000}],
+                [
+                    {"start_ms": 0, "end_ms": 10000, "text": "Banner"},
+                    {"start_ms": 1000, "end_ms": 2000, "text": "One"},
+                    {"start_ms": 3000, "end_ms": 4000, "text": "Two"},
+                ],
+            ),
+            # Same-length fallback when no overlap exists
+            (
+                [{"start_ms": 0, "end_ms": 1000}, {"start_ms": 5000, "end_ms": 6000}],
+                [{"start_ms": 2000, "end_ms": 3000, "text": "A"}, {"start_ms": 7000, "end_ms": 8000, "text": "B"}],
+            ),
+            # Multi-cue merge (>1 significant overlaps capped at 3)
+            (
+                [{"start_ms": 0, "end_ms": 4000}],
+                [{"start_ms": i * 1000, "end_ms": (i + 1) * 1000, "text": f"R{i}"} for i in range(4)],
+            ),
+            # Unsorted vi_cues fallback
+            (
+                [{"start_ms": 3000, "end_ms": 4000}, {"start_ms": 1000, "end_ms": 2000}],
+                [{"start_ms": 1000, "end_ms": 2000, "text": "First"}, {"start_ms": 3000, "end_ms": 4000, "text": "Second"}],
+            ),
+        )
+        for vi_cues, raw_cues in cases:
+            self.assertEqual(srt_utils.match_raw_cues(vi_cues, raw_cues), reference(vi_cues, raw_cues))
+
+        large_raw = [{"start_ms": i * 1000, "end_ms": i * 1000 + 800, "text": f"R{i}"} for i in range(10_000)]
+        large_vi = [{"start_ms": i * 1000 + 100, "end_ms": i * 1000 + 700} for i in range(10_000)]
+        started = time.monotonic()
+        aligned = srt_utils.match_raw_cues(large_vi, large_raw)
+        elapsed = time.monotonic() - started
+        self.assertEqual((aligned[0], aligned[-1], len(aligned)), ("R0", "R9999", 10_000))
+        self.assertLess(elapsed, 1.0)
 
 
 if __name__ == "__main__":

@@ -19,7 +19,7 @@ import hmac
 import secrets
 import tempfile
 from queue import Empty, Full
-from threading import Event, Lock, Thread, current_thread, local
+from threading import Event, Lock, RLock, Thread, current_thread, local
 from urllib.parse import parse_qs, urlparse
 from flask import Flask, request, jsonify
 from werkzeug.exceptions import HTTPException, InternalServerError
@@ -314,7 +314,7 @@ browser_status_lock = Lock()
 browser_status_cache = {}
 # One automation browser launch at a time, so two requests never open two windows or tabs.
 browser_launch_lock = Lock()
-config_write_lock = Lock()
+config_write_lock = RLock()
 log_file_lock = Lock()
 # Per-thread workflow context: the prefetch thread runs download helpers with its own
 # cancel event, without touching the visible job console or the cancellable process list.
@@ -413,17 +413,12 @@ def get_update_status(force=False, *, include_prereleases=None):
     use_prereleases = (
         update_prereleases_enabled() if include_prereleases is None else bool(include_prereleases)
     )
-    fetch_fn = (
-        (lambda: fetch_latest_release_payload(include_prereleases=True))
-        if use_prereleases
-        else fetch_latest_release_payload
-    )
     return app_updater.get_update_status(
         force=force,
         cache=update_cache,
         cache_lock=update_cache_lock,
         current_version=APP_VERSION,
-        fetch_payload=fetch_fn,
+        fetch_payload=lambda: fetch_latest_release_payload(include_prereleases=use_prereleases),
         supports_update=supports_in_place_update,
         include_prereleases=use_prereleases,
     )
@@ -477,14 +472,23 @@ def validate_translation_provider(value):
     return value
 
 
+def _translation_provider_defaults(provider):
+    preset = TRANSLATION_PROVIDER_PRESETS.get(provider)
+    if preset is not None:
+        return preset
+    if PROVIDERS.has("translation", provider):
+        return PROVIDERS.spec("translation", provider).defaults
+    return {}
+
+
 def validate_translation_api_base_url(value, provider):
     provider = validate_translation_provider(provider)
     if provider == "notebook":
         return ""
-    preset = TRANSLATION_PROVIDER_PRESETS[provider]
+    preset = _translation_provider_defaults(provider)
     if value not in (None, "") and not isinstance(value, str):
         raise ValueError("Base URL API không hợp lệ.")
-    normalized = (value or preset["base_url"]).strip().rstrip("/")
+    normalized = (value or preset.get("base_url", "")).strip().rstrip("/")
     if not normalized:
         raise ValueError("Hãy nhập Base URL cho API dịch.")
     parsed = urlparse(normalized)
@@ -501,10 +505,10 @@ def validate_translation_api_model(value, provider):
     provider = validate_translation_provider(provider)
     if provider == "notebook":
         return ""
-    preset = TRANSLATION_PROVIDER_PRESETS[provider]
+    preset = _translation_provider_defaults(provider)
     if value not in (None, "") and not isinstance(value, str):
         raise ValueError("Tên model API không hợp lệ.")
-    normalized = (value or preset["model"]).strip()
+    normalized = (value or preset.get("model", "")).strip()
     if not normalized:
         raise ValueError("Hãy nhập tên model API dùng để dịch.")
     if len(normalized) > 200 or any(ord(character) < 32 for character in normalized):
@@ -831,7 +835,14 @@ def configured_translation_api_slot(config):
     provider = validate_translation_provider(config.get("translation_provider"))
     if provider == "notebook":
         return ""
-    base_url = validate_translation_api_base_url(config.get("translation_api_base_url", ""), provider)
+    raw_base_url = config.get("translation_api_base_url", "")
+    if (
+        provider not in TRANSLATION_PROVIDER_PRESETS
+        and not str(raw_base_url or "").strip()
+        and not _translation_provider_defaults(provider).get("base_url")
+    ):
+        return ""
+    base_url = validate_translation_api_base_url(raw_base_url, provider)
     return translation_api_key_slot(provider, base_url)
 
 
@@ -847,7 +858,7 @@ def legacy_translation_api_slot(config):
     if not origin:
         return ""
     for provider, preset in TRANSLATION_PROVIDER_PRESETS.items():
-        if preset["base_url"] and url_origin(preset["base_url"]) == origin:
+        if preset.get("base_url") and url_origin(preset["base_url"]) == origin:
             return translation_api_key_slot(provider, base_url)
     return translation_api_key_slot("custom", base_url)
 
@@ -979,24 +990,29 @@ def load_app_config(strict=False):
         "cookies_file": "",
         "videocr_path": "",
     }
-    if not os.path.exists(CONFIG_PATH):
-        return default_config
-    try:
-        text = read_text_file_with_retry(CONFIG_PATH)
-    except FileNotFoundError:
-        return default_config
-    except OSError as error:
-        if strict:
-            raise
-        log_to_app(f"Chưa đọc được file cấu hình, tạm dùng giá trị mặc định: {error}", "error")
-        return default_config
-    try:
-        saved_config = json.loads(text)
-        if not isinstance(saved_config, dict):
-            raise ValueError("Cấu hình phải là một JSON object.")
-    except ValueError:
-        # json.JSONDecodeError and UnicodeDecodeError are both ValueError subclasses.
-        quarantine_corrupt_file(CONFIG_PATH)
+    read_error = None
+    with config_write_lock:
+        if not os.path.exists(CONFIG_PATH):
+            return default_config
+        try:
+            text = read_text_file_with_retry(CONFIG_PATH)
+        except FileNotFoundError:
+            return default_config
+        except OSError as error:
+            if strict:
+                raise
+            read_error = error
+        else:
+            try:
+                saved_config = json.loads(text)
+                if not isinstance(saved_config, dict):
+                    raise ValueError("Cấu hình phải là một JSON object.")
+            except ValueError:
+                # json.JSONDecodeError and UnicodeDecodeError are both ValueError subclasses.
+                quarantine_corrupt_file(CONFIG_PATH)
+                return default_config
+    if read_error is not None:
+        log_to_app(f"Chưa đọc được file cấu hình, tạm dùng giá trị mặc định: {read_error}", "error")
         return default_config
     merged_config = {**default_config, **saved_config}
     return merged_config
@@ -1017,7 +1033,8 @@ def legacy_write_json(path, value, *, make_parents=True):
 
 
 def save_app_config(config):
-    legacy_write_json(CONFIG_PATH, config)
+    with config_write_lock:
+        legacy_write_json(CONFIG_PATH, config)
 
 
 def is_packaged_app():
@@ -1136,8 +1153,9 @@ def create_desktop_shortcut():
 
 def ensure_initial_desktop_shortcut():
     # An instance with an explicit config folder (a smoke test, CI, a side-by-side copy) starts with a
-    # fresh config; it must not repoint the user's desktop shortcut at itself. Settings can still create one.
-    if not is_packaged_app() or CONFIG_DIR_OVERRIDE:
+    # fresh config; it must not repoint the user's desktop shortcut at itself. Onedir installer builds
+    # manage their own shortcuts, so skip automatic creation there too. Settings can still create one.
+    if not is_packaged_app() or not supports_in_place_update() or CONFIG_DIR_OVERRIDE:
         return ""
     try:
         config = load_app_config(strict=True)
@@ -2952,22 +2970,49 @@ def get_translation_runtime_config(config=None, require_ready=False, *, glossary
             "glossary_hash": glossary_hash,
         }
 
-    base_url = validate_translation_api_base_url(
-        config.get("translation_api_base_url", ""),
-        provider,
-    )
-    model = validate_translation_api_model(
-        config.get("translation_api_model", ""),
-        provider,
-    )
-    api_key = get_translation_api_key(config)
-    requires_key = bool(TRANSLATION_PROVIDER_PRESETS[provider]["requires_key"])
+    spec = PROVIDERS.spec("translation", provider)
+    preset = TRANSLATION_PROVIDER_PRESETS.get(provider)
+    if preset is None:
+        defaults = spec.defaults
+        raw_base_url = config.get("translation_api_base_url", "")
+        raw_model = config.get("translation_api_model", "")
+        has_base_url = not (
+            raw_base_url in (None, "") or (isinstance(raw_base_url, str) and not raw_base_url.strip())
+        )
+        has_model = not (
+            raw_model in (None, "") or (isinstance(raw_model, str) and not raw_model.strip())
+        )
+        base_url = (
+            validate_translation_api_base_url(raw_base_url, provider)
+            if has_base_url or defaults.get("base_url")
+            else ""
+        )
+        model = (
+            validate_translation_api_model(raw_model, provider)
+            if has_model or defaults.get("model")
+            else ""
+        )
+        api_key = get_translation_api_key(config)
+        requires_key = bool(defaults.get("requires_key", False))
+        label = spec.label
+    else:
+        base_url = validate_translation_api_base_url(
+            config.get("translation_api_base_url", ""),
+            provider,
+        )
+        model = validate_translation_api_model(
+            config.get("translation_api_model", ""),
+            provider,
+        )
+        api_key = get_translation_api_key(config)
+        requires_key = bool(preset.get("requires_key", False))
+        label = preset.get("label") or spec.label
     if require_ready and requires_key and not api_key:
-        raise ValueError(f"{TRANSLATION_PROVIDER_PRESETS[provider]['label']} chưa có API key.")
-    rate_limit = builtin_providers.translation_rate_limit(PROVIDERS.spec("translation", provider), base_url, model)
-    return {
+        raise ValueError(f"{label} chưa có API key.")
+    rate_limit = builtin_providers.translation_rate_limit(spec, base_url, model)
+    runtime = {
         "provider": provider,
-        "label": TRANSLATION_PROVIDER_PRESETS[provider]["label"],
+        "label": label,
         "base_url": base_url,
         "model": model,
         "api_key": api_key,
@@ -2978,6 +3023,9 @@ def get_translation_runtime_config(config=None, require_ready=False, *, glossary
         "max_concurrency": rate_limit.max_concurrency,
         "requests_per_minute": rate_limit.requests_per_minute,
     }
+    if preset is None and spec.defaults:
+        runtime = {**dict(spec.defaults), **runtime}
+    return runtime
 
 
 def get_translation_browser_url(config=None):
@@ -4138,8 +4186,22 @@ maybe_trigger_auto_pipeline = workflow_pipeline.maybe_trigger_auto_pipeline
 run_workflow_thread = workflow_runner.run_workflow_thread
 
 def local_request_host_allowed():
-    hostname = (request.host or "").rsplit(":", 1)[0].strip("[]").lower()
-    return hostname in {"127.0.0.1", "localhost", "::1"}
+    host = (request.host or "").strip().lower()
+    if not host:
+        return False
+    if host.startswith("["):
+        end = host.find("]")
+        if end == -1:
+            return False
+        hostname = host[1:end]
+        rest = host[end + 1:]
+        if rest and (not rest.startswith(":") or not rest[1:].isascii() or not rest[1:].isdigit()):
+            return False
+        return hostname == "::1"
+    hostname, sep, port = host.partition(":")
+    if sep and (not port.isascii() or not port.isdigit()):
+        return False
+    return hostname in {"127.0.0.1", "localhost"}
 
 
 def api_request_authorized():
@@ -4555,9 +4617,11 @@ def run_desktop_app():
     global desktop_bridge_token
     server = make_server("127.0.0.1", 0, app, threaded=True)
     port = server.server_port
-    Thread(target=server.serve_forever, daemon=True).start()
+    desktop_bridge_token = True
+    server_started = False
     try:
-        desktop_bridge_token = True
+        Thread(target=server.serve_forever, daemon=True).start()
+        server_started = True
         desktop_api = DesktopApi(webview)
         window = webview.create_window(
             "VietSub Studio",
@@ -4589,10 +4653,15 @@ def run_desktop_app():
         if native_failed.is_set():
             raise RuntimeError("Native WebView không tải được giao diện trong 20 giây.")
     finally:
-        desktop_bridge_token = False
-        request_app_shutdown()
-        server.shutdown()
-        server.server_close()
+        try:
+            try:
+                request_app_shutdown()
+            finally:
+                if server_started:
+                    server.shutdown()
+                server.server_close()
+        finally:
+            desktop_bridge_token = False
 
 
 def main():

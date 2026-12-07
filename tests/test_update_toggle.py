@@ -178,6 +178,25 @@ class BetaUpdateChannelTests(unittest.TestCase):
         self.assertEqual((s1["channel"], s1["update_available"]), ("stable", False))
         self.assertEqual((s2["channel"], s2["is_prerelease"], s2["update_available"]), ("beta", True, True))
 
+    def test_explicit_stable_query_while_beta_enabled_does_not_poison_stable_cache(self):
+        stable_payload = self._release(app.APP_VERSION, prerelease=False)
+        beta_payload = self._release("9.0.0-beta.1", prerelease=True)
+        seen = []
+
+        def fake_fetch(*, current_version, include_prereleases=False, api_url=None, urlopen=None):
+            seen.append(include_prereleases)
+            return beta_payload if include_prereleases else stable_payload
+
+        self.assertEqual(self.client.post("/api/settings", json={"update_include_prereleases": True}).status_code, 200)
+        with patch.object(app.app_updater, "fetch_latest_release_payload", side_effect=fake_fetch):
+            stable = app.get_update_status(force=True, include_prereleases=False)
+        self.assertEqual(seen, [False])
+        self.assertEqual(stable["channel"], "stable")
+        self.assertFalse(stable["is_prerelease"])
+        self.assertEqual(stable["latest_version"], app.APP_VERSION)
+        self.assertEqual(app.update_cache["status"]["channel"], "stable")
+        self.assertFalse(app.update_cache["include_prereleases"])
+
     def test_uppercase_prerelease_download_url_and_path_traversal_rejection(self):
         rc_url = (
             "https://github.com/qvinh8726/VietSub-Studio/releases/download/"
@@ -305,6 +324,7 @@ class BetaUpdateChannelTests(unittest.TestCase):
         )
         self.assertEqual(status["latest_version"], "3.0.0")
         self.assertIn("checked_at", cache)
+
 
 
 if __name__ == "__main__":

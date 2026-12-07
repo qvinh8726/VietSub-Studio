@@ -45,23 +45,27 @@ def event_stream(after_log_index=0, queue_revision=-1, *, heartbeat=HEARTBEAT_SE
     last_revision = queue_revision
     last_mark = None
     last_sent = clock()
+    dirty = True
     while True:
         if host.shutdown_event.is_set() or signal.closed:
             yield sse("bye", {})
             return
         sent = False
-        state = queue_state()
-        if state["revision"] != last_revision:
-            last_revision = state["revision"]
-            yield sse("queue", state)
-            sent = True
-        snapshot = host.progress_snapshot(after_log_index)
-        mark = _progress_mark(snapshot)
-        if mark != last_mark:
-            last_mark = mark
-            after_log_index = snapshot["next_log_index"]
-            yield sse("progress", snapshot)
-            sent = True
+        if dirty:
+            seen_version = signal.version
+            dirty = False
+            state = queue_state()
+            if state["revision"] != last_revision:
+                last_revision = state["revision"]
+                yield sse("queue", state)
+                sent = True
+            snapshot = host.progress_snapshot(after_log_index)
+            mark = _progress_mark(snapshot)
+            if mark != last_mark:
+                last_mark = mark
+                after_log_index = snapshot["next_log_index"]
+                yield sse("progress", snapshot)
+                sent = True
         now = clock()
         if sent:
             last_sent = now
@@ -70,6 +74,7 @@ def event_stream(after_log_index=0, queue_revision=-1, *, heartbeat=HEARTBEAT_SE
             yield ": keep-alive\n\n"
         current = signal.wait(seen_version, min(1.0, max(0.05, heartbeat - (now - last_sent))))
         if current != seen_version:
+            dirty = True
             seen_version = current
             if settle > 0:
                 sleep(settle)       # let a burst of changes arrive, then send them as one event

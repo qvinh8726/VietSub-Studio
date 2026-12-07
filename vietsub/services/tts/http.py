@@ -10,11 +10,13 @@ import http.client
 import json
 import math
 import re
+import ssl
 import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from datetime import UTC
 from typing import IO
 
 from vietsub.core.providers import ProgressCallback
@@ -119,6 +121,8 @@ def retry_after(headers: Mapping[str, str], *, now: float | None = None) -> floa
             moment = email.utils.parsedate_to_datetime(value)
         except (TypeError, ValueError):
             return None
+        if moment.tzinfo is None:
+            moment = moment.replace(tzinfo=UTC)
         seconds = moment.timestamp() - (time.time() if now is None else now)
     return min(MAX_RETRY_AFTER, max(0.0, seconds)) if math.isfinite(seconds) else None
 
@@ -143,8 +147,20 @@ def send(request: Request, *, label: str, provider: str, cancel: object = None,
         backoff = min(2.0 ** (attempt - 1), 4.0)
         try:
             response = deliver(request, min(remaining, 30.0), max_bytes)
-        except (OSError, http.client.HTTPException):
+        except ssl.SSLCertVerificationError:
+            raise ProviderUnavailable(f"{label}: không xác minh được chứng chỉ SSL/TLS của dịch vụ.") from None
+        except TimeoutError:
             if attempt == attempts:
+                raise TTSTimeout(f"{label}: hết thời gian chờ phản hồi.") from None
+            pause(backoff, cancel=cancel, deadline=deadline, clock=clock)
+            continue
+        except (OSError, http.client.HTTPException) as error:
+            reason: object = error.reason if isinstance(error, urllib.error.URLError) else None
+            if isinstance(reason, ssl.SSLCertVerificationError):
+                raise ProviderUnavailable(f"{label}: không xác minh được chứng chỉ SSL/TLS của dịch vụ.") from None
+            if attempt == attempts:
+                if isinstance(reason, TimeoutError):
+                    raise TTSTimeout(f"{label}: hết thời gian chờ phản hồi.") from None
                 raise ProviderUnavailable(f"{label}: không kết nối được tới dịch vụ (mạng, proxy hoặc tường lửa).") from None
             pause(backoff, cancel=cancel, deadline=deadline, clock=clock)
             continue

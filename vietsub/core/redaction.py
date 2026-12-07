@@ -13,6 +13,7 @@ _PATH_ROOTS = {}
 
 _KEY_PATTERNS = (
     re.compile(r"\bsk-(?:proj-|or-v1-|live-|test-)?[A-Za-z0-9_\-]{12,}\b"),
+    re.compile(r"\bsk_[A-Za-z0-9_\-]{16,}\b"),
     re.compile(r"\bAIza[0-9A-Za-z\-_]{20,}\b"),
     re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}\b"),
     re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}\b"),
@@ -25,7 +26,7 @@ _AUTH_HEADER_PATTERN = re.compile(
 )
 _BEARER_PATTERN = re.compile(r"(?i)(\bBearer\s+)[A-Za-z0-9\-._~+/]{8,}=*")
 _TOKEN_HEADER_PATTERN = re.compile(
-    r"(?i)(\bX-VietSub-Token\s*[:=]\s*)[^\s,;\"'<>]+"
+    r"(?i)(\b(?:X-VietSub-Token|X-VietSub-MCP-Token|xi-api-key|Ocp-Apim-Subscription-Key)\s*[:=]\s*)[^\s,;\"'<>]+"
 )
 _COOKIE_HEADER_PATTERN = re.compile(
     r"(?im)(\b(?:Set-)?Cookie\s*:\s*)(?:"
@@ -45,7 +46,7 @@ _MEI_WIN_PATTERN = re.compile(
 )
 _MEI_POSIX_PATTERN = re.compile(r"/tmp/_MEI[A-Za-z0-9_.-]+")
 _WIN_USER_BS_PATTERN = re.compile(
-    r"(?i)[A-Za-z]:\\Users\\(?:[^\\/\r\n:'\",;<>|?*]{1,104}(?=[\\/])|[^\\/\s:'\",;<>|\r\n]+)"
+    r"(?i)[A-Za-z]:\\{1,2}Users\\{1,2}(?:[^\\/\r\n:'\",;<>|?*]{1,104}(?=[\\/])|[^\\/\s:'\",;<>|\r\n]+)"
 )
 _WIN_USER_FS_PATTERN = re.compile(
     r"(?i)[A-Za-z]:/Users/(?:[^\\/\r\n:'\",;<>|?*]{1,104}(?=[\\/])|[^\\/\s:'\",;<>|\r\n]+)"

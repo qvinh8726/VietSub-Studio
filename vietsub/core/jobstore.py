@@ -114,20 +114,29 @@ class JobStore:
     """Thread-safe store; every public method is one committed transaction."""
 
     def __init__(self, path: str | os.PathLike[str], *, clock: Callable[[], float] = time.time,
-                 busy_timeout: float = 10.0) -> None:
+                 busy_timeout: float = 10.0, read_only: bool = False) -> None:
         """``busy_timeout`` is how long a write waits for another process that holds the database."""
         self.path = Path(path)
-        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.read_only = bool(read_only)
+        if not self.read_only:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
         self._clock = clock
         self._lock = threading.RLock()
-        self._db = sqlite3.connect(self.path, check_same_thread=False, isolation_level=None, timeout=busy_timeout)
-        self._db.execute("PRAGMA journal_mode=WAL")
-        # FULL: a committed write is on disk. The upload queue records "about to publish" before
-        # the irreversible click, and that record must survive a power loss.
-        self._db.execute("PRAGMA synchronous=FULL")
-        self._db.execute("PRAGMA foreign_keys=ON")
+        if self.read_only:
+            uri = f"{self.path.resolve().as_uri()}?mode=ro"
+            self._db = sqlite3.connect(uri, uri=True, check_same_thread=False, isolation_level=None,
+                                       timeout=busy_timeout)
+        else:
+            self._db = sqlite3.connect(self.path, check_same_thread=False, isolation_level=None, timeout=busy_timeout)
         try:
-            self._create_schema()
+            if not self.read_only:
+                self._db.execute("PRAGMA journal_mode=WAL")
+                # FULL: a committed write is on disk. The upload queue records "about to publish" before
+                # the irreversible click, and that record must survive a power loss.
+                self._db.execute("PRAGMA synchronous=FULL")
+            self._db.execute("PRAGMA foreign_keys=ON")
+            if not self.read_only:
+                self._create_schema()
         except BaseException:
             self._db.close()      # a store that failed to open must not keep the file locked
             raise
