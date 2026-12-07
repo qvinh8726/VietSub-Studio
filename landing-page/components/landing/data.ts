@@ -37,10 +37,10 @@ export const DOWNLOAD_OPTIONS: DownloadOption[] = [
     title: "Windows Installer (.exe)",
     format: ".exe · onedir",
     description:
-      "Trình cài đặt chuẩn cho Windows 10/11 (64-bit). Tự tạo lối tắt Start Menu, gỡ cài đặt gọn gàng qua Windows Settings và không dùng nén UPX.",
+      "Trình cài đặt chuẩn cho Windows 10/11 (64-bit). Tự tạo lối tắt Start Menu, gỡ cài đặt gọn gàng qua Windows Settings, cập nhật qua bộ cài mới hoặc winget và không dùng nén UPX.",
     cta: `Tải Installer v${VERSION}`,
     href: RELEASE_URL,
-    meta: "Windows 10/11 x64 · GitHub Releases · Kèm SHA256 & Ed25519",
+    meta: "Windows 10/11 x64 · GitHub Releases · Kèm checksum SHA256",
     recommended: true,
   },
   {
@@ -49,10 +49,10 @@ export const DOWNLOAD_OPTIONS: DownloadOption[] = [
     title: "Bản Portable (.zip)",
     format: ".zip · giải nén chạy ngay",
     description:
-      "Giải nén là chạy ngay trên Windows 10/11 không cần quyền cài đặt. Tiện mang theo thư mục dự án, sao lưu nhanh hoặc dùng thử song song.",
+      "Giải nén là chạy ngay trên Windows 10/11 không cần quyền cài đặt. Hỗ trợ cập nhật 1-click xác thực chữ ký Ed25519 (.sig), tiện mang theo thư mục dự án hoặc dùng song song.",
     cta: `Tải Portable v${VERSION}`,
     href: RELEASE_URL,
-    meta: "Windows 10/11 x64 · GitHub Releases · Kèm SHA256 & Ed25519",
+    meta: "Windows 10/11 x64 · GitHub Releases · Kèm SHA256 & Ed25519 (.sig)",
   },
 ];
 
@@ -255,7 +255,7 @@ export const PIPELINE_STEPS = [
   {
     title: "Bóc băng giọng nói hoặc quét chữ.",
     label: "VIETSUB · OCR & ASR",
-    body: "Dán link Douyin, Bilibili, Xiaohongshu, Kuaishou, YouTube hoặc mở file MP4/MKV. Bóc băng trực tiếp bằng ASR cục bộ faster-whisper hoặc VideOCR worker thường trú, rồi dịch AI song song có giới hạn tốc độ kèm Từ điển Glossary.",
+    body: "Dán link Douyin, Bilibili, Xiaohongshu, Kuaishou, TikTok, YouTube hoặc mở file MP4/MKV. Bóc băng trực tiếp bằng ASR cục bộ faster-whisper hoặc VideOCR worker thường trú, rồi dịch AI song song có giới hạn tốc độ kèm Từ điển Glossary.",
     note: "faster-whisper ASR · OCR Worker · Dịch song song · Glossary JSON",
     icon: "scan",
   },
@@ -278,7 +278,7 @@ export const PIPELINE_STEPS = [
 export const FAQS = [
   {
     q: "Tôi nên chọn bản cài đặt nào cho Windows 10/11?",
-    a: "VietSub Studio v3.0.0 phát hành trên GitHub Releases với ba cách cài đặt cho Windows 10/11 (64-bit): Windows Installer (.exe) tiện lợi với lối tắt Start Menu, bản Portable (.zip) giải nén chạy ngay không cần cài, và lệnh cài nhanh qua winget. Cả bản cài đặt lẫn Portable đều tắt nén UPX để hạn chế báo nhầm diệt virus và đi kèm tệp kiểm tra SHA256 cùng chữ ký số Ed25519.",
+    a: "VietSub Studio v3.0.0 phát hành trên GitHub Releases với ba cách cài đặt cho Windows 10/11 (64-bit): Windows Installer (.exe) tiện lợi với lối tắt Start Menu, bản Portable (.zip) giải nén chạy ngay không cần cài, và lệnh cài nhanh qua winget. Cả bản cài đặt lẫn Portable đều tắt nén UPX để hạn chế báo nhầm diệt virus; bản Windows Installer (.exe) đi kèm tệp kiểm tra SHA256 (cập nhật qua bộ cài mới hoặc winget), còn bản Portable (.zip) đi kèm SHA256 cùng chữ ký số Ed25519 (.sig) và hỗ trợ cập nhật 1-click trong ứng dụng.",
   },
   {
     q: "ASR cục bộ (faster-whisper) khác và bổ trợ VideOCR thế nào?",

@@ -91,10 +91,12 @@ flowchart LR
 
 | Lớp / Thư mục | Vai trò |
 |---|---|
-| `vietsub/core/` | Logic thuần không phụ thuộc Flask: `providers.py`, `jobstore.py` (SQLite WAL), `ratelimit.py`, `resources.py`, `fsio.py` (ghi atomic), `srt_utils.py`, `subtitle_ops.py`, `transcript.py`, `queue_filter.py`, `ui_language.py`, `cache.py`, `context.py`, `manifest.py`, `storage.py`, `redaction.py` |
-| `vietsub/services/` | Điều phối nghiệp vụ: `asr/` (`faster-whisper`), `tts/` (ElevenLabs, Azure AI Speech), `ocr/` (VideOCR + worker thường trú), `translate/` (API song song, Gemini Notebook), `workflow/` (hàng đợi, SSE, tiến độ/ETA, Auto Pipeline), `diagnostics.py`, `providers.py` |
+| `vietsub/core/` | Logic thuần không phụ thuộc Flask: `providers.py`, `jobstore.py` (SQLite WAL), `ratelimit.py`, `resources.py`, `fsio.py` (ghi atomic), `plugins.py` (manifest & cổng quyền SDK), `mcp.py` (giao thức JSON-RPC MCP), `srt_utils.py`, `subtitle_ops.py`, `transcript.py`, `queue_filter.py`, `ui_language.py`, `cache.py`, `context.py`, `manifest.py`, `storage.py`, `redaction.py` |
+| `vietsub/services/` | Điều phối nghiệp vụ: `asr/` (`faster-whisper`), `tts/` (ElevenLabs, Azure AI Speech), `ocr/` (VideOCR + worker thường trú), `translate/` (API song song, Gemini Notebook), `workflow/` (hàng đợi, SSE, tiến độ/ETA, Auto Pipeline), `mcp_http.py` (Streamable HTTP loopback), `diagnostics.py`, `providers.py` |
 | `vietsub/api/` | Flask Blueprint theo miền (`routes_vietsub.py`, `routes_settings.py`, `routes_system.py`, `routes_audio.py`), kiểm tra thân JSON khai báo (`schema.py`) và tự sinh OpenAPI 3.1 (`openapi.py`) |
-| `vietsub/desktop/` | Tích hợp Windows & phát hành: `platform_win.py` (DPAPI), `secrets.py` (`SecretStore`), `updater.py` (xác thực Ed25519 fail-closed) |
+| `vietsub/plugins/` | **Plugin SDK (API v1):** cầu nối nạp/gỡ plugin bên thứ ba vào `ProviderRegistry` (`host.py`, mô hình *trust-on-install*, xem [PLUGIN_SDK.md](docs/PLUGIN_SDK.md)) |
+| `vietsub/mcp/` | **MCP Server cục bộ:** giao diện `stdio` và loopback HTTP (`__main__.py`, `tools.py`, `backend.py`, xem [MCP_SERVER.md](docs/MCP_SERVER.md)) để AI agent truy vấn hàng đợi và điều phối workflow |
+| `vietsub/desktop/` | Tích hợp Windows & phát hành: `platform_win.py` (DPAPI), `secrets.py` (`SecretStore`), `updater.py` (xác thực Ed25519 fail-closed, kênh Stable & Beta) |
 | `vietsub/editor/`, `vietsub/sources/`, `vietsub/uploader/` | Engine render/TTS/runtime Auto Edit, bộ tải video đa nền tảng & vòng đời trình duyệt, quản lý profile/adapter/queue Publish Hub |
 | `templates/`, `static/` | Giao diện desktop Neutral Studio Dark (vanilla JS/CSS, font cục bộ, i18n `static/locales/vi.js` & `en.js`, `api-token.js`) |
 | `app.py`, `automate.py` | Điểm khởi chạy desktop (`pywebview`) / `--browser` / `--server` và CLI một video |
@@ -114,6 +116,8 @@ flowchart LR
 
 - **[Hướng dẫn Auto Edit & TTS](docs/AUTO_EDIT_GUIDE.md)** — Che chữ, phụ đề động ASS, tách nhạc nền, cao độ/tốc độ giọng đọc và CapCut Draft thử nghiệm.
 - **[Hướng dẫn Publish Hub đa nền tảng](docs/PUBLISH_HUB_GUIDE.md)** — Ma trận hỗ trợ Public/Private/Draft cho 6 nền tảng, Assisted Upload và lịch đăng cục bộ.
+- **[Plugin SDK (API v1)](docs/PLUGIN_SDK.md)** — Viết phần mở rộng provider (`translation`, `ocr`, `asr`, `tts`, `source`, `publish`), cấu trúc `vietsub-plugin.json`, cổng quyền và ranh giới tin cậy *trust-on-install*.
+- **[MCP Server cục bộ](docs/MCP_SERVER.md)** — Kết nối AI agent qua `stdio` hoặc loopback Streamable HTTP với token riêng để kiểm tra trạng thái, hàng đợi và điều phối workflow.
 - **[Đặc tả OpenAPI cục bộ](docs/openapi.json)** — Danh sách toàn bộ endpoint cục bộ (88 đường dẫn, 100 thao tác), đồng bộ tự động qua CI.
 - **[Lịch sử thay đổi (Changelog)](CHANGELOG.md)** · **[Chính sách bảo mật](SECURITY.md)** · **[Hướng dẫn đóng góp](CONTRIBUTING.md)** · **[Quy trình phát hành](RELEASING.md)** · **[Cấu hình mẫu](app_config.example.json)**.
 
@@ -125,10 +129,10 @@ flowchart LR
 | Tiêu chí | Portable (ZIP one-file) | Windows Installer (`onedir`) | Chạy từ mã nguồn (Dev) |
 |---|---|---|---|
 | **Đối tượng phù hợp** | Người dùng phổ thông muốn tải về giải nén và chạy ngay, dễ mang theo giữa các thư mục | Người dùng cài cố định trên máy Windows muốn khởi động nhanh và quản lý gọn | Lập trình viên, người đóng góp, hoặc người muốn tự tùy biến/chạy CLI & test |
-| **Cách triển khai** | Giải nén `VietSub-Studio-Portable-v<version>.zip` vào thư mục có quyền ghi và mở `VietSub Studio.exe` | Cài từ bộ cài Windows (đóng gói layout `onedir` qua `VietSub Studio.spec`, tắt UPX) trên GitHub Releases hoặc tự build bằng `build_app.bat` | Clone repo, tạo `.venv` với Python 3.12+, cài `requirements.txt` và chạy `python app.py` |
+| **Cách triển khai** | Giải nén `VietSub-Studio-Portable-v<version>.zip` vào thư mục có quyền ghi và mở `VietSub Studio.exe` | Cài từ `VietSub-Studio-Setup-v<version>.exe` (Inno Setup 6.3+, layout `onedir`, tắt UPX), cài nhanh bằng `winget install qvinh8726.VietSubStudio`, hoặc tự build bằng `build_installer.bat` | Clone repo, tạo `.venv` với Python 3.12+, cài `requirements.txt` và chạy `python app.py` |
 | **Tốc độ mở app** | Cần giải nén tạm one-file ở mỗi lần khởi động | Khởi động nhanh hơn vì thư viện đã nằm sẵn trong thư mục cài | Khởi động trực tiếp qua Python `.venv` |
 | **Cần cài Python sẵn?** | Không cần cho nhân ứng dụng (chỉ cần Python ngoài nếu bật `faster-whisper`, `edge-tts`, `audio-separator`) | Không cần cho nhân ứng dụng (cần Python ngoài cho runtime AI tùy chọn) | Bắt buộc **Python 3.12+ x64** (có thể dùng chung cho runtime tùy chọn) |
-| **Cập nhật 1-click Ed25519** | Có (tự xác minh SHA-256 + chữ ký Ed25519 fail-closed) | Cập nhật bằng bộ cài mới từ GitHub Releases | `git pull` + cập nhật gói theo `requirements.txt` |
+| **Cập nhật 1-click Ed25519** | Có (tự xác minh SHA-256 + chữ ký Ed25519 `.sig` fail-closed; hỗ trợ kênh Stable & Beta) | Đi kèm SHA-256; cập nhật bằng bộ cài `.exe` mới từ GitHub Releases hoặc `winget upgrade qvinh8726.VietSubStudio` | `git pull` + cập nhật gói theo `requirements.txt` |
 | **Nơi lưu cấu hình & `jobs.sqlite3`** | `%APPDATA%\VietSub Studio` (đổi được bằng `VIETSUB_STUDIO_CONFIG_DIR`) | `%APPDATA%\VietSub Studio` (đổi được bằng `VIETSUB_STUDIO_CONFIG_DIR`) | Thư mục mã nguồn mặc định (đổi được bằng `VIETSUB_STUDIO_CONFIG_DIR`) |
 
 > **Lưu ý:** Cả bản Portable và bản cài đặt đều đóng gói nhân ứng dụng, giao diện và `yt-dlp`; các công cụ hệ thống (`FFmpeg/FFprobe`, `VideOCR`, trình duyệt) và runtime AI nặng (`faster-whisper`, `edge-tts`, `audio-separator`, model) không được nhúng sẵn để giữ gói cài gọn nhẹ.
@@ -154,7 +158,15 @@ flowchart LR
 <a id="quick-start"></a>
 ## Khởi động nhanh
 
-### 1. Chạy từ bản Portable
+### 1. Cài bằng Windows Installer (.exe) hoặc Winget
+
+- **Cài nhanh qua Winget** (Windows 10/11):
+  ```powershell
+  winget install qvinh8726.VietSubStudio
+  ```
+- **Hoặc tải thủ công:** tải `VietSub-Studio-Setup-v<version>.exe` cùng `.exe.sha256.txt` từ [GitHub Releases](https://github.com/qvinh8726/VietSub-Studio/releases/latest), đối chiếu mã băm `Get-FileHash -Algorithm SHA256` rồi chạy trình cài đặt (hỗ trợ cài theo người dùng hoặc toàn máy, tự dọn `_internal` khi nâng cấp đè).
+
+### 2. Chạy từ bản Portable (.zip)
 
 1. Tải `VietSub-Studio-Portable-v<version>.zip`, file checksum `.zip.sha256.txt` và file chữ ký `.zip.sig` từ [GitHub Releases](https://github.com/qvinh8726/VietSub-Studio/releases/latest).
 2. Kiểm tra mã băm SHA-256 trước khi giải nén:
@@ -168,7 +180,7 @@ flowchart LR
    - Cấu hình nguồn dịch (**Gemini Notebook**, **DeepSeek API**, **OpenRouter** hoặc API OpenAI-compatible).
    - (Tùy chọn) Cấu hình **ElevenLabs** hoặc **Azure AI Speech** theo [hướng dẫn TTS chính thức](docs/guides/official-tts-setup.md).
 
-### 2. Chạy từ mã nguồn (Developer)
+### 3. Chạy từ mã nguồn (Developer)
 
 ```powershell
 git clone https://github.com/qvinh8726/VietSub-Studio.git
@@ -202,7 +214,7 @@ python automate.py --url "https://www.douyin.com/video/<id>" --lang ch --name "T
 - **Cách ly môi trường linh hoạt:** Đặt biến môi trường `VIETSUB_STUDIO_CONFIG_DIR` để tách riêng cấu hình, `jobs.sqlite3`, log và profile trình duyệt (khi đặt biến này, bản EXE không tự ghi đè shortcut ngoài Desktop); đặt `VIETSUB_STUDIO_DOWNLOAD_DIR` để đổi thư mục tạm tải video.
 - **Bảo vệ bí mật cục bộ:** API key dịch thuật, API key ElevenLabs/Azure AI Speech, Cookie header và OAuth2 token YouTube được mã hóa bằng **Windows DPAPI** gắn với tài khoản Windows hiện tại. Nhật ký, phản hồi lỗi và gói chẩn đoán đều đi qua bộ lọc ẩn bí mật (`vietsub/core/redaction.py`).
 - **Khoá bề mặt điều khiển cục bộ:** API chỉ lắng nghe trên `127.0.0.1`, yêu cầu token phiên `X-VietSub-Token` (truyền qua cầu nối native `pywebview` ở cửa sổ desktop), kiểm tra `Host`/`Origin`/Fetch-Metadata và áp dụng CSP không `'unsafe-inline'`.
-- **Cập nhật 1-click fail-closed:** Trình cập nhật kiểm tra URL repo chính thức, SHA-256 của ZIP, kích thước/digest GitHub, chữ ký **Ed25519** (`.zip.sig`, khóa công khai nhúng `47fad5684b02ccba`) và `SHA256.txt` của EXE bên trong trước khi thay thế. Có thể tắt tự kiểm tra khi mở app trong **Thiết lập → Chung → Cập nhật ứng dụng**.
+- **Cập nhật 1-click fail-closed & Kênh Beta:** Trình cập nhật 1-click (áp dụng cho bản Portable `.zip`) kiểm tra URL repo chính thức, giữ HTTPS sau redirect, đối chiếu SHA-256 của ZIP, kích thước/digest GitHub, chữ ký **Ed25519** (`.zip.sig`, khóa công khai nhúng `47fad5684b02ccba`) và `SHA256.txt` của EXE bên trong trước khi thay thế; bản Installer `.exe` đi kèm SHA-256 và cập nhật qua bộ cài mới hoặc Winget. Trong **Thiết lập → Chung → Cập nhật ứng dụng**, bạn có thể tắt tự kiểm tra khi mở app (`check_updates_on_start`) hoặc bật kênh **Beta (pre-release)** (`update_include_prereleases`, trong khi kênh Stable luôn từ chối bản `draft` và `prerelease`).
 
 Chi tiết mô hình đe dọa và quy trình báo lỗ hổng xem tại [SECURITY.md](SECURITY.md).
 
@@ -243,14 +255,17 @@ python -m pip_audit -r requirements-build.txt
 ```powershell
 python -m pip install -r requirements-build.txt
 
-# Đóng gói bản Portable (onefile) + tạo ZIP & SHA256 trong release/
+# Đóng gói bản Portable (onefile) + subset font + tạo ZIP & SHA256 trong release/
 .\build_portable.bat
 
 # Đóng gói thư mục (onedir) từ cùng file VietSub Studio.spec (không nén UPX)
 .\build_app.bat
+
+# Đóng gói Windows Setup Installer (.exe, cần Inno Setup 6.3+) + sinh Winget manifests trong release_winget/
+.\build_installer.bat
 ```
 
-Cả hai script dùng chung công thức [VietSub Studio.spec](VietSub%20Studio.spec) (chọn layout bằng `VIETSUB_BUILD_LAYOUT=onefile|onedir`, tắt UPX) và [tools/make_release.py](tools/make_release.py). Xem quy trình ký ngoại tuyến và phát hành tại [RELEASING.md](RELEASING.md).
+Các script dùng chung công thức [VietSub Studio.spec](VietSub%20Studio.spec) (chọn layout bằng `VIETSUB_BUILD_LAYOUT=onefile|onedir`, tắt UPX), [tools/subset_fonts.py](tools/subset_fonts.py), [tools/make_release.py](tools/make_release.py), [tools/build_installer.py](tools/build_installer.py) và [tools/generate_winget_manifest.py](tools/generate_winget_manifest.py) (mẫu Winget tại `packaging/winget/templates/`). Xem quy trình ký ngoại tuyến và phát hành tại [RELEASING.md](RELEASING.md).
 
 ---
 

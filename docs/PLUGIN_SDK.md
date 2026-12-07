@@ -29,17 +29,35 @@ Plugins are imported under a private synthetic namespace (`_vietsub_plugin_<id>.
   "description": "Short description of what this plugin provides.",
   "author": "Your Name",
   "homepage": "https://example.com/my-translator",
+  "min_app_version": "3.0.0",
   "enabled_by_default": true
 }
 ```
 
-### Required fields
-- `id`: lowercase slug (`^[a-z][a-z0-9_-]{1,47}$`).
-- `name`: display label (1–80 chars).
-- `version`: semver `X.Y.Z` (optional pre-release suffix).
-- `api_version`: must be `1` (`vietsub.plugins.SDK_API_VERSION`).
-- `entry_point`: `module:callable` inside the plugin directory (for example `plugin:register` or `pkg.entry:register`).
-- `provider_kinds`: non-empty list from `["source", "ocr", "asr", "translation", "tts", "publish"]`. A plugin can **only** register providers whose `spec.kind` is declared here.
+### Manifest fields
+
+| Field | Type | Required | Validation / Notes |
+|---|---|---|---|
+| `id` | `string` | Yes | Lowercase slug matching `^[a-z][a-z0-9_-]{1,47}$` |
+| `name` | `string` | Yes | Display label (1–80 non-blank characters) |
+| `version` | `string` | Yes | SemVer `X.Y.Z` (optional pre-release suffix) |
+| `api_version` | `integer` | Yes | Must equal `1` (`vietsub.plugins.SDK_API_VERSION`) |
+| `entry_point` | `string` | Yes | `module:callable` inside the plugin directory (e.g. `plugin:register`, `pkg.entry:register`) |
+| `provider_kinds` | `string[]` | Yes | Non-empty subset of `["source", "ocr", "asr", "translation", "tts", "publish"]`; a plugin can only register declared kinds |
+| `permissions` | `string[]` | No | Declared host permissions (default `[]`; unknown names are rejected) |
+| `description` | `string` | No | Short summary (max 500 characters) |
+| `author` | `string` | No | Author or publisher name (max 120 characters) |
+| `homepage` | `string` | No | `https://` URL (max 300 characters) |
+| `min_app_version` | `string` | No | Optional minimum VietSub Studio version string (max 32 characters, e.g. `"3.0.0"`) |
+| `enabled_by_default` | `boolean` | No | Whether `load_directory()` loads the plugin when `enabled_ids` is not supplied (default `true`) |
+
+Unknown fields in `vietsub-plugin.json` are rejected.
+
+### Security Model (*Trust-on-Install*)
+
+Third-party plugins execute **in-process** as Python code inside the VietSub Studio host process — there is no OS-level, container, or VM sandbox restricting imported Python modules. Consequently, the Plugin SDK follows a **trust-on-install** boundary: **only install plugins from trusted authors after reviewing their source code**.
+
+Within that trust-on-install boundary, the host enforces manifest validation, private synthetic module namespaces (`_vietsub_plugin_<id>.*`, without mutating `sys.path`), symlink/path-escape rejection during discovery and entry-point resolution, provider protocol & kind checks on `ProviderRegistry`, atomic provider rollback on registration failure, and **cooperative permission gates** on `PluginContext` (including scoping `context.get_secret()` to the plugin's own DPAPI-protected `plugin_secrets_protected[plugin_id]` bucket). Because Python code runs in-process, permission declarations are an explicit policy and audit contract rather than a hard sandbox against malicious code.
 
 ### Permissions
 Every elevated capability must be declared in `permissions` **and** allowed by the host policy:

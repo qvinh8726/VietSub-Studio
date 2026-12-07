@@ -922,7 +922,7 @@ function PublishPanel({ id }: PanelProps) {
       year: "numeric",
     });
     setFeedback(
-      `Đã tạo lịch DEMO cho ${selectedProfiles.length} hồ sơ lúc ${displayTime} (giờ thiết bị). Không video nào được gửi hay đăng.`,
+      `Đã tạo lịch DEMO cho ${selectedProfiles.length} hồ sơ lúc ${displayTime} theo múi giờ Asia/Saigon (UTC+07:00). Không video nào được gửi hay đăng.`,
     );
   };
 
@@ -1040,7 +1040,7 @@ function PublishPanel({ id }: PanelProps) {
         <form className="studio-schedule-form" onSubmit={onSchedule}>
           <label className="studio-field-label" htmlFor={`${id}-schedule`}>
             <CalendarClock size={14} aria-hidden="true" />
-            Lịch cục bộ · giờ trên thiết bị
+            Lịch cục bộ · Asia/Saigon (UTC+07:00)
           </label>
           <input
             type="datetime-local"

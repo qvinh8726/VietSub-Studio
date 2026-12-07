@@ -21,7 +21,7 @@ To preserve the Phase 2 desktop security guarantee (the desktop WebView2 HTML pa
    - Enforces loopback `Host` validation, rejects unexpected `Origin` headers, caps request bodies at 1 MiB, and sends `X-Content-Type-Options: nosniff` + `Cache-Control: no-store`.
    - Example:
      ```powershell
-     python -m vietsub.mcp --transport http --port 8765 --token-file "%TEMP%\vietsub-mcp.token"
+     python -m vietsub.mcp --transport http --port 8765 --token-file "$env:TEMP\vietsub-mcp.token"
      ```
 
 ## Backends
