@@ -1,0 +1,229 @@
+"""CLI automation tests for automate.py: legacy compatibility plus v3 queue, progress, ASR, TTS, plugins, MCP, health."""
+import io
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+try:
+    from . import _isolation
+except ImportError:
+    import _isolation  # noqa: F401
+
+import app
+import automate
+from vietsub.core import jobstore
+
+ROOT = Path(__file__).resolve().parents[1]
+SAMPLE_PLUGIN_DIR = ROOT / "docs" / "examples" / "plugins" / "sample_echo_translator"
+
+
+def _run_cli(argv):
+    stdout = io.StringIO()
+    stderr = io.StringIO()
+    with patch.object(automate, "configure_console_encoding"), patch("sys.stdout", stdout), patch("sys.stderr", stderr):
+        code = automate.main(argv)
+    return code, stdout.getvalue(), stderr.getvalue()
+
+
+class LegacyAndRunCliTests(unittest.TestCase):
+    def test_legacy_url_flag_remains_backward_compatible(self):
+        result = {
+            "status": "success",
+            "error": "",
+            "result": {"video": "v.mp4", "raw_srt": "v.raw.srt", "translated_srt": "v.vi.srt"},
+        }
+        with (
+            patch.object(sys, "argv", ["automate.py", "--url", "https://www.douyin.com/video/42", "-l", "ja", "-n", "ep1"]),
+            patch.object(automate, "acquire_instance_lock", return_value=True),
+            patch.object(automate, "run_single_workflow", return_value=result) as runner,
+            patch.object(automate, "shutdown_automation_browser") as close_browser,
+            patch.object(automate, "release_instance_lock") as unlock,
+            patch.object(automate, "configure_console_encoding"),
+            patch("sys.stdout", io.StringIO()) as out,
+        ):
+            code = automate.main()
+        self.assertEqual(code, 0)
+        runner.assert_called_once_with("https://www.douyin.com/video/42", "ja", "ep1")
+        close_browser.assert_called_once()
+        unlock.assert_called_once()
+        self.assertIn("Video gốc: v.mp4", out.getvalue())
+
+    def test_run_subcommand_supports_json_output_and_error_exit(self):
+        with (
+            patch.object(automate, "acquire_instance_lock", return_value=True),
+            patch.object(automate, "run_single_workflow", return_value={"status": "error", "error": "boom", "result": {}}),
+            patch.object(automate, "shutdown_automation_browser"),
+            patch.object(automate, "release_instance_lock"),
+        ):
+            code, stdout, _ = _run_cli(["run", "--url", "https://www.douyin.com/video/9", "--json"])
+        self.assertEqual(code, 1)
+        self.assertEqual(json.loads(stdout)["error"], "boom")
+
+
+class QueueAndProgressCliTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(prefix="automate-queue-")
+        self.addCleanup(temp.cleanup)
+        self.db_path = Path(temp.name) / "jobs.sqlite3"
+        with jobstore.JobStore(self.db_path) as store:
+            store.save_job("vietsub", "j1", "queued", {
+                "id": "j1", "source_url": "https://www.douyin.com/video/100", "video_id": "100",
+                "project_name": "Tiên Hiệp Tập 1", "source_type": "douyin", "status": "queued", "step": "resolve",
+            })
+            store.save_job("vietsub", "j2", "error", {
+                "id": "j2", "source_url": "https://www.youtube.com/watch?v=xyz", "video_id": "xyz",
+                "project_name": "Hướng Dẫn Python", "source_type": "youtube", "status": "error", "error": "timeout",
+            })
+            store.record_step("vietsub", "j2", "translate", "error", percent=60.0, detail="HTTP 503")
+            store.save_job("editor", "e1", "success", {
+                "id": "e1", "job_id": "j1", "action": "render", "status": "success", "phase": "done",
+                "percent": 100, "output_path": r"C:\private\out.mp4",
+            })
+
+    def test_queue_list_filter_summary_show_and_progress(self):
+        code, stdout, _ = _run_cli(["queue", "list", "--db", str(self.db_path), "-q", "tien hiep", "--status", "queued", "--json"])
+        self.assertEqual(code, 0)
+        data = json.loads(stdout)
+        self.assertEqual([item["id"] for item in data["jobs"]], ["j1"])
+
+        code, stdout, _ = _run_cli(["queue", "summary", "--db", str(self.db_path), "--json"])
+        self.assertEqual(code, 0)
+        summary = json.loads(stdout)
+        self.assertEqual(summary["totals"]["vietsub"], 2)
+        self.assertEqual(summary["totals"]["editor"], 1)
+
+        code, stdout, _ = _run_cli(["queue", "show", "j2", "--db", str(self.db_path), "--json"])
+        self.assertEqual(code, 0)
+        detail = json.loads(stdout)
+        self.assertEqual(detail["steps"][0]["name"], "translate")
+
+        # Editor list does not leak private output_path.
+        code, stdout, _ = _run_cli(["queue", "list", "--kind", "editor", "--db", str(self.db_path), "--json"])
+        self.assertEqual(code, 0)
+        self.assertNotIn("out.mp4", stdout)
+
+        code, stdout, _ = _run_cli(["progress", "--db", str(self.db_path), "--json"])
+        self.assertEqual(code, 0)
+        prog = json.loads(stdout)
+        self.assertIn("recent_jobs", prog)
+        self.assertEqual(prog["queue_counts"]["vietsub"]["error"], 1)
+
+        code, stdout, _ = _run_cli(["progress", "--job-id", "j2", "--db", str(self.db_path), "--json"])
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(stdout)["job"]["id"], "j2")
+
+    def test_queue_mutations_add_retry_delete_and_start(self):
+        fake_job = {"id": "added-1", "source_type": "douyin", "status": "queued"}
+        with (
+            patch.object(automate, "acquire_instance_lock", return_value=True),
+            patch.object(automate, "shutdown_automation_browser"),
+            patch.object(automate, "release_instance_lock"),
+            patch.object(app, "initialize_queue_state"),
+            patch.object(app, "enqueue_workflow", return_value=fake_job) as enqueue,
+            patch.object(app, "retry_queue_job", return_value={"id": "j2", "status": "queued"}) as retry,
+            patch.object(app, "bulk_delete_jobs", return_value={"deleted_ids": ["j2"], "freed_bytes": 0, "failures": []}) as delete,
+            patch.object(app, "start_workflow_queue", return_value=None) as start_q,
+            patch.object(app, "queue_snapshot", return_value=[fake_job]),
+        ):
+            code, stdout, _ = _run_cli(["queue", "add", "--url", "https://www.douyin.com/video/1", "--json"])
+            self.assertEqual(code, 0)
+            self.assertEqual(json.loads(stdout)["job"]["id"], "added-1")
+            enqueue.assert_called_once()
+
+            code, stdout, _ = _run_cli(["queue", "retry", "j2", "--json"])
+            self.assertEqual(code, 0)
+            retry.assert_called_once_with("j2")
+
+            code, stdout, _ = _run_cli(["queue", "delete", "j2", "--dry-run", "--json"])
+            self.assertEqual(code, 0)
+            delete.assert_called_once_with(["j2"], delete_files=False, keep_srt=True, dry_run=True)
+
+            code, stdout, _ = _run_cli(["queue", "start", "--json"])
+            self.assertEqual(code, 0)
+            start_q.assert_called_once()
+
+
+class AsrTtsPluginAndMcpCliTests(unittest.TestCase):
+    def test_asr_status_and_transcribe_cli(self):
+        fake_engine = MagicMock()
+        fake_engine.availability.return_value = {"available": True, "runtime": "python"}
+        with patch.object(automate.asr_registry, "create", return_value=fake_engine):
+            code, stdout, _ = _run_cli(["asr", "status", "--json"])
+        self.assertEqual(code, 0)
+        self.assertTrue(json.loads(stdout)["availability"]["available"])
+
+        with patch.object(
+            automate.asr_service,
+            "transcribe_media",
+            return_value={"path": "out.srt", "cues": 12, "language": "zh", "elapsed": 1.2},
+        ) as transcribe:
+            code, stdout, _ = _run_cli([
+                "asr", "transcribe", "-i", "in.mp4", "-o", "out.srt",
+                "--model", "base", "--language", "zh", "--no-vad", "--json",
+            ])
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(stdout)["cues"], 12)
+        kwargs = transcribe.call_args.kwargs
+        self.assertEqual(kwargs["settings"].model, "base")
+        self.assertFalse(kwargs["settings"].vad_filter)
+
+    def test_tts_providers_voices_and_synthesize_cli(self):
+        code, stdout, _ = _run_cli(["tts", "providers", "--json"])
+        self.assertEqual(code, 0)
+        names = [item["name"] for item in json.loads(stdout)["providers"]]
+        self.assertIn("elevenlabs", names)
+        self.assertIn("azure_speech", names)
+
+        fake_service = MagicMock()
+        fake_service.voices.return_value = [{"id": "vi-VN-HoaiMyNeural", "name": "HoaiMy", "language": "vi-VN"}]
+        fake_service.synthesize.return_value = {"path": "out.wav", "provider": "edge_tts"}
+        fake_service.synthesize_srt.return_value = {"path": "track.wav", "provider": "edge_tts", "cues": []}
+        with patch.object(automate.tts_providers, "service", return_value=fake_service):
+            code, stdout, _ = _run_cli(["tts", "voices", "--provider", "edge_tts", "--language", "vi", "--json"])
+            self.assertEqual(code, 0)
+            self.assertEqual(len(json.loads(stdout)["voices"]), 1)
+
+            code, stdout, _ = _run_cli([
+                "tts", "synthesize", "--text", "Xin chào", "-o", "out.wav",
+                "--provider", "edge_tts", "--voice", "vi-VN-HoaiMyNeural", "--json",
+            ])
+            self.assertEqual(code, 0)
+            self.assertEqual(json.loads(stdout)["path"], "out.wav")
+
+            code, stdout, _ = _run_cli([
+                "tts", "synthesize", "--srt", "in.srt", "-o", "track.wav",
+                "--provider", "edge_tts", "--voice", "vi-VN-HoaiMyNeural", "--json",
+            ])
+            self.assertEqual(code, 0)
+            fake_service.synthesize_srt.assert_called_once()
+
+    def test_plugins_health_and_mcp_cli(self):
+        code, stdout, _ = _run_cli(["plugins", "inspect", str(SAMPLE_PLUGIN_DIR), "--load", "--json"])
+        self.assertEqual(code, 0)
+        inspected = json.loads(stdout)
+        self.assertTrue(inspected["loaded"])
+        self.assertEqual(inspected["providers"][0]["id"], "sample_echo")
+
+        code, stdout, _ = _run_cli(["plugins", "list", "--dir", str(SAMPLE_PLUGIN_DIR.parent), "--json"])
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(stdout)["plugins"][0]["manifest"]["id"], "sample_echo_translator")
+
+        code, stdout, _ = _run_cli(["plugins", "providers", "--kind", "translation", "--json"])
+        self.assertEqual(code, 0)
+        self.assertIn("deepseek", [item["id"] for item in json.loads(stdout)["providers"]["translation"]])
+
+        code, stdout, _ = _run_cli(["health", "--json"])
+        self.assertEqual(code, 0)
+        self.assertIn("checks", json.loads(stdout))
+
+        with patch.object(automate.mcp_cli, "main", return_value=0) as mcp_main:
+            code, _, _ = _run_cli(["mcp", "--transport", "stdio"])
+        self.assertEqual(code, 0)
+        mcp_main.assert_called_once_with(["--transport", "stdio"])
+
+
+if __name__ == "__main__":
+    unittest.main()
