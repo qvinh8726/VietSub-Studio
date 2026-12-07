@@ -2,12 +2,13 @@
 
 import { Clapperboard, Download, GitBranch, Menu, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { RELEASE_URL, REPO_URL, VERSION } from "./data";
+import { REPO_URL, VERSION, VERSION_SHORT } from "./data";
 
 const NAV = [
-  { href: "#demo", label: "Studio 3-trong-1" },
-  { href: "#pipeline", label: "Hành trình" },
-  { href: "#features", label: "Điểm khác biệt" },
+  { href: "#demo", label: "Studio" },
+  { href: "#pipeline", label: "Quy trình" },
+  { href: "#features", label: "Tính năng v3" },
+  { href: "#download", label: "Tải xuống" },
   { href: "#faq", label: "Hỏi & đáp" },
 ];
 
@@ -43,7 +44,7 @@ export function SiteHeader() {
           <span>
             VietSub<span className="brand-light"> Studio</span>
           </span>
-          <span className="brand-ver">2.1</span>
+          <span className="brand-ver">{VERSION_SHORT}</span>
         </a>
         <nav className="nav-desktop" aria-label="Điều hướng chính">
           {NAV.map((item) => (
@@ -58,16 +59,11 @@ export function SiteHeader() {
             target="_blank"
             rel="noreferrer"
             className="github-link"
-            aria-label="Mở mã nguồn GitHub"
+            aria-label="Mở mã nguồn GitHub VietSub Studio"
           >
             <GitBranch size={18} aria-hidden="true" />
           </a>
-          <a
-            href={RELEASE_URL}
-            target="_blank"
-            rel="noreferrer"
-            className="btn-sun-sm"
-          >
+          <a href="#download" className="btn-sun-sm">
             <Download size={15} aria-hidden="true" /> Tải v{VERSION}
           </a>
           <button
@@ -98,6 +94,14 @@ export function SiteHeader() {
             {item.label}
           </a>
         ))}
+        <a
+          href={REPO_URL}
+          target="_blank"
+          rel="noreferrer"
+          onClick={() => setOpen(false)}
+        >
+          Mã nguồn GitHub
+        </a>
       </nav>
     </header>
   );

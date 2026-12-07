@@ -1,26 +1,27 @@
-# VietSub Studio v2.1.0 — Soft Cinema landing
+# VietSub Studio v3.0.0 — Soft Cinema landing
 
 ## Design & scope
 
 Production Next.js + TypeScript landing page with a dark cinema foundation, warm gold / sage-mint / coral accents, soft ambient aurora, large rounded surfaces, subtle grain and restrained frosted-glass depth. Be Vietnam Pro, Noto Sans SC and JetBrains Mono are self-hosted by Next's font build.
 
-Only files inside `landing-page/` were changed. The desktop application was not modified. No git staging, commit or push was performed.
+Only files inside `landing-page/` are modified on the landing page branch. The desktop application is not touched.
 
-## Product demo
+## Product demo & Download Hub
 
 The Hero's three workspaces are **local simulations**. They never download a source, invoke AI, generate speech, render video or connect to/publish to an account.
 
-- VietSub: four source samples; move the OCR region by pointer, keyboard arrows, nudge buttons or fit-to-text; preview SRT changes; play/pause/seek the sample clock.
-- Auto Edit: Chinese-text masking, subtitle burn-in, TTS track illustration, combined speed/pitch switch and independent rate/pitch controls.
+- VietSub: switch between VideOCR (four source samples; move the OCR region by pointer, keyboard arrows, nudge buttons or fit-to-text) and local ASR (`faster-whisper`) simulation; preview SRT changes; play/pause/seek the sample clock.
+- Auto Edit: Chinese-text masking, subtitle burn-in, TTS engine selector (ElevenLabs `eleven_flash_v2_5`, Azure AI Speech, CapCut TTS), waveform illustration, combined speed/pitch switch and independent rate/pitch controls.
 - Publish: independent mock account cards, multi-select, local datetime and clearly labelled demo scheduling feedback.
+- Download Hub: Windows Installer (`.exe`), Portable (`.zip`), and `winget` quick-install command with accessible copy button pointing to GitHub Releases (`qvinh8726/VietSub-Studio`).
 - Hidden panels remain mounted to preserve state. The sample clock pauses when a panel is hidden, offscreen or the document is not visible.
 
-Real-product limits are stated in the copy: conditional HTTP Range ×6; manual login/CAPTCHA; optional external separation models; unofficial CapCut service; CPU render fallback; app/machine-running requirement for local schedules; platform-specific uploader capabilities; **CapCut Draft package export is experimental in v2.1.0 and is not guaranteed to work with every CapCut version**.
+Real-product limits are stated in the copy: conditional HTTP Range ×6; manual login/CAPTCHA; optional external separation models; unofficial CapCut TTS service alongside official ElevenLabs and Azure AI Speech (DPAPI-encrypted keys, up to 20,000 cues / 12 hours); CPU render fallback; app/machine-running requirement for local schedules; platform-specific uploader capabilities; **CapCut Draft package export remains experimental and is not guaranteed to work with every CapCut version**.
 
 ## Run
 
 ```powershell
-npm install
+npm ci
 npm run lint
 npm run typecheck
 npm run build
@@ -42,7 +43,7 @@ npm run qa:lifecycle
 - `motion/react` spring reveals, shared-layout tab pill and tactile CTA feedback.
 - OS reduced-motion disables ambient loops, marquee, parallax, reveals and VFX; the marquee exposes a manual pause button for normal motion.
 - Sakuga finite effects stop their clock when idle, cancel on hidden/reduced-motion and release canvas/listeners on unmount. Local lifecycle adapters are documented beside the vendored script.
-- Native buttons, switches, labelled inputs, roving keyboard tabs, visible focus, skip link and drag alternatives.
+- Native buttons, switches, labelled inputs, roving keyboard tabs, visible focus, skip link, aria-live copy feedback and drag alternatives.
 
 ## Image credit
 

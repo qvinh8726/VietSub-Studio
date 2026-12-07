@@ -1,10 +1,60 @@
 // One source of truth for every download surface, including the legacy relay entry.
-export const VERSION = "2.1.0";
+export const VERSION = "3.0.0";
+export const VERSION_SHORT = "3.0";
 export const REPO_URL = "https://github.com/qvinh8726/VietSub-Studio";
 export const BUILD_URL = `${REPO_URL}/actions`;
+export const RELEASES_URL = `${REPO_URL}/releases`;
 export const RELEASE_URL = `${REPO_URL}/releases/tag/v${VERSION}`;
-export const CHECKSUM_URL = `${REPO_URL}/releases/download/v${VERSION}/VietSub-Studio-Portable-v${VERSION}.zip.sha256.txt`;
+export const CHECKSUM_URL = RELEASE_URL;
 export const CHANGELOG_URL = `${REPO_URL}/blob/main/CHANGELOG.md`;
+export const WINGET_COMMAND = "winget install qvinh8726.VietSubStudio";
+
+export const HERO_PIPELINE_STEPS = [
+  "Douyin / MP4",
+  "OCR hoặc ASR",
+  "Dịch AI",
+  "Sửa SRT ảo hóa",
+  "Lồng tiếng TTS",
+  "Render FFmpeg",
+] as const;
+
+export type DownloadOption = {
+  id: "installer" | "portable";
+  badge: string;
+  title: string;
+  format: string;
+  description: string;
+  cta: string;
+  href: string;
+  meta: string;
+  recommended?: boolean;
+};
+
+export const DOWNLOAD_OPTIONS: DownloadOption[] = [
+  {
+    id: "installer",
+    badge: "KHUYÊN DÙNG",
+    title: "Windows Installer (.exe)",
+    format: ".exe · onedir",
+    description:
+      "Trình cài đặt chuẩn cho Windows 10/11 (64-bit). Tự tạo lối tắt Start Menu, gỡ cài đặt gọn gàng qua Windows Settings và không dùng nén UPX.",
+    cta: `Tải Installer v${VERSION}`,
+    href: RELEASE_URL,
+    meta: "Windows 10/11 x64 · GitHub Releases · Kèm SHA256 & Ed25519",
+    recommended: true,
+  },
+  {
+    id: "portable",
+    badge: "KHÔNG CẦN CÀI ĐẶT",
+    title: "Bản Portable (.zip)",
+    format: ".zip · giải nén chạy ngay",
+    description:
+      "Giải nén là chạy ngay trên Windows 10/11 không cần quyền cài đặt. Tiện mang theo thư mục dự án, sao lưu nhanh hoặc dùng thử song song.",
+    cta: `Tải Portable v${VERSION}`,
+    href: RELEASE_URL,
+    meta: "Windows 10/11 x64 · GitHub Releases · Kèm SHA256 & Ed25519",
+  },
+];
 
 export type SubtitleLine = {
   start: number;
@@ -177,71 +227,77 @@ export const PLATFORM_ITEMS: MarqueeItem[] = [
   { han: "哔哩哔哩", label: "Bilibili" },
   { han: "小红书", label: "Xiaohongshu" },
   { han: "快手", label: "Kuaishou", note: "source" },
+  { label: "MP4 / MKV", note: "local" },
   { label: "TikTok" },
   { label: "YouTube Shorts" },
   { label: "Facebook Reels", note: "Page" },
 ];
 
 export const TECH_ITEMS: MarqueeItem[] = [
-  { label: "Neutral Studio Dark" },
-  { label: "Glossary & SRT Editor" },
-  { label: "Dynamic ASS" },
-  { label: "Auto Pipeline" },
-  { label: "Assisted Upload" },
-  { label: "YouTube API v3" },
-  { label: "CapCut TTS" },
+  { label: "faster-whisper ASR" },
+  { label: "ElevenLabs TTS" },
+  { label: "Azure AI Speech" },
+  { label: "Windows DPAPI" },
+  { label: "SQLite WAL + SSE" },
+  { label: "Virtual SRT Editor" },
+  { label: "OCR Prefetch Worker" },
+  { label: "Parallel AI Translate" },
+  { label: "Provider Registry" },
+  { label: "MCP Server" },
+  { label: "Plugin SDK" },
+  { label: "CLI automate.py" },
   { label: "NVIDIA NVENC" },
+  { label: "VI / EN Bilingual UI" },
   { label: "Ed25519 Signed" },
-  { label: "FFmpeg" },
 ];
 
 export const PIPELINE_STEPS = [
   {
-    title: "Hiểu từng lời kể.",
-    label: "VIETSUB & GLOSSARY",
-    body: "Dán link hoặc nhập MP4/MKV. Tải 6 luồng khi nguồn hỗ trợ HTTP Range, dịch giữ chuẩn thuật ngữ bằng Từ điển (Glossary) và bật Hồ sơ Kênh chạy 1 mạch.",
-    note: "Channel Presets · Auto Pipeline · Trình duyệt chạy ẩn",
+    title: "Bóc băng giọng nói hoặc quét chữ.",
+    label: "VIETSUB · OCR & ASR",
+    body: "Dán link Douyin, Bilibili, Xiaohongshu, Kuaishou, YouTube hoặc mở file MP4/MKV. Bóc băng trực tiếp bằng ASR cục bộ faster-whisper hoặc VideOCR worker thường trú, rồi dịch AI song song có giới hạn tốc độ kèm Từ điển Glossary.",
+    note: "faster-whisper ASR · OCR Worker · Dịch song song · Glossary JSON",
     icon: "scan",
   },
   {
-    title: "Thêm dấu ấn riêng.",
-    label: "AUTO EDIT & LIVE SRT",
-    body: "Sửa SRT trực tiếp đồng bộ 2 chiều với Video Player, chọn phụ đề động kiểu TikTok/CapCut (karaoke, word-pop), AI gợi ý Hook lên Top Banner và lồng tiếng CapCut TTS.",
-    note: "Live Preview · Dynamic ASS · NVENC / CPU fallback",
+    title: "Sửa SRT mượt. Lồng tiếng chuẩn.",
+    label: "AUTO EDIT · VIRTUAL SRT & TTS",
+    body: "Biên tập file lớn mượt mà trên Trình sửa SRT ảo hóa (kiểm tra CPS, giãn câu, dời mốc, xuất WebVTT/song ngữ), gắn phụ đề động ASS, lồng tiếng ElevenLabs hoặc Azure AI Speech tới 20.000 câu / 12 giờ và render FFmpeg NVENC.",
+    note: "Virtual SRT · ElevenLabs / Azure DPAPI · FFmpeg NVENC / CPU",
     icon: "edit",
   },
   {
-    title: "Đưa câu chuyện đi xa.",
-    label: "PUBLISH HUB V2",
-    body: "Chế độ Bán tự động (Assisted Upload) mặc định an toàn, Debug Trace ký HMAC, ghi đè nóng selectors.json và tùy chọn YouTube Data API v3 (OAuth2 PKCE) không phình EXE.",
-    note: "Assisted Upload · YouTube API v3 · Lịch cục bộ",
+    title: "Xuất bản an toàn. Mở rộng cho AI.",
+    label: "PUBLISH HUB & HỆ SINH THÁI V3",
+    body: "Hàng đợi SQLite bền vững cùng tiến độ thời gian thực qua SSE. Đăng đa nền tảng với Assisted Upload và YouTube Data API v3; tự động hóa và mở rộng qua Provider Registry, MCP Server, Plugin SDK và CLI automate.py.",
+    note: "SQLite WAL · SSE · Provider Registry · MCP · Plugin SDK · CLI",
     icon: "publish",
   },
 ] as const;
 
 export const FAQS = [
   {
-    q: "Tôi cần chuẩn bị gì để bắt đầu?",
-    a: "Bản portable chạy trên Windows 10/11 x64. Tải ZIP từ GitHub Releases v2.1.0 cùng tệp SHA256 và chữ ký Ed25519 (.zip.sig), sau đó giải nén. Cài riêng VideOCR CLI cho OCR, FFmpeg + FFprobe cho xử lý video, và Chrome/Edge cho tác vụ cần trình duyệt. Chọn API dịch hoặc phiên Gemini Notebook của bạn; Deno/Node 22+ cần cho nguồn YouTube. App không tự cài các model AI nặng.",
+    q: "Tôi nên chọn bản cài đặt nào cho Windows 10/11?",
+    a: "VietSub Studio v3.0.0 phát hành trên GitHub Releases với ba cách cài đặt cho Windows 10/11 (64-bit): Windows Installer (.exe) tiện lợi với lối tắt Start Menu, bản Portable (.zip) giải nén chạy ngay không cần cài, và lệnh cài nhanh qua winget. Cả bản cài đặt lẫn Portable đều tắt nén UPX để hạn chế báo nhầm diệt virus và đi kèm tệp kiểm tra SHA256 cùng chữ ký số Ed25519.",
   },
   {
-    q: "Chạy ẩn 100% và cập nhật 1-click có an toàn không?",
-    a: "Các tác vụ tự động bình thường dùng Chromium --headless=new với profile riêng và tự hiện cửa sổ khi gặp CAPTCHA hoặc cần đăng nhập; profile cá nhân hằng ngày của bạn không bị đụng tới. Từ v2.1.0, cập nhật 1-click xác thực chữ ký số Ed25519 fail-closed kết hợp SHA-256, API nội bộ được bảo vệ CSRF/Origin, còn API key, cookie và OAuth2 token YouTube đều mã hóa bằng Windows DPAPI.",
+    q: "ASR cục bộ (faster-whisper) khác và bổ trợ VideOCR thế nào?",
+    a: "Khi video không có phụ đề cứng (hardsub), chữ nền phức tạp hoặc bạn muốn bóc băng trực tiếp từ lời thoại, ASR cục bộ dùng faster-whisper xử lý âm thanh ngay trên máy và tích hợp xuyên suốt cả luồng VietSub lẫn Auto Edit. Khi cần quét chữ trên khung hình, VideOCR có thể tự dò đường dẫn cài đặt cùng OCR worker thường trú chạy trước video kế tiếp trong hàng đợi khi GPU rảnh.",
   },
   {
-    q: "Từ điển (Glossary), sửa SRT trực tiếp, phụ đề động và CapCut TTS hoạt động thế nào?",
-    a: "v2.1.0 cho phép lưu nhiều bộ Từ điển thuật ngữ/xưng hô, chỉnh sửa SRT ngay cạnh Video Player có Live Preview và hoàn tác .bak, gắn phụ đề động ASS (karaoke_highlight, word_pop), nhờ AI gợi ý câu Hook cho Top Banner, và gom thành Hồ sơ Kênh chạy 1 mạch. CapCut TTS và gói CapCut Draft vẫn có sẵn (CapCut là dịch vụ nội bộ không chính thức, còn tách giọng giữ nền cần runtime/model audio-separator ngoài).",
+    q: "ElevenLabs, Azure AI Speech và mã hóa API key bằng DPAPI hoạt động ra sao?",
+    a: "v3.0.0 bổ sung hai nhà cung cấp TTS chính thức là ElevenLabs (eleven_flash_v2_5, eleven_multilingual_v2) và Azure AI Speech bên cạnh CapCut TTS (dịch vụ không chính thức). Hệ thống hỗ trợ xử lý file SRT dài tới 20.000 câu hoặc 12 giờ. Toàn bộ API key, cookie và OAuth2 token được lưu mã hóa bằng Windows DPAPI trên máy bạn, đồng thời bị che tự động khỏi file nhật ký và gói chẩn đoán.",
   },
   {
-    q: "Publish Hub v2 (Assisted Upload & YouTube Data API v3) khác gì trước đây?",
-    a: "v2.1.0 đặt chế độ Bán tự động (Assisted Upload) làm mặc định: app tự tải video và điền sẵn metadata rồi dừng để bạn kiểm tra và bấm Đăng thủ công. Ngoài đăng qua trình duyệt có Debug Trace và selectors.json ghi đè nóng, kênh YouTube còn có tùy chọn dùng YouTube Data API v3 (OAuth2 PKCE + Resumable Upload). Lịch đăng vẫn chạy cục bộ khi app và máy tính đang mở.",
+    q: "Kiến trúc v3.0 (SQLite, SSE, Trình sửa SRT ảo hóa, giao diện VI/EN) cải thiện gì?",
+    a: "Hàng đợi chuyển sang SQLite (chế độ WAL) giúp lưu bền trạng thái và tự ghi nhận job gián đoạn sau khi tắt mở lại app. Tiến độ thật và ETA được đẩy thời gian thực qua SSE thay vì polling liên tục. Dịch AI qua API chạy song song có giới hạn tốc độ và tự lùi theo Retry-After. Trình sửa SRT ảo hóa giúp cuộn mượt file hàng chục nghìn câu, hỗ trợ kiểm tra tốc độ đọc (CPS), giãn câu, dời mốc, xuất WebVTT/SRT song ngữ, và toàn bộ giao diện ứng dụng hỗ trợ song ngữ Việt / Anh.",
   },
   {
-    q: "Dọn video có làm mất phụ đề hay file gốc?",
-    a: "Xóa bản ghi mặc định không xóa media. Nếu bạn bật xóa file, app xem trước dung lượng, giữ .vi.srt mặc định và bảo vệ file đang được job khác sử dụng. Ở Publish Hub v2, nút Dọn đã xong chỉ xóa lịch sử hoàn tất/lỗi/hủy và luôn giữ nguyên các job đang chạy hoặc uncertain. Video nguồn, kể cả file gốc trên máy nếu bạn chọn, có thể bị xóa: hãy xem kỹ trước khi xác nhận.",
+    q: "Provider Registry, MCP Server, Plugin SDK và CLI automate.py dùng để làm gì?",
+    a: "Kiến trúc Provider Registry của v3.0.0 chuẩn hóa cách đăng ký nguồn tải, OCR, ASR, dịch AI, TTS và xuất bản. Nhà phát triển và người dùng nâng cao có thể viết phần mở rộng qua Plugin SDK, tích hợp quy trình vào script bằng CLI automate.py (cùng tài liệu OpenAPI 3.1 cục bộ), hoặc kết nối AI agent qua MCP Server cục bộ để điều phối tác vụ có kiểm soát token.",
   },
   {
-    q: "Tôi có cần card NVIDIA? Dữ liệu có ở trên máy không?",
-    a: "Không bắt buộc: app kiểm tra NVENC thực tế và chuyển sang CPU nếu không dùng được. Video được OCR/render trên máy; văn bản phụ đề gửi đến AI dịch bạn cấu hình, văn bản TTS đến dịch vụ giọng nói, và video gửi đến nền tảng khi bạn yêu cầu đăng. Log đĩa và thông báo lỗi đi qua bộ lọc redaction để ẩn bí mật và đường dẫn cá nhân. Chỉ dùng nội dung bạn có quyền sử dụng.",
+    q: "Tôi có cần card NVIDIA? Dữ liệu cá nhân và Publish Hub được bảo vệ thế nào?",
+    a: "Không bắt buộc có GPU NVIDIA: app tự kiểm tra khả năng h264_nvenc thực tế và tự động chuyển sang CPU libx264 khi cần. Video được xử lý cục bộ trên máy bạn; chỉ văn bản cần dịch hoặc lồng tiếng mới gửi tới nhà cung cấp AI/TTS bạn chọn, và video chỉ tải lên kênh khi bạn xác nhận trong Publish Hub (chế độ Assisted Upload mặc định an toàn hoặc YouTube Data API v3 qua OAuth2 PKCE). Khi dọn video nguồn hàng loạt, tệp .vi.srt luôn được giữ lại mặc định.",
   },
 ];
