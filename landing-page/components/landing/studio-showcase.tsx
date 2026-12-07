@@ -12,6 +12,8 @@ import {
   Clapperboard,
   FileText,
   Layers2,
+  LockKeyhole,
+  Mic,
   Move,
   Pause,
   Play,
@@ -29,6 +31,7 @@ import type {
   PointerEvent as ReactPointerEvent,
   RefObject,
 } from "react";
+import { VERSION_SHORT } from "./data";
 import { usePrefersReducedMotion } from "./use-reduced-motion";
 import "./studio-showcase.css";
 
@@ -105,6 +108,29 @@ const SOURCES = [
   },
 ] as const;
 
+const TTS_ENGINES = [
+  {
+    id: "elevenlabs",
+    label: "ElevenLabs",
+    badge: "ElevenLabs · eleven_flash_v2_5",
+    note: "API key mã hóa DPAPI · Hỗ trợ SRT tới 20.000 câu / 12 giờ",
+  },
+  {
+    id: "azure",
+    label: "Azure Speech",
+    badge: "Azure AI Speech · DPAPI",
+    note: "TTS chính thức · Mã hóa Windows DPAPI · Chia lô file dài",
+  },
+  {
+    id: "capcut",
+    label: "CapCut",
+    badge: "CapCut TTS",
+    note: "Dịch vụ không chính thức, tùy khả dụng",
+  },
+] as const;
+
+type CaptureMode = "ocr" | "asr";
+type TtsEngineId = (typeof TTS_ENGINES)[number]["id"];
 type CropBox = { x: number; y: number; width: number; height: number };
 type DragState = {
   pointerId: number;
@@ -121,6 +147,10 @@ const DURATION = 12;
 const WAVEFORM = Array.from(
   { length: 48 },
   (_, i) => 0.18 + Math.abs(Math.sin(i * 1.81) * Math.cos(i * 0.37)) * 0.82,
+);
+const ASR_BARS = Array.from(
+  { length: 18 },
+  (_, i) => 0.25 + Math.abs(Math.sin(i * 1.35 + 0.4)) * 0.75,
 );
 const clamp = (value: number, min: number, max: number) =>
   Math.min(max, Math.max(min, value));
@@ -243,6 +273,7 @@ function cropCoverage(box: CropBox, band: number) {
 
 function VietSubPanel({ enabled, id }: PanelProps) {
   const [sourceIndex, setSourceIndex] = useState(0);
+  const [captureMode, setCaptureMode] = useState<CaptureMode>("ocr");
   const [crop, setCrop] = useState<CropBox>(INITIAL_CROP);
   const [dragging, setDragging] = useState(false);
   const [announcement, setAnnouncement] = useState("");
@@ -252,18 +283,22 @@ function VietSubPanel({ enabled, id }: PanelProps) {
   const source = SOURCES[sourceIndex];
   const cue = Math.min(2, Math.floor(clock.time / 4));
   const coverage = cropCoverage(crop, source.band);
-  const complete = coverage >= 0.72;
-  const partial = coverage >= 0.2;
-  const sample = complete
-    ? source.vi[cue]
-    : partial
-      ? `${source.vi[cue].slice(0, Math.max(5, Math.floor(source.vi[cue].length * coverage)))}…`
-      : "[Chưa bắt trúng vùng chữ]";
-  const status = complete
-    ? "Đã bắt trọn dòng chữ"
-    : partial
-      ? "Vùng chữ đang bị cắt"
-      : "Kéo khung về vùng phụ đề";
+  const complete = captureMode === "asr" || coverage >= 0.72;
+  const partial = captureMode === "ocr" && coverage >= 0.2;
+  const sample =
+    captureMode === "asr" || complete
+      ? source.vi[cue]
+      : partial
+        ? `${source.vi[cue].slice(0, Math.max(5, Math.floor(source.vi[cue].length * coverage)))}…`
+        : "[Chưa bắt trúng vùng chữ]";
+  const status =
+    captureMode === "asr"
+      ? "ASR cục bộ (faster-whisper) đang bóc thoại"
+      : complete
+        ? "Đã bắt trọn dòng chữ"
+        : partial
+          ? "Vùng chữ đang bị cắt"
+          : "Kéo khung về vùng phụ đề";
 
   const updateCrop = (x: number, y: number) => {
     setCrop((previous) => ({
@@ -348,52 +383,88 @@ function VietSubPanel({ enabled, id }: PanelProps) {
     <div className="studio-stage-grid">
       <div className="studio-media-column">
         <div className="studio-scene studio-ocr-scene" ref={previewRef}>
-          <SceneBadges label="PREVIEW MÔ PHỎNG" source={source.label} />
+          <SceneBadges
+            label={captureMode === "asr" ? "ASR CỤC BỘ · MÔ PHỎNG" : "PREVIEW MÔ PHỎNG"}
+            source={source.label}
+          />
           <div className="studio-photo-credit" aria-hidden="true">
             <span>MỘT CHÚT BÌNH YÊN</span>
             <span>Phong cảnh minh họa</span>
           </div>
-          <div
-            className="studio-chinese"
-            style={{ top: `${(source.band + 0.0375) * 100}%` }}
-            lang="zh-Hans"
-          >
-            {source.zh[cue]}
-          </div>
-          <div
-            className={`studio-crop ${dragging ? "studio-crop-dragging" : ""}`}
-            style={boxStyle}
-            role="group"
-            aria-roledescription="vùng chọn OCR"
-            tabIndex={0}
-            aria-label="Vùng OCR. Dùng các phím mũi tên để di chuyển, Shift để đi nhanh, Home để khớp vùng chữ."
-            aria-describedby={`${id}-crop-hint`}
-            onPointerDown={onPointerDown}
-            onPointerMove={onPointerMove}
-            onPointerUp={finishDrag}
-            onPointerCancel={finishDrag}
-            onLostPointerCapture={() => {
-              dragRef.current = null;
-              setDragging(false);
-            }}
-            onKeyDown={onCropKey}
-          >
-            <span className="studio-crop-label">
-              <ScanLine size={12} aria-hidden="true" /> VÙNG OCR{" "}
-              <Move size={11} aria-hidden="true" />
-            </span>
-            <span className="studio-crop-corner studio-crop-tl" />
-            <span className="studio-crop-corner studio-crop-tr" />
-            <span className="studio-crop-corner studio-crop-bl" />
-            <span className="studio-crop-corner studio-crop-br" />
-          </div>
+          {captureMode === "ocr" ? (
+            <>
+              <div
+                className="studio-chinese"
+                style={{ top: `${(source.band + 0.0375) * 100}%` }}
+                lang="zh-Hans"
+              >
+                {source.zh[cue]}
+              </div>
+              <div
+                className={`studio-crop ${dragging ? "studio-crop-dragging" : ""}`}
+                style={boxStyle}
+                role="group"
+                aria-roledescription="vùng chọn OCR"
+                tabIndex={0}
+                aria-label="Vùng OCR. Dùng các phím mũi tên để di chuyển, Shift để đi nhanh, Home để khớp vùng chữ."
+                aria-describedby={`${id}-crop-hint`}
+                onPointerDown={onPointerDown}
+                onPointerMove={onPointerMove}
+                onPointerUp={finishDrag}
+                onPointerCancel={finishDrag}
+                onLostPointerCapture={() => {
+                  dragRef.current = null;
+                  setDragging(false);
+                }}
+                onKeyDown={onCropKey}
+              >
+                <span className="studio-crop-label">
+                  <ScanLine size={12} aria-hidden="true" /> VÙNG OCR{" "}
+                  <Move size={11} aria-hidden="true" />
+                </span>
+                <span className="studio-crop-corner studio-crop-tl" />
+                <span className="studio-crop-corner studio-crop-tr" />
+                <span className="studio-crop-corner studio-crop-bl" />
+                <span className="studio-crop-corner studio-crop-br" />
+              </div>
+            </>
+          ) : (
+            <div className="studio-asr-overlay" aria-live="polite">
+              <div className="studio-asr-badge">
+                <Mic size={13} aria-hidden="true" />
+                <span>faster-whisper · Không cần hardsub</span>
+              </div>
+              <div className="studio-asr-bars" aria-hidden="true">
+                {ASR_BARS.map((height, index) => (
+                  <span
+                    key={index}
+                    style={{
+                      transform: `scaleY(${clamp(height * (0.7 + ((cue + index) % 3) * 0.15), 0.2, 1)})`,
+                    }}
+                  />
+                ))}
+              </div>
+              <p className="studio-asr-transcript" lang="zh-Hans">
+                {source.zh[cue]}
+              </p>
+            </div>
+          )}
         </div>
         <DemoTransport clock={clock} id={id} />
         <div className="studio-media-foot">
           <span>
-            <Move size={13} aria-hidden="true" /> Kéo khung vàng để thử OCR
+            {captureMode === "asr" ? (
+              <>
+                <Mic size={13} aria-hidden="true" /> Bóc băng từ giọng nói bằng
+                faster-whisper cục bộ
+              </>
+            ) : (
+              <>
+                <Move size={13} aria-hidden="true" /> Kéo khung vàng để thử OCR
+              </>
+            )}
           </span>
-          <span>Ảnh & phụ đề mẫu</span>
+          <span>Ảnh &amp; phụ đề mẫu</span>
         </div>
       </div>
       <div className="studio-controls">
@@ -401,13 +472,45 @@ function VietSubPanel({ enabled, id }: PanelProps) {
           <span>01</span> TỪ VIDEO ĐẾN TIẾNG VIỆT
         </div>
         <h3>
-          Giữ khung hình.
+          Quét chữ hoặc nghe thoại.
           <br />
-          <span>Mở câu chuyện.</span>
+          <span>Dịch song song chuẩn thuật ngữ.</span>
         </h3>
         <p className="studio-panel-intro">
-          Chọn nguồn. Khoanh đúng dòng chữ. Phần còn lại, để Studio tiếp nối.
+          Chọn nguồn video, bật VideOCR hoặc ASR cục bộ faster-whisper rồi để
+          Studio dịch song song theo Từ điển Glossary.
         </p>
+        <fieldset className="studio-fieldset studio-mode-fieldset">
+          <legend className="studio-field-label">Chế độ trích xuất v3.0</legend>
+          <div className="studio-mode-switch">
+            <button
+              type="button"
+              className={captureMode === "ocr" ? "studio-mode-selected" : ""}
+              aria-pressed={captureMode === "ocr"}
+              onClick={() => {
+                setCaptureMode("ocr");
+                setAnnouncement("Đã chuyển sang chế độ VideOCR.");
+              }}
+            >
+              <ScanLine size={14} aria-hidden="true" />
+              VideOCR
+            </button>
+            <button
+              type="button"
+              className={captureMode === "asr" ? "studio-mode-selected" : ""}
+              aria-pressed={captureMode === "asr"}
+              onClick={() => {
+                setCaptureMode("asr");
+                setAnnouncement(
+                  "Đã chuyển sang chế độ ASR cục bộ faster-whisper.",
+                );
+              }}
+            >
+              <Mic size={14} aria-hidden="true" />
+              ASR · faster-whisper
+            </button>
+          </div>
+        </fieldset>
         <fieldset className="studio-fieldset">
           <legend className="studio-field-label">Nguồn video mẫu</legend>
           <div className="studio-sources">
@@ -434,58 +537,73 @@ function VietSubPanel({ enabled, id }: PanelProps) {
             ))}
           </div>
         </fieldset>
-        <div className="studio-crop-tools">
-          <div>
-            <span
-              className={`studio-crop-status ${complete ? "studio-status-good" : "studio-status-warn"}`}
-            >
-              {complete ? (
-                <CircleCheck size={14} aria-hidden="true" />
-              ) : (
-                <ScanLine size={14} aria-hidden="true" />
-              )}
-              {status}
-            </span>
-            <span className="studio-crop-coords">
-              X {Math.round(crop.x * 100)}% · Y {Math.round(crop.y * 100)}%
+        {captureMode === "ocr" ? (
+          <>
+            <div className="studio-crop-tools">
+              <div>
+                <span
+                  className={`studio-crop-status ${complete ? "studio-status-good" : "studio-status-warn"}`}
+                >
+                  {complete ? (
+                    <CircleCheck size={14} aria-hidden="true" />
+                  ) : (
+                    <ScanLine size={14} aria-hidden="true" />
+                  )}
+                  {status}
+                </span>
+                <span className="studio-crop-coords">
+                  X {Math.round(crop.x * 100)}% · Y {Math.round(crop.y * 100)}%
+                </span>
+              </div>
+              <div className="studio-nudge-group">
+                <button
+                  className="studio-icon-button"
+                  type="button"
+                  aria-label="Di chuyển vùng OCR lên"
+                  onClick={() => updateCrop(crop.x, crop.y - 0.04)}
+                >
+                  <ChevronUp size={17} aria-hidden="true" />
+                </button>
+                <button
+                  className="studio-icon-button"
+                  type="button"
+                  aria-label="Di chuyển vùng OCR xuống"
+                  onClick={() => updateCrop(crop.x, crop.y + 0.04)}
+                >
+                  <ChevronDown size={17} aria-hidden="true" />
+                </button>
+                <button
+                  className="studio-fit-button"
+                  type="button"
+                  onClick={fitCrop}
+                >
+                  <ScanLine size={14} aria-hidden="true" />
+                  Khớp chữ
+                </button>
+              </div>
+            </div>
+            <p id={`${id}-crop-hint`} className="studio-key-hint">
+              Có thể dùng phím mũi tên trên khung · Shift: nhanh · Home: khớp
+              chữ.
+            </p>
+          </>
+        ) : (
+          <div className="studio-asr-info">
+            <CircleCheck size={14} aria-hidden="true" />
+            <span>
+              <strong>{status}</strong> — tách trực tiếp lời nói thành SRT, dùng
+              được cho cả VietSub lẫn Auto Edit.
             </span>
           </div>
-          <div className="studio-nudge-group">
-            <button
-              className="studio-icon-button"
-              type="button"
-              aria-label="Di chuyển vùng OCR lên"
-              onClick={() => updateCrop(crop.x, crop.y - 0.04)}
-            >
-              <ChevronUp size={17} aria-hidden="true" />
-            </button>
-            <button
-              className="studio-icon-button"
-              type="button"
-              aria-label="Di chuyển vùng OCR xuống"
-              onClick={() => updateCrop(crop.x, crop.y + 0.04)}
-            >
-              <ChevronDown size={17} aria-hidden="true" />
-            </button>
-            <button
-              className="studio-fit-button"
-              type="button"
-              onClick={fitCrop}
-            >
-              <ScanLine size={14} aria-hidden="true" />
-              Khớp chữ
-            </button>
-          </div>
-        </div>
-        <p id={`${id}-crop-hint`} className="studio-key-hint">
-          Có thể dùng phím mũi tên trên khung · Shift: nhanh · Home: khớp chữ.
-        </p>
+        )}
         <div className="studio-srt">
           <div className="studio-srt-head">
             <span>
               <FileText size={13} aria-hidden="true" /> song-nui.vi.srt
             </span>
-            <span className="studio-sample-tag">MẪU</span>
+            <span className="studio-sample-tag">
+              {captureMode === "asr" ? "ASR · MẪU" : "MẪU"}
+            </span>
           </div>
           <div className="studio-srt-body">
             <span className="studio-srt-index">{cue + 1}</span>
@@ -497,8 +615,9 @@ function VietSubPanel({ enabled, id }: PanelProps) {
           </div>
         </div>
         <p className="studio-truth-note">
-          HTTP Range ×6 chỉ khi máy chủ hỗ trợ. Gặp Captcha, app hiện trình
-          duyệt để bạn xác minh.
+          OCR worker thường trú đọc trước video kế tiếp khi GPU rảnh. HTTP Range
+          ×6 chỉ khi máy chủ hỗ trợ; gặp Captcha, app hiện trình duyệt để xác
+          minh.
         </p>
         <span className="studio-sr-only" role="status" aria-live="polite">
           {announcement}
@@ -551,16 +670,19 @@ function AutoEditPanel({ enabled, reduced, id }: PanelProps) {
   const [blur, setBlur] = useState(true);
   const [burn, setBurn] = useState(true);
   const [tts, setTts] = useState(true);
+  const [engine, setEngine] = useState<TtsEngineId>("elevenlabs");
   const [speed, setSpeed] = useState(1);
   const [pitch, setPitch] = useState(0);
   const clock = useDemoPlayback(enabled);
   const cue = Math.min(2, Math.floor(clock.time / 4));
+  const activeEngine =
+    TTS_ENGINES.find((item) => item.id === engine) ?? TTS_ENGINES[0];
 
   return (
     <div className="studio-stage-grid">
       <div className="studio-media-column">
         <div className="studio-scene studio-edit-scene">
-          <SceneBadges label="BẢN DỰNG MÔ PHỎNG" />
+          <SceneBadges label="BẢN DỰNG MÔ PHỎNG" source="NVENC / FFmpeg" />
           <div className="studio-photo-credit" aria-hidden="true">
             <span>MỘT CHÚT BÌNH YÊN</span>
             <span>Giữ lại điều mình yêu.</span>
@@ -587,7 +709,7 @@ function AutoEditPanel({ enabled, reduced, id }: PanelProps) {
           <div className="studio-waveform-head">
             <span>
               <AudioLines size={14} aria-hidden="true" />
-              {tts ? "CapCut TTS" : "TTS đang tắt"}
+              {tts ? activeEngine.badge : "TTS đang tắt"}
             </span>
             <strong>
               {speed.toFixed(2)}×{" "}
@@ -609,21 +731,23 @@ function AutoEditPanel({ enabled, reduced, id }: PanelProps) {
             ))}
           </div>
           <span className="studio-waveform-note">
-            Sóng âm minh họa · Không phát âm thanh
+            <LockKeyhole size={11} aria-hidden="true" /> {activeEngine.note} ·
+            Sóng âm minh họa
           </span>
         </div>
       </div>
       <div className="studio-controls">
         <div className="studio-step-label">
-          <span>02</span> THÊM CHẤT RIÊNG CHO VIDEO
+          <span>02</span> SRT ẢO HÓA &amp; LỒNG TIẾNG CHÍNH THỨC
         </div>
         <h3>
-          Một chút chỉnh sửa.
+          Sửa SRT mượt mà.
           <br />
-          <span>Một bản sắc mới.</span>
+          <span>Giọng đọc tự nhiên.</span>
         </h3>
         <p className="studio-panel-intro">
-          Che chữ gốc, gắn sub Việt và thử nhịp đọc phù hợp với câu chuyện.
+          Che chữ gốc, biên tập trên trình sửa SRT ảo hóa, chọn TTS chính thức
+          và xuất bản dựng FFmpeg NVENC.
         </p>
         <div className="studio-switches">
           <StudioSwitch
@@ -638,14 +762,14 @@ function AutoEditPanel({ enabled, reduced, id }: PanelProps) {
             onChange={() => setBurn(!burn)}
             icon={Subtitles}
             title="Burn sub Việt"
-            description="Phụ đề gắn vào khung hình"
+            description="Phụ đề tĩnh hoặc ASS động vào khung hình"
           />
           <StudioSwitch
             checked={tts}
             onChange={() => setTts(!tts)}
             icon={AudioLines}
-            title="CapCut TTS"
-            description="Track đọc theo từng câu SRT"
+            title="Lồng tiếng TTS"
+            description="ElevenLabs, Azure AI Speech hoặc CapCut · tới 20.000 câu"
           />
           <StudioSwitch
             checked={speed === 1.15 && pitch === 2}
@@ -659,6 +783,22 @@ function AutoEditPanel({ enabled, reduced, id }: PanelProps) {
             description="Thử nhịp 1.15× và giọng sáng +2 st"
           />
         </div>
+        <fieldset className="studio-fieldset studio-engine-fieldset">
+          <legend className="studio-field-label">Nhà cung cấp TTS</legend>
+          <div className="studio-segments">
+            {TTS_ENGINES.map((item) => (
+              <button
+                type="button"
+                key={item.id}
+                aria-pressed={engine === item.id}
+                className={engine === item.id ? "studio-segment-selected" : ""}
+                onClick={() => setEngine(item.id)}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+        </fieldset>
         <div className="studio-voice-controls">
           <fieldset className="studio-fieldset">
             <legend className="studio-field-label">Tốc độ đọc</legend>
@@ -701,9 +841,10 @@ function AutoEditPanel({ enabled, reduced, id }: PanelProps) {
           </fieldset>
         </div>
         <p className="studio-truth-note">
-          CapCut là dịch vụ không chính thức, tùy khả dụng. Tách giọng cần
-          model/runtime ngoài, không bắt buộc. Có thể xuất gói CapCut Draft thử
-          nghiệm; không bảo đảm tương thích mọi phiên bản CapCut.
+          ElevenLabs (<code>eleven_flash_v2_5</code> /{" "}
+          <code>eleven_multilingual_v2</code>) và Azure AI Speech lưu key mã hóa
+          DPAPI, hỗ trợ SRT tới 20.000 câu / 12 giờ. CapCut là dịch vụ không
+          chính thức; gói CapCut Draft vẫn mang tính thử nghiệm.
         </p>
       </div>
     </div>
@@ -790,7 +931,9 @@ function PublishPanel({ id }: PanelProps) {
       <div className="studio-media-column studio-publish-media">
         <div className="studio-publish-art">
           <div className="studio-publish-art-top">
-            <span className="studio-editorial-kicker">TỪ MỘT CÂU CHUYỆN</span>
+            <span className="studio-editorial-kicker">
+              SQLITE WAL · SSE LIVE
+            </span>
             <span className="studio-draft-badge">
               <span />
               Bản nháp mẫu
@@ -841,8 +984,8 @@ function PublishPanel({ id }: PanelProps) {
         </div>
         <div className="studio-media-foot">
           <span>
-            <ShieldCheck size={13} aria-hidden="true" /> Hồ sơ độc lập theo tài
-            khoản
+            <ShieldCheck size={13} aria-hidden="true" /> Assisted Upload &amp;
+            YouTube Data API v3
           </span>
           <span>Không đăng thật</span>
         </div>
@@ -857,7 +1000,8 @@ function PublishPanel({ id }: PanelProps) {
           <span>Đúng nơi bạn muốn.</span>
         </h3>
         <p className="studio-panel-intro">
-          Chọn nhiều hồ sơ, thử lịch đăng cục bộ. Bạn luôn là người quyết định.
+          Chọn nhiều hồ sơ độc lập, quản lý hàng đợi SQLite bền vững và lên lịch
+          cục bộ. Bạn luôn là người duyệt đăng.
         </p>
         <fieldset className="studio-fieldset">
           <legend className="studio-field-label">
@@ -935,8 +1079,8 @@ function PublishPanel({ id }: PanelProps) {
           )}
         </div>
         <p className="studio-truth-note" id={`${id}-schedule-note`}>
-          Chỉ là demo, không kết nối tài khoản. Lịch thật cần app, máy và mạng
-          hoạt động. Adapter/quyền đăng khác nhau; không bảo đảm upload live.
+          Chỉ là demo, không kết nối tài khoản. Lịch thật lưu trong SQLite và
+          chạy cục bộ khi app và máy đang mở; không bảo đảm upload live.
         </p>
       </div>
     </div>
@@ -986,7 +1130,7 @@ export function StudioShowcase() {
               <span className="studio-workbench-icon">
                 <Clapperboard size={15} aria-hidden="true" />
               </span>
-              Creator workbench
+              Creator workbench v{VERSION_SHORT}
               <span className="studio-project-name">/ song-nui.project</span>
             </span>
             <span className="studio-demo-badge">
@@ -1043,7 +1187,7 @@ export function StudioShowcase() {
             </LayoutGroup>
             <span className="studio-navigation-note">
               <span />
-              Giữ nguyên tiến trình khi đổi tab
+              Giữ nguyên tiến trình khi đổi tab · Hỗ trợ giao diện VI / EN
             </span>
           </div>
           {TABS.map((tab, index) => (

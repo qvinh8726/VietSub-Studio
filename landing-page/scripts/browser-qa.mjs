@@ -65,7 +65,7 @@ try {
       assert.equal(response.status(), 200);
       await page.evaluate(() => document.fonts.ready);
       await page.waitForFunction(() => Boolean(window.SakugaFX));
-      assert.match(await page.title(), /v2\.1\.0/);
+      assert.match(await page.title(), /v3\.0\.0/);
       const tabs = page.getByRole("tab");
       assert.equal(await tabs.count(), 3);
       const snapshots = [];
@@ -110,6 +110,16 @@ try {
       await burn.click();
       assert.equal(await editPanel.locator(".studio-burned-sub").count(), 0);
       await burn.click();
+      await editPanel
+        .getByRole("button", { name: "Azure Speech", exact: true })
+        .click();
+      assert.match(
+        await editPanel.locator(".studio-waveform-head").innerText(),
+        /Azure AI Speech/,
+      );
+      await editPanel
+        .getByRole("button", { name: "ElevenLabs", exact: true })
+        .click();
       const waveformBefore = await editPanel
         .locator(".studio-waveform")
         .innerHTML();
@@ -130,6 +140,13 @@ try {
       // Dragging and keyboard alternatives update the actual crop and translated sample.
       await tabs.nth(0).click();
       const vietsubPanel = visiblePanel();
+      await vietsubPanel
+        .getByRole("button", { name: /ASR · faster-whisper/ })
+        .click();
+      assert.equal(await vietsubPanel.locator(".studio-asr-overlay").count(), 1);
+      await vietsubPanel
+        .getByRole("button", { name: "VideOCR", exact: true })
+        .click();
       const crop = vietsubPanel.locator(".studio-crop");
       const cropBefore = await crop.getAttribute("style");
       await crop.focus();
@@ -228,7 +245,7 @@ try {
       );
       await quickVoice.click();
       await tabs.nth(0).click();
-      // All download surfaces share the exact v2.1.0 release target.
+      // All download surfaces share the exact v3.0.0 release target, and winget copy works.
       const releaseLinks = await page
         .locator('a[href*="/releases/tag/"]')
         .evaluateAll((links) => links.map((link) => link.getAttribute("href")));
@@ -237,9 +254,16 @@ try {
         releaseLinks.every(
           (link) =>
             link ===
-            "https://github.com/qvinh8726/VietSub-Studio/releases/tag/v2.1.0",
+            "https://github.com/qvinh8726/VietSub-Studio/releases/tag/v3.0.0",
         ),
       );
+      const wingetCode = await page.locator(".winget-code").innerText();
+      assert.match(wingetCode, /winget install qvinh8726\.VietSubStudio/);
+      const copyBtn = page.locator(".winget-copy-btn");
+      await copyBtn.click();
+      await copyBtn.filter({ hasText: "Đã sao chép" }).waitFor({
+        timeout: 2000,
+      });
       if (reduced) {
         const animationNames = await page
           .locator(".aurora,.mq-track,.liquid-beam")

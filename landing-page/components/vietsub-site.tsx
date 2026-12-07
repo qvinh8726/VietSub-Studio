@@ -9,32 +9,53 @@ import {
   GitBranch,
   Heart,
   ShieldCheck,
-  Sparkles,
 } from "lucide-react";
+import { Fragment } from "react";
+import { Atmosphere } from "./landing/atmosphere";
 import { BentoGrid } from "./landing/bento-grid";
 import {
   CHANGELOG_URL,
-  CHECKSUM_URL,
   FAQS,
+  HERO_PIPELINE_STEPS,
   PLATFORM_ITEMS,
   RELEASE_URL,
   REPO_URL,
   TECH_ITEMS,
   VERSION,
 } from "./landing/data";
+import { DownloadHub } from "./landing/download-hub";
 import { Marquee } from "./landing/marquee";
 import { MotionRoot } from "./landing/motion-root";
-import { Atmosphere } from "./landing/atmosphere";
 import { PipelineBeam } from "./landing/pipeline-beam";
 import { Reveal } from "./landing/reveal";
 import { SakugaCta, SakugaScript } from "./landing/sakuga";
 import { SiteHeader } from "./landing/site-header";
 import { StudioShowcase } from "./landing/studio-showcase";
 
+const SOFTWARE_JSON_LD = {
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  name: "VietSub Studio",
+  softwareVersion: VERSION,
+  operatingSystem: "Windows 10, Windows 11 (x64)",
+  applicationCategory: "MultimediaApplication",
+  license: "https://opensource.org/licenses/MIT",
+  url: REPO_URL,
+  downloadUrl: RELEASE_URL,
+  description:
+    "Công cụ desktop Windows mã nguồn mở tự động hóa trọn quy trình làm phụ đề và lồng tiếng video: tải Douyin/MP4, OCR hoặc ASR cục bộ faster-whisper, dịch AI song song, trình sửa SRT ảo hóa, lồng tiếng ElevenLabs & Azure AI Speech bảo mật DPAPI và render FFmpeg NVENC.",
+  offers: {
+    "@type": "Offer",
+    price: "0",
+    priceCurrency: "USD",
+  },
+};
+
 function DownloadNote() {
   return (
     <p className="download-note">
-      Windows 10/11 x64 <span>·</span> Portable <span>·</span> Mã nguồn mở MIT
+      Windows 10/11 x64 <span>·</span> Installer (.exe) <span>·</span> Portable
+      (.zip) <span>·</span> winget <span>·</span> Mã nguồn mở MIT
     </p>
   );
 }
@@ -43,6 +64,10 @@ export default function VietSubSite() {
   return (
     <MotionRoot>
       <SakugaScript />
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(SOFTWARE_JSON_LD) }}
+      />
       <a href="#main" className="skip-link">
         Tới nội dung chính
       </a>
@@ -59,25 +84,31 @@ export default function VietSubSite() {
                 rel="noreferrer"
               >
                 <span className="release-tag">MỚI · v{VERSION}</span>
-                <span>Neutral Studio Dark · Auto Pipeline · Ed25519</span>
+                <span>
+                  ASR faster-whisper · ElevenLabs &amp; Azure TTS · Kiến trúc v3
+                </span>
                 <ArrowUpRight size={14} aria-hidden="true" />
               </a>
               <h1 id="hero-title">
-                Một ý tưởng.
+                Phụ đề &amp; lồng tiếng video.
                 <br />
-                <span className="hero-emphasis">Muôn cách tỏa sáng.</span>
+                <span className="hero-emphasis">Tự động trọn quy trình.</span>
               </h1>
-              <p className="hero-workflow">
-                <span>VietSub</span>
-                <ArrowRight size={12} aria-hidden="true" />
-                <span>Auto Edit</span>
-                <ArrowRight size={12} aria-hidden="true" />
-                <span>Đăng đa nền tảng</span>
+              <p className="hero-workflow" aria-label="Quy trình xử lý tự động">
+                {HERO_PIPELINE_STEPS.map((step, index) => (
+                  <Fragment key={step}>
+                    <span>{step}</span>
+                    {index < HERO_PIPELINE_STEPS.length - 1 && (
+                      <ArrowRight size={12} aria-hidden="true" />
+                    )}
+                  </Fragment>
+                ))}
               </p>
               <p className="hero-sub">
-                Từ thước phim bạn yêu đến câu chuyện mang dấu ấn riêng.
-                <br className="desktop-break" /> Liền mạch trong một Creator
-                Workbench. Dành riêng cho bạn.
+                Công cụ desktop Windows mã nguồn mở tự động hóa trọn quy trình
+                làm phụ đề &amp; lồng tiếng video — từ Douyin/MP4, bóc băng OCR
+                hoặc ASR cục bộ, dịch AI song song đến trình sửa SRT ảo hóa,
+                lồng tiếng TTS chính thức và render FFmpeg.
               </p>
               <div className="hero-actions">
                 <SakugaCta
@@ -87,8 +118,9 @@ export default function VietSubSite() {
                   <Download size={18} aria-hidden="true" /> Tải miễn phí v
                   {VERSION} <ArrowUpRight size={17} aria-hidden="true" />
                 </SakugaCta>
-                <a href="#demo" className="btn-ghost btn-lg">
-                  Khám phá Studio <ArrowDown size={16} aria-hidden="true" />
+                <a href="#download" className="btn-ghost btn-lg">
+                  Installer, Portable &amp; winget{" "}
+                  <ArrowDown size={16} aria-hidden="true" />
                 </a>
               </div>
               <DownloadNote />
@@ -97,18 +129,19 @@ export default function VietSubSite() {
           <div className="wrap hero-studio" id="demo">
             <div className="showcase-label-row">
               <span className="eyebrow">
-                <span className="live-dot" /> MỘT STUDIO. BA KHẢ NĂNG.
+                <span className="live-dot" /> MỘT STUDIO. TRỌN QUY TRÌNH V3.0.
               </span>
               <span className="studio-invite">
-                Chạm để khám phá <ArrowDown size={13} aria-hidden="true" />
+                Thử tương tác ASR, OCR, TTS &amp; Publish{" "}
+                <ArrowDown size={13} aria-hidden="true" />
               </span>
             </div>
             <StudioShowcase />
           </div>
           <div className="wrap hero-footnote">
-            <span>Tập trung vào câu chuyện.</span>
+            <span>Tập trung vào nội dung và giọng kể.</span>
             <span>
-              Để Studio nối những phần còn lại.{" "}
+              Để VietSub Studio v{VERSION} tự động hóa phần còn lại.{" "}
               <span className="tiny-star" aria-hidden="true">
                 ✦
               </span>
@@ -124,24 +157,26 @@ export default function VietSubSite() {
           <div className="wrap">
             <Reveal className="section-head centered">
               <p className="kicker">
-                <span /> TỪ CẢM HỨNG ĐẾN LÊN SÓNG
+                <span /> TỪ NGUỒN VIDEO ĐẾN BẢN DỰNG HOÀN CHỈNH
               </p>
               <h2 id="pipeline-title">
-                Giữ mạch sáng tạo.
+                Một quy trình liền mạch.
                 <br />
-                <span className="serif-note">Bớt những bước rời rạc.</span>
+                <span className="serif-note">Không còn bước rời rạc.</span>
               </h2>
               <p className="section-body">
-                Dán link, trao cho video một giọng kể mới, rồi đưa câu chuyện
-                đến nhiều nơi hơn. Không phải bắt đầu lại ở mỗi bước.
+                Nối gọn từ tải nguồn, bóc băng bằng OCR hoặc ASR cục bộ, dịch AI
+                song song, biên tập SRT ảo hóa, lồng tiếng chính thức đến render
+                FFmpeg và xuất bản.
               </p>
             </Reveal>
             <PipelineBeam />
             <Reveal className="workflow-caption">
               <ShieldCheck size={15} aria-hidden="true" />
               <p>
-                Mỗi chặng giữ trạng thái riêng trong project. Bạn luôn là người
-                duyệt nội dung và lựa chọn khi nào xuất bản.
+                Hàng đợi lưu bền trong SQLite WAL và đẩy tiến độ trực tiếp qua
+                SSE. Bạn luôn làm chủ tệp trên máy và duyệt nội dung trước khi
+                xuất bản.
               </p>
             </Reveal>
           </div>
@@ -156,17 +191,18 @@ export default function VietSubSite() {
             <Reveal className="section-head split-head">
               <div>
                 <p className="kicker">
-                  <span /> ĐƯỢC CHĂM CHÚT, TỪNG CHI TIẾT
+                  <span /> NÂNG CẤP TOÀN DIỆN CHO v{VERSION}
                 </p>
                 <h2 id="features-title">
-                  Mượt ở trải nghiệm.
+                  Mạnh ở kiến trúc lõi.
                   <br />
-                  <span className="serif-note">Mạnh ở bên trong.</span>
+                  <span className="serif-note">Sẵn sàng để mở rộng.</span>
                 </h2>
               </div>
               <p className="section-body">
-                Những nâng cấp của v{VERSION} để công việc nhẹ đi — và khoảng
-                trống cho sáng tạo rộng hơn.
+                ASR cục bộ, TTS chính thức bảo mật DPAPI, trình sửa SRT ảo hóa,
+                SQLite + SSE, giao diện song ngữ VI/EN cùng hệ sinh thái mở rộng
+                MCP &amp; Plugin SDK.
               </p>
             </Reveal>
             <BentoGrid />
@@ -176,22 +212,22 @@ export default function VietSubSite() {
         <section className="platform-section" aria-labelledby="platform-title">
           <div className="wrap">
             <Reveal className="platform-head">
-              <p className="kicker">MỘT CÂU CHUYỆN, NHIỀU ĐIỂM CHẠM</p>
+              <p className="kicker">NGUỒN VIDEO, CÔNG NGHỆ &amp; ĐIỂM ĐẾN</p>
               <h2 id="platform-title">
-                Được tìm thấy.{" "}
-                <span className="serif-note">Ở nhiều nơi hơn.</span>
+                Linh hoạt đầu vào.{" "}
+                <span className="serif-note">Chủ động đầu ra.</span>
               </h2>
               <p>
-                Nguồn video quen thuộc, điểm đến đa dạng. Profile riêng cho từng
-                tài khoản.
+                Hỗ trợ link nền tảng quen thuộc lẫn tệp MP4/MKV cục bộ, cùng hệ
+                công nghệ v3.0 tối ưu cho Windows.
               </p>
             </Reveal>
           </div>
           <Marquee platforms={PLATFORM_ITEMS} tech={TECH_ITEMS} />
           <p className="platform-note wrap">
-            Nguồn tải và kênh đăng có phạm vi khác nhau. Khả năng đăng, quyền
-            riêng tư và xác minh phụ thuộc từng nền tảng; Facebook dùng Page /
-            Meta Business Suite.
+            Nguồn tải và kênh xuất bản có phạm vi khác nhau. Khả năng đăng,
+            quyền riêng tư và xác minh phụ thuộc từng nền tảng; Facebook dùng
+            Page / Meta Business Suite.
           </p>
         </section>
 
@@ -203,15 +239,16 @@ export default function VietSubSite() {
           <div className="wrap faq-layout">
             <Reveal className="faq-intro">
               <p className="kicker">
-                <span /> TRƯỚC KHI BẤM BẮT ĐẦU
+                <span /> TRƯỚC KHI CÀI ĐẶT
               </p>
               <h2 id="faq-title">
-                Một vài điều <br />
-                <span className="serif-note">bạn muốn biết.</span>
+                Những câu hỏi <br />
+                <span className="serif-note">thường gặp về v3.0.</span>
               </h2>
               <p className="section-body">
-                Công cụ tốt bắt đầu từ lời giới thiệu rõ ràng. Đây là những gì
-                Studio làm được — và những gì vẫn cần bạn.
+                Công cụ mã nguồn mở minh bạch bắt đầu từ mô tả đúng sự thật. Đây
+                là cách VietSub Studio v{VERSION} vận hành trên máy Windows của
+                bạn.
               </p>
               <a
                 href={`${REPO_URL}#readme`}
@@ -219,16 +256,16 @@ export default function VietSubSite() {
                 rel="noreferrer"
                 className="text-link"
               >
-                Đọc hướng dẫn trên GitHub{" "}
+                Đọc tài liệu trên GitHub{" "}
                 <ArrowUpRight size={15} aria-hidden="true" />
               </a>
               <div className="requirements-note">
                 <ShieldCheck size={19} aria-hidden="true" />
                 <p>
-                  <strong>Video xử lý trên máy bạn.</strong>
+                  <strong>Video &amp; khóa bí mật ở lại trên máy bạn.</strong>
                   <br />
-                  Văn bản gửi đến AI bạn chọn; TTS gọi dịch vụ giọng nói. Video
-                  chỉ được tải lên kênh khi bạn yêu cầu đăng.
+                  ASR, OCR và render FFmpeg chạy cục bộ; API key mã hóa bằng
+                  Windows DPAPI. Video chỉ tải lên kênh khi bạn xác nhận đăng.
                 </p>
               </div>
             </Reveal>
@@ -248,43 +285,7 @@ export default function VietSubSite() {
 
         <section className="final" id="download" aria-labelledby="final-title">
           <div className="wrap">
-            <Reveal className="final-card">
-              <div className="final-orbit orbit-one" aria-hidden="true" />
-              <div className="final-orbit orbit-two" aria-hidden="true" />
-              <div className="final-symbol" aria-hidden="true">
-                <Clapperboard size={28} strokeWidth={1.4} />
-                <Sparkles size={17} />
-              </div>
-              <p className="kicker">VIETSUB STUDIO · v{VERSION}</p>
-              <h2 id="final-title">
-                Câu chuyện tiếp theo.
-                <br />
-                <span>Hãy để nó là của bạn.</span>
-              </h2>
-              <p className="section-body">
-                Một đường link. Một chút cảm hứng.
-                <br />
-                Và cả một Studio để bạn bắt đầu.
-              </p>
-              <div className="final-actions">
-                <SakugaCta href={RELEASE_URL}>
-                  <Download size={18} aria-hidden="true" /> Tải VietSub Studio v
-                  {VERSION} <ArrowUpRight size={17} aria-hidden="true" />
-                </SakugaCta>
-                <DownloadNote />
-              </div>
-              <p className="final-install">
-                Tải ZIP từ GitHub Releases → giải nén → mở app.
-                <br />
-                <a href={CHECKSUM_URL} target="_blank" rel="noreferrer">
-                  Kiểm tra SHA256 &amp; Ed25519{" "}
-                  <ArrowUpRight size={11} aria-hidden="true" />
-                </a>
-                <span>
-                  VideOCR, FFmpeg và trình duyệt cài riêng theo nhu cầu.
-                </span>
-              </p>
-            </Reveal>
+            <DownloadHub />
           </div>
         </section>
       </main>
@@ -304,11 +305,15 @@ export default function VietSubSite() {
                   VietSub<span className="brand-light"> Studio</span>
                 </span>
               </a>
-              <p>Không gian cho những câu chuyện mới.</p>
+              <p>
+                Công cụ desktop Windows mã nguồn mở cho phụ đề &amp; lồng tiếng
+                video.
+              </p>
             </div>
             <nav aria-label="Liên kết cuối trang">
-              <a href="#demo">
-                Khám phá Studio <ArrowRight size={14} aria-hidden="true" />
+              <a href="#download">
+                Tải xuống v{VERSION}{" "}
+                <ArrowRight size={14} aria-hidden="true" />
               </a>
               <a href={REPO_URL} target="_blank" rel="noreferrer">
                 <GitBranch size={14} aria-hidden="true" /> Mã nguồn GitHub
