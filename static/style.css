@@ -448,7 +448,7 @@ html[data-i18n-pending="true"] body { visibility: hidden; animation: i18n-reveal
 .queue-item.success { border-color: rgba(52, 199, 133, 0.28); }
 .queue-item.error { border-color: rgba(229, 91, 91, 0.36); background: var(--err-surface); }
 .queue-item-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 6px; min-width: 0; }
-.queue-item-top > div { min-width: 0; flex: 1; }
+.queue-item-top > div, .queue-item-info { min-width: 0; flex: 1; }
 .queue-index { color: var(--text-3); font: var(--text-xs)/1.4 var(--mono); font-variant-numeric: tabular-nums; }
 .queue-name { overflow: hidden; margin-top: 1px; font-size: var(--text-sm); font-weight: 500; color: var(--text-1); text-overflow: ellipsis; white-space: nowrap; }
 .queue-id { margin-top: 2px; overflow: hidden; color: var(--text-3); font: var(--text-xs)/1.4 var(--mono); text-overflow: ellipsis; white-space: nowrap; }

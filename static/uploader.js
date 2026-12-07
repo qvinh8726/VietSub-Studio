@@ -31,7 +31,7 @@
     const phaseLabels = Object.freeze({
         waiting: t('uploader.cho_toi_luot'), snapshot: t('uploader.chup_ban_sao_video'), prepare: t('uploader.chuan_bi'), committing: t('uploader.dang_gui_len_nen_tang'),
         confirming: t('uploader.dang_xac_nhan_ket_qua'), verify: t('uploader.dang_xac_minh'), awaiting_user_submit: t('uploader.cho_ban_bam_dang'),
-        done: 'Xong', cancelled: t('uploader.da_huy'), interrupted: t('uploader.bi_gian_doan'), error: t('uploader.loi'),
+        done: t('uploader.xong'), cancelled: t('uploader.da_huy'), interrupted: t('uploader.bi_gian_doan'), error: t('uploader.loi'),
     });
     const scheduleFormat = new Intl.DateTimeFormat('vi-VN', {timeZone: 'Asia/Saigon', hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit', year: 'numeric'});
     // scheduled_at is epoch seconds from the queue; an ISO string is accepted for older payloads.
@@ -486,7 +486,7 @@
         idInput.type = 'text'; idInput.autocomplete = 'off'; idInput.placeholder = 'Client ID (xxx.apps.googleusercontent.com)';
         idInput.value = draft.client_id; idInput.disabled = locked;
         idInput.dataset.uploaderFocus = `yt-cid-${profile.id}`;
-        idInput.setAttribute('aria-label', `YouTube OAuth Client ID cho ${profile.name}`);
+        idInput.setAttribute('aria-label', t('uploader.youtube_oauth_client_id_cho_name', {name: profile.name}));
         idInput.addEventListener('input', () => { draft.client_id = idInput.value; });
         details.appendChild(idInput);
 
@@ -494,7 +494,7 @@
         secretInput.type = 'password'; secretInput.autocomplete = 'off'; secretInput.placeholder = t('uploader.client_secret_luu_ma_hoa');
         secretInput.value = draft.client_secret; secretInput.disabled = locked;
         secretInput.dataset.uploaderFocus = `yt-csec-${profile.id}`;
-        secretInput.setAttribute('aria-label', `YouTube OAuth Client Secret cho ${profile.name}`);
+        secretInput.setAttribute('aria-label', t('uploader.youtube_oauth_client_secret_cho_name', {name: profile.name}));
         secretInput.addEventListener('input', () => { draft.client_secret = secretInput.value; });
         details.appendChild(secretInput);
 
@@ -796,7 +796,7 @@
             records.set('media:' + data.id, record);
             if (navigation !== revision) { $('uploader-media-status').textContent = t('uploader.mp4_da_vao_app_nhung'); return; }
             current = record; navigation++; $('uploader-confirm-public').checked = false;
-            for (const [field, value] of Object.entries({ 'project-name': data.name, 'project-id': data.id, source: t('uploader.mp4_tai_vao_app_cuc'), 'video-path': data.name, srt: t('uploader.mp4_rieng_khong_co_srt_3'), crop: t('uploader.khong_ap_dung'), resolution: 'Xem video preview', manifest: t('uploader.media_cuc_bo_rieng_khong'), stages: t('uploader.chua_dang') })) $(`uploader-${field}`).textContent = value;
+            for (const [field, value] of Object.entries({ 'project-name': data.name, 'project-id': data.id, source: t('uploader.mp4_tai_vao_app_cuc'), 'video-path': data.name, srt: t('uploader.mp4_rieng_khong_co_srt_3'), crop: t('uploader.khong_ap_dung'), resolution: t('uploader.xem_video_preview'), manifest: t('uploader.media_cuc_bo_rieng_khong'), stages: t('uploader.chua_dang') })) $(`uploader-${field}`).textContent = value;
             paintCurrent(); $('uploader-media-status').textContent = t('uploader.da_nhan_name_chua_dang', {name: data.name}); notify(t('uploader.da_nhan_mp4_cuc_bo'));
         } catch (error) { if (sequence === mediaSequence) $('uploader-media-status').textContent = error.message; }
         finally { if (sequence === mediaSequence) { mediaBusy = false; input.value = ''; refreshControls(); } }

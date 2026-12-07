@@ -1016,12 +1016,14 @@ test('H-13: srtInvalidCount resets on renderSrtList, blocks ensureSrtSaved, and 
     await h.elements['editor-render-btn'].emit('click').done;
     assert.equal(jobPosts.length, 0, 'Render must not proceed while an SRT timestamp is invalid');
 
-    // Re-rendering SRT list via search resets srtInvalidCount cleanly instead of deadlocking Save button.
+    // Re-rendering SRT list via debounced search resets srtInvalidCount cleanly instead of deadlocking Save button.
     h.elements['editor-srt-search'].value = 'Câu';
     await h.elements['editor-srt-search'].emit('input').done;
+    await h.runTimer(140);
     assert.equal(h.editor.state().srtInvalidCount, 0);
     h.elements['editor-srt-search'].value = '';
     await h.elements['editor-srt-search'].emit('input').done;
+    await h.runTimer(140);
 
     // Make SRT dirty on job-a, click Render, verify busy locks immediately and switching to job-b still renders job-a!
     const ta = h.elements['editor-srt-list'].children[0].querySelector('[data-srt-field="text"]');
@@ -1145,6 +1147,7 @@ test('H-15 & M-15 & L-01: px live subtitle padding, scrollTop without scrollInto
     // M-15: insertSrtCue clears active search filter and focuses textarea via querySelector.
     h.elements['editor-srt-search'].value = 'không khớp';
     await h.elements['editor-srt-search'].emit('input').done;
+    await h.runTimer(140);
     assert.equal(list.children.length, 0);
     await h.elements['editor-srt-add-btn'].emit('click').done;
     assert.equal(h.elements['editor-srt-search'].value, '');
@@ -1346,9 +1349,13 @@ test('a 2,400-cue SRT renders only the rows near the viewport, follows scrolling
     assert.equal(h.editor.state().srtCount, 2401);
     assert.equal(h.document.activeElement?.dataset?.cueIndex, '101');
 
-    // Searching filters before windowing; a rebuild drops invalid times, as it always has.
+    // Searching debounces rapid keystrokes before windowing; a rebuild drops invalid times, as it always has.
+    h.elements['editor-srt-search'].value = 'Câu số 19';
+    await h.elements['editor-srt-search'].emit('input').done;
     h.elements['editor-srt-search'].value = 'Câu số 1999';
     await h.elements['editor-srt-search'].emit('input').done;
+    assert.equal([...h.timers.values()].filter(timer => timer.delay === 140).length, 1, 'rapid search keystrokes coalesce into one debounced timer');
+    await h.runTimer(140);
     assert.deepEqual(shown(), [1999]);
     assert.equal(h.editor.state().srtInvalidCount, 0);
 });
@@ -1379,10 +1386,12 @@ test('Auto Edit wires capabilities.tts_providers for ElevenLabs/Azure and direct
     h.change('editor-tts-voice-id', 'CUSTOMVOICE12345', 'input');
     assert.equal(h.editor.state().options.tts_voice, 'CUSTOMVOICE12345');
 
-    // Once Settings reports updated audio settings, capabilities refresh enables ElevenLabs TTS.
+    // Once Settings reports updated audio settings, capabilities refresh enables ElevenLabs TTS and updates #editor-voices-status.
+    assert.match(h.elements['editor-voices-status'].textContent, /Chưa cấu hình API key ElevenLabs/);
     currentCaps = providerCaps(true);
     h.document.emit('vietsub:audio-settings-updated'); await settle();
     assert.equal(h.elements['editor-tts-generate-btn'].disabled, false);
+    assert.match(h.elements['editor-voices-status'].textContent, /ElevenLabs đã có API key/);
 
     // Switching to configured Azure AI Speech hides ElevenLabs voice_id field and prefills Azure voice.
     h.change('editor-tts-provider', 'azure_speech', 'change');

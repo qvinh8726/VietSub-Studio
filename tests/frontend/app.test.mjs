@@ -1162,6 +1162,7 @@ test('switching language loads the page again with ?lang=, and only that page sa
 
 test('audio settings wire /api/audio/settings, /api/asr/status and capabilities tts_providers without exposing saved keys', async () => {
     const posts = [];
+    let healthCalls = 0;
     const view = {
         asr: {
             subtitle_source: 'ocr', asr_model: 'small', asr_language: '', asr_device: 'auto',
@@ -1197,6 +1198,10 @@ test('audio settings wire /api/audio/settings, /api/asr/status and capabilities 
                 {name: 'elevenlabs', label: 'ElevenLabs', official: true, requires_key: true, configured: view.tts.elevenlabs.api_key_set},
                 {name: 'azure_speech', label: 'Azure AI Speech', official: true, requires_key: true, configured: view.tts.azure_speech.api_key_set},
             ]});
+        }
+        if (url === '/api/health') {
+            healthCalls += 1;
+            return jsonResponse({ready_local: true, ready_douyin: true, ready_sources: {local: true}, checks: {}});
         }
         if (url === '/api/asr/status') {
             return jsonResponse({available: true, installed: true, reason: 'faster-whisper ready', install_command: 'python -m pip install faster-whisper', settings: view.asr});
@@ -1239,9 +1244,14 @@ test('audio settings wire /api/audio/settings, /api/asr/status and capabilities 
     assert.deepEqual(posts.at(-1), {elevenlabs_api_key: null});
     assert.equal(app.elements['elevenlabs-key-status'].textContent, 'Chưa cấu hình');
 
-    // Subtitle source update and /api/asr/status check.
+    // Subtitle source update refreshes /api/health, while unrelated audio settings do not.
+    const healthBefore = healthCalls;
+    await app.run("saveAudioSettings({asr_model: 'medium'})");
+    assert.equal(healthCalls, healthBefore);
     await app.run("saveAudioSettings({subtitle_source: 'asr'})");
     assert.equal(app.elements['setting-subtitle-source'].value, 'asr');
+    await flush();
+    assert.equal(healthCalls, healthBefore + 1);
     await app.run('loadAsrStatus()');
     assert.equal(app.elements['setting-asr-status-pill'].textContent, 'Sẵn sàng');
     assert.equal(app.elements['setting-asr-status-detail'].textContent, 'faster-whisper ready');
@@ -1291,4 +1301,96 @@ test('beta update channel setting persists and shows beta labels in update banne
     await app.run('checkForUpdate(true)');
     assert.equal(app.elements['update-banner'].hidden, true);
     assert.equal(app.elements['check-update-help'].textContent, 'Bạn đang dùng bản mới nhất trên kênh Beta (v3.0.0-beta.1).');
+});
+
+test('disabling Beta channel while check_updates_on_start is off hides a stale Beta banner without hiding a stable banner', async () => {
+    let updateResponse = {
+        current_version: '2.1.0', latest_version: '3.0.0-beta.1', update_available: true,
+        is_prerelease: true, channel: 'beta', automatic_update_supported: false,
+    };
+    const app = loadApp({fetch: async (url, options = {}) => {
+        if (url === '/api/settings') {
+            return jsonResponse(options?.method === 'POST' ? JSON.parse(options.body) : {check_updates_on_start: false, update_include_prereleases: true});
+        }
+        if (String(url).startsWith('/api/update')) return jsonResponse(updateResponse);
+        if (url === '/api/health') return jsonResponse({ready_local: true, ready_douyin: true, checks: {}});
+        if (url.startsWith('/api/events')) return new Promise(() => {});
+        return jsonResponse({jobs: [], revision: 1});
+    }});
+    await app.window.emit('load');
+    app.elements['setting-check-updates'].checked = false;
+    app.elements['setting-update-prereleases'].checked = true;
+
+    await app.run('checkForUpdate(true)');
+    assert.equal(app.elements['update-banner'].hidden, false);
+    assert.equal(app.elements['update-banner-label'].textContent, 'Bản cập nhật Beta');
+
+    app.elements['setting-update-prereleases'].checked = false;
+    await app.elements['setting-update-prereleases'].dispatch('change');
+    assert.equal(app.elements['update-banner'].hidden, true);
+    assert.equal(app.elements['check-update-help'].textContent, '');
+
+    // A genuine stable update banner is preserved when Beta is turned off with auto-check disabled.
+    updateResponse = {
+        current_version: '2.1.0', latest_version: '3.1.0', update_available: true,
+        is_prerelease: false, channel: 'stable', automatic_update_supported: false,
+    };
+    app.elements['setting-update-prereleases'].checked = true;
+    await app.run('checkForUpdate(true)');
+    assert.equal(app.elements['update-banner'].hidden, false);
+    app.elements['setting-update-prereleases'].checked = false;
+    await app.elements['setting-update-prereleases'].dispatch('change');
+    assert.equal(app.elements['update-banner'].hidden, false);
+});
+
+test('SSE stream uses AbortController and closes cleanly on pagehide without scheduling reconnect', async () => {
+    let capturedSignal = null, aborted = false, streamFetches = 0;
+    const app = loadApp({fetch: (url, options = {}) => {
+        if (String(url).startsWith('/api/events')) {
+            streamFetches += 1;
+            capturedSignal = options.signal;
+            return new Promise((_resolve, reject) => {
+                options.signal.addEventListener('abort', () => {
+                    aborted = true;
+                    const err = new Error('aborted');
+                    err.name = 'AbortError';
+                    reject(err);
+                });
+            });
+        }
+        return Promise.resolve(jsonResponse({}));
+    }});
+    app.run('startEventStream()');
+    await flush();
+    assert.equal(streamFetches, 1);
+    assert.ok(capturedSignal && capturedSignal.aborted === false);
+    await app.window.emit('pagehide');
+    await flush();
+    assert.equal(aborted, true);
+    assert.equal(capturedSignal.aborted, true);
+    assert.equal(app.run('eventStreamRetryTimer'), null);
+});
+
+test('queue item info uses CSS class and English catalog covers pager, pipeline done, and JS runtime label', async () => {
+    const app = loadApp({language: 'en', fetch: async url => {
+        if (url === '/api/health') {
+            return jsonResponse({ready_local: true, ready_douyin: true, checks: {js_runtime: {ok: true, required: false, detail: 'node'}}});
+        }
+        return jsonResponse({});
+    }});
+    app.run(`
+        queueTotal = 120; queueMatched = 120; queuePage = 0;
+        queueJobs = [{id: 'j1', status: 'success', step: 'done', ocr_lang: 'ch', result: {}, pipeline: {enabled: true, auto_edit: 'success', auto_publish: 'disabled'}}];
+        renderQueue();
+    `);
+    const row = app.elements['queue-list'].children[0];
+    const info = row.children[0].children[1];
+    assert.equal(info.className, 'queue-item-info');
+    assert.equal(info.style.minWidth, undefined);
+    assert.equal(app.elements['queue-page-label'].textContent, 'Page 1/3 · 120 jobs');
+    const pipe = row.children.find(child => child.className === 'queue-pipeline-badge');
+    assert.equal(pipe.textContent, 'Auto Edit: done');
+
+    await app.run('loadHealth()');
+    assert.equal(app.elements['diagnostics-list'].children[0].children[0].textContent, 'JavaScript for YouTube: OK');
 });

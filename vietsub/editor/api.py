@@ -102,12 +102,19 @@ class EditorAPI:
         key = tts_settings.credential(config, provider, self.ctx.unprotect_secret)
         if not key:
             raise ValueError(f"Chưa nhập API key {spec.label} trong Thiết lập.")
+        if provider == "azure_speech" and not tts_settings.azure_region(config):
+            raise ValueError(f"Chưa nhập region {spec.label} trong Thiết lập.")
         return {**config, CREDENTIALS: {provider: key}}
 
     def _tts_providers(self, config):
         from vietsub.services.tts import settings as tts_settings
         saved = tts_settings.saved_keys(config)
-        return [{**describe(spec), "configured": not requires_key(spec) or spec.id in saved,
+        azure_region = tts_settings.azure_region(config)
+        return [{**describe(spec),
+                 "configured": (
+                     not requires_key(spec)
+                     or (spec.id in saved and (spec.id != "azure_speech" or bool(azure_region)))
+                 ),
                  "default_voice": tts_settings.default_voice(config, spec.id)}
                 for spec in TTS_PROVIDERS.specs("tts")]
 

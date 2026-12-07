@@ -40,7 +40,7 @@
         return clamp((Math.round(time * fps) + direction) / fps, 0, Math.max(0, duration - 1 / fps));
     }
     let initialized = false, adapter = {}, layout = null, layoutDirty = false, hasStoredLayout = false;
-    let saveChain = Promise.resolve(), saveSequence = 0, fitRaf = 0, resizeObserver = null;
+    let saveChain = Promise.resolve(), saveSequence = 0, saveScheduled = false, pendingLayout = null, fitRaf = 0, resizeObserver = null;
     let sourceMode = 'link', consoleTab = 'log', preview = null, mediaFailed = false;
     let drawerOpen = false, drawerTimer = 0, drawerAnimation = null, restoreFocus = null;
     let splitDrag = null, motionSaved = true, motionSaving = false, lastResult = '';
@@ -86,16 +86,36 @@
         }
         scheduleFit();
     }
+    async function flushSavedLayout() {
+        try {
+            while (pendingLayout) {
+                const saved = pendingLayout, sequence = saveSequence;
+                pendingLayout = null;
+                try {
+                    await adapter.request('/api/settings', {
+                        method: 'POST', body: JSON.stringify({workbench_layout: saved}),
+                    });
+                } catch (error) {
+                    if (sequence === saveSequence) adapter.notify(t('workbench.bo_cuc_da_luu_tren', {message: error.message}), 'error');
+                }
+            }
+        } finally {
+            saveScheduled = false;
+            if (pendingLayout) scheduleLayoutSave();
+        }
+    }
+    function scheduleLayoutSave() {
+        if (saveScheduled) return saveChain;
+        saveScheduled = true;
+        // Serialize and coalesce rapid preference writes so only the latest layout is posted.
+        saveChain = saveChain.then(flushSavedLayout);
+        return saveChain;
+    }
     function saveLayout() {
         layoutDirty = true; localSave();
-        const saved = {...layout}, sequence = ++saveSequence;
-        // Serialize preference writes so a slow earlier request cannot overwrite the last drag.
-        saveChain = saveChain.then(() => adapter.request('/api/settings', {
-            method: 'POST', body: JSON.stringify({workbench_layout: saved}),
-        })).catch(error => {
-            if (sequence === saveSequence) adapter.notify(t('workbench.bo_cuc_da_luu_tren', {message: error.message}), 'error');
-        });
-        return saveChain;
+        pendingLayout = {...layout};
+        ++saveSequence;
+        return scheduleLayoutSave();
     }
     function setCollapsed(value, persist = true) {
         if (value && $('console-body').contains(document.activeElement)) $('console-toggle-btn').focus();
@@ -328,7 +348,8 @@
         if (!splitDrag) return;
         const drag = splitDrag; splitDrag = null;
         if (drag.el.hasPointerCapture?.(drag.pointerId)) drag.el.releasePointerCapture(drag.pointerId);
-        document.documentElement.classList.remove('is-resizing'); saveLayout();
+        document.documentElement.classList.remove('is-resizing');
+        if (drag.moved === true) saveLayout();
     }
     function bindSplitter(id, axis) {
         const el = $(id);
@@ -336,12 +357,14 @@
             if (event.button !== 0) return;
             event.preventDefault(); adapter.endCropDrag();
             const {width, height} = dimensions(), px = layoutPixels(layout, width, height);
-            splitDrag = {el, pointerId: event.pointerId, axis, x: event.clientX, y: event.clientY, width, height, px};
+            splitDrag = {el, pointerId: event.pointerId, axis, x: event.clientX, y: event.clientY, width, height, px, moved: false};
             el.setPointerCapture(event.pointerId); el.focus(); document.documentElement.classList.add('is-resizing');
         });
         el.addEventListener('pointermove', event => {
             const d = splitDrag;
             if (!d || d.el !== el || d.pointerId !== event.pointerId) return;
+            if (event.clientX === d.x && event.clientY === d.y && !d.moved) return;
+            d.moved = true;
             if (axis === 'x') layout.sidebar_ratio = clamp(d.px.sidebar + event.clientX - d.x, d.px.minSidebar, d.px.maxSidebar) / d.width;
             else {
                 layout.console_collapsed = false;

@@ -34,6 +34,8 @@
         // Live updates arrive over /api/events; polling is only the fallback while that stream is down.
         let eventStreamActive = false;
         let eventStreamRetryTimer = null;
+        let eventStreamController = null;
+        let pageUnloading = false;
         let liveProgress = {jobId: '', percent: null, etaSeconds: null};
         let queueLoadInFlight = false;
         let lastQueueSignature = '';
@@ -60,6 +62,7 @@
         const handoffLabels = {editor: t('app.chuyen_sang_auto_edit'), uploader: t('app.day_sang_dang_da_nen')};
         let toastTimer = null;
         let automaticUpdateSupported = false;
+        let updateBannerIsPrerelease = false;
         let pollFailureCount = 0;
         let translationProviderPresets = {};
         let translationApiKeySet = false;
@@ -171,12 +174,14 @@
                 if (help) help.textContent = '';
                 if (data.check_disabled || data.check_failed) {
                     // Not "latest": the app does not know, so it only states its own version.
+                    updateBannerIsPrerelease = false;
                     pill.className = 'status-pill';
                     pill.querySelector('span').textContent = `v${data.current_version}`;
                     pill.title = data.check_disabled ? t('app.da_tat_tu_kiem_tra') : t('app.chua_kiem_tra_duoc_ban');
                     if (help && force) help.textContent = t('app.chua_kiem_tra_duoc_khong');
                 } else if (data.update_available) {
                     automaticUpdateSupported = Boolean(data.automatic_update_supported);
+                    updateBannerIsPrerelease = Boolean(data.is_prerelease);
                     pill.className = 'status-pill update';
                     pill.querySelector('span').textContent = t('app.co_v_latest_version', {latest_version: data.latest_version});
                     const bannerLabel = byId('update-banner-label');
@@ -196,6 +201,7 @@
                             : t('app.co_ban_moi_v_latest', {latest_version: data.latest_version});
                     }
                 } else {
+                    updateBannerIsPrerelease = false;
                     pill.className = 'status-pill ready';
                     pill.querySelector('span').textContent = t('app.v_current_version_moi_nhat', {current_version: data.current_version});
                     pill.title = '';
@@ -210,6 +216,21 @@
                 pill.querySelector('span').textContent = `v${appVersion}`;
                 if (help && force) help.textContent = t('app.chua_kiem_tra_duoc_ban_2');
             }
+        }
+
+        function hideStaleBetaBanner() {
+            if (!updateBannerIsPrerelease) return;
+            updateBannerIsPrerelease = false;
+            byId('update-banner').hidden = true;
+            const pill = byId('version-pill');
+            if (pill) {
+                pill.className = 'status-pill';
+                const label = pill.querySelector('span');
+                if (label) label.textContent = `v${appVersion}`;
+                pill.title = t('app.da_tat_tu_kiem_tra');
+            }
+            const help = byId('check-update-help');
+            if (help) help.textContent = '';
         }
 
         async function installUpdate() {
@@ -997,7 +1018,7 @@
                     row.classList.toggle('is-selected', checkbox.checked); refreshBulkEstimate();
                 });
                 selectLabel.appendChild(checkbox); top.appendChild(selectLabel);
-                const info = document.createElement('div'); info.style.minWidth = '0';
+                const info = document.createElement('div'); info.className = 'queue-item-info';
                 const sourceLabel = sourceLabels[job.source_type] || 'Douyin';
                 const sourceMeta = job.source_type === 'local' ? t('app.video_tren_may_2') : `${sourceLabel.toUpperCase()} · ID ${job.video_id || t('app.dang_cho_giai_ma')}`;
                 const queueIndex = document.createElement('div'); queueIndex.className = 'queue-index'; queueIndex.textContent = `JOB ${String(job.position || queuePage * QUEUE_PAGE_SIZE + index + 1).padStart(2,'0')}`;
@@ -1009,7 +1030,7 @@
                 const progress = document.createElement('div'); progress.className = 'queue-progress'; progress.setAttribute('role', 'progressbar'); progress.setAttribute('aria-valuemin', '0'); progress.setAttribute('aria-valuemax', '100');
                 const progressValue = jobProgressPercent(job); progress.setAttribute('aria-valuenow', String(progressValue)); const bar = document.createElement('i'); bar.style.width = `${progressValue}%`; progress.appendChild(bar); row.appendChild(progress);
                 if (job.pipeline && job.pipeline.enabled) {
-                    const pLabels = {queued: t('app.cho'), running: t('app.dang_chay_2'), success: 'xong', error: t('app.loi_2'), cancelled: t('app.huy'), pending: t('app.cho_render'), skipped: t('app.bo_qua'), disabled: t('app.tat')};
+                    const pLabels = {queued: t('app.cho'), running: t('app.dang_chay_2'), success: t('app.xong'), error: t('app.loi_2'), cancelled: t('app.huy'), pending: t('app.cho_render'), skipped: t('app.bo_qua'), disabled: t('app.tat')};
                     const pipeLine = document.createElement('div');
                     pipeLine.className = 'queue-pipeline-badge';
                     const editState = pLabels[job.pipeline.auto_edit] || job.pipeline.auto_edit || '—';
@@ -1125,8 +1146,8 @@
             const pages = queuePageCount();
             byId('queue-pager').hidden = pages <= 1;
             byId('queue-page-label').textContent = queueFilterActive()
-                ? `Trang ${queuePage + 1}/${pages} · ${queueMatched}/${queueTotal} job`
-                : `Trang ${queuePage + 1}/${pages} · ${queueTotal} job`;
+                ? t('app.trang_pager_loc', {page: queuePage + 1, pages, matched: queueMatched, total: queueTotal})
+                : t('app.trang_pager', {page: queuePage + 1, pages, total: queueTotal});
             byId('queue-page-prev').disabled = queuePage <= 0 || bulkDeleteBusy;
             byId('queue-page-next').disabled = queuePage >= pages - 1 || bulkDeleteBusy;
         }
@@ -1233,29 +1254,70 @@
             else if ((name === 'queue' || name === 'hello') && data.revision !== queueRevision) loadQueue();
         }
 
-        async function runEventStream() {
-            if (window.VietSubToken) await window.VietSubToken.ready;
-            const response = await fetch(`/api/events?after=${displayedLogCount}&revision=${queueRevision}`,
-                {headers: {'X-VietSub-Token': apiToken(), 'Accept': 'text/event-stream'}});
-            if (!response.ok || !response.body) throw new Error(`HTTP ${response.status}`);
-            eventStreamActive = true; setConnection(true);
-            const reader = response.body.getReader(), decoder = new TextDecoder();
-            let buffer = '';
-            for (;;) {
-                const {value, done} = await reader.read();
-                if (done) break;
-                buffer = parseEventStream(buffer + decoder.decode(value, {stream: true}), handleStreamEvent);
+        function stopEventStream() {
+            clearTimeout(eventStreamRetryTimer);
+            eventStreamRetryTimer = null;
+            if (eventStreamController) {
+                eventStreamController.abort();
+                eventStreamController = null;
+            }
+            eventStreamActive = false;
+        }
+
+        async function runEventStream(controller = new AbortController()) {
+            if (pageUnloading || controller.signal.aborted) return;
+            const managed = eventStreamController === controller;
+            if (!managed) eventStreamController = controller;
+            try {
+                if (window.VietSubToken) await window.VietSubToken.ready;
+                if (pageUnloading || controller.signal.aborted) return;
+                const response = await fetch(`/api/events?after=${displayedLogCount}&revision=${queueRevision}`,
+                    {headers: {'X-VietSub-Token': apiToken(), 'Accept': 'text/event-stream'}, signal: controller.signal});
+                if (!response.ok || !response.body) throw new Error(`HTTP ${response.status}`);
+                eventStreamActive = true; setConnection(true);
+                const reader = response.body.getReader(), decoder = new TextDecoder();
+                let buffer = '';
+                try {
+                    for (;;) {
+                        const {value, done} = await reader.read();
+                        if (done) break;
+                        buffer = parseEventStream(buffer + decoder.decode(value, {stream: true}), handleStreamEvent);
+                    }
+                } finally {
+                    try { reader.cancel()?.catch?.(() => {}); } catch (_) {}
+                }
+            } finally {
+                if (!managed && eventStreamController === controller) eventStreamController = null;
             }
         }
 
         function startEventStream() {
-            clearTimeout(eventStreamRetryTimer);
-            runEventStream().catch(error => console.warn(error)).finally(() => {
-                // The stream ended (server restart, network): poll until it is back.
-                eventStreamActive = false;
-                eventStreamRetryTimer = setTimeout(startEventStream, 3000);
+            if (pageUnloading) return;
+            stopEventStream();
+            const controller = new AbortController();
+            eventStreamController = controller;
+            runEventStream(controller).catch(error => {
+                if (error?.name !== 'AbortError') console.warn(error);
+            }).finally(() => {
+                if (eventStreamController === controller) {
+                    eventStreamController = null;
+                    // The stream ended (server restart, network): poll until it is back.
+                    eventStreamActive = false;
+                    if (!pageUnloading) eventStreamRetryTimer = setTimeout(startEventStream, 3000);
+                }
             });
         }
+
+        window.addEventListener('pagehide', () => {
+            pageUnloading = true;
+            stopEventStream();
+        });
+        window.addEventListener('pageshow', event => {
+            if (event?.persisted && pageUnloading) {
+                pageUnloading = false;
+                startEventStream();
+            }
+        });
 
         async function startQueue() {
             await runOnce('start-queue', async () => {
@@ -2323,9 +2385,9 @@
                 const data = await fetchJson('/api/health'); list.replaceChildren();
                 healthReadiness = {local: Boolean(data.ready_local), douyin: Boolean(data.ready_douyin), sources: data.ready_sources || {}};
                 renderQueue();
-                const labels = {videocr:'VideOCR',ffprobe:'FFprobe',ffmpeg:'FFmpeg',translation:t('app.bo_may_dich'),notebook:'Gemini Notebook',browser:t('app.trinh_duyet_tu_dong_hoa'),douyin_source:t('app.tai_douyin_kuaishou'),ytdlp:'yt-dlp',js_runtime:'JavaScript cho YouTube'};
+                const labels = {videocr:'VideOCR',ffprobe:'FFprobe',ffmpeg:'FFmpeg',translation:t('app.bo_may_dich'),notebook:'Gemini Notebook',browser:t('app.trinh_duyet_tu_dong_hoa'),douyin_source:t('app.tai_douyin_kuaishou'),ytdlp:'yt-dlp',js_runtime:t('app.javascript_cho_youtube')};
                 // The browser check carries the name of the browser chosen in Settings.
-                Object.entries(data.checks).forEach(([key,item]) => { const row=document.createElement('div'); row.className=`diagnostic-item ${item.ok?'ok':item.required?'error':''}`; row.title=item.detail||''; const strong=document.createElement('strong'); strong.textContent=`${item.label||labels[key]||key}: ${item.ok?'OK':item.required?t('app.thieu'):t('app.tuy_chon')}`; const small=document.createElement('small'); small.textContent=item.detail||''; row.append(strong,small); list.appendChild(row); });
+                Object.entries(data.checks || {}).forEach(([key,item]) => { const row=document.createElement('div'); row.className=`diagnostic-item ${item.ok?'ok':item.required?'error':''}`; row.title=item.detail||''; const strong=document.createElement('strong'); strong.textContent=`${item.label||labels[key]||key}: ${item.ok?'OK':item.required?t('app.thieu'):t('app.tuy_chon')}`; const small=document.createElement('small'); small.textContent=item.detail||''; row.append(strong,small); list.appendChild(row); });
             } catch (error) { healthReadiness = {local: false, douyin: false, sources: {}}; renderQueue(); list.textContent = error.message; }
         }
 
@@ -2669,6 +2731,7 @@
                 });
                 if (saved && (saved.asr || saved.tts)) applyAudioSettingsView(saved);
                 document.dispatchEvent(new CustomEvent('vietsub:audio-settings-updated', {detail: saved}));
+                if (patch && Object.hasOwn(patch, 'subtitle_source')) loadHealth();
                 if (!options.silent) showToast(options.toastMessage || t('app.da_luu_cau_hinh_am_thanh'));
                 return saved;
             } catch (error) {
@@ -2998,8 +3061,14 @@
             byId('export-diagnostics-btn').onclick=()=>runOnce('export-diagnostics', exportDiagnostics);
             byId('setting-check-updates').addEventListener('change', saveSettings);
             byId('setting-update-prereleases').addEventListener('change', async () => {
-                await saveSettingsNow();
+                const prereleasesEnabled = byId('setting-update-prereleases').checked === true;
+                try {
+                    await saveSettingsNow({throwOnError: true});
+                } catch (_) {
+                    return;
+                }
                 if (byId('setting-check-updates').checked) checkForUpdate(true);
+                else if (!prereleasesEnabled) hideStaleBetaBanner();
             });
             byId('setting-ui-language').addEventListener('change', event => switchLanguage(event.target.value));
             byId('check-update-btn').onclick=()=>runOnce('check-update', () => checkForUpdate(true));
