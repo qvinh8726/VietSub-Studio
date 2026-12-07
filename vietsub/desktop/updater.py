@@ -15,6 +15,7 @@ from urllib.parse import urlparse
 
 GITHUB_REPOSITORY = "qvinh8726/VietSub-Studio"
 LATEST_RELEASE_API = f"https://api.github.com/repos/{GITHUB_REPOSITORY}/releases/latest"
+RELEASES_API = f"https://api.github.com/repos/{GITHUB_REPOSITORY}/releases?per_page=20"
 LATEST_RELEASE_URL = f"https://github.com/{GITHUB_REPOSITORY}/releases/latest"
 UPDATE_CACHE_TTL_SECONDS = 15 * 60
 UPDATE_DOWNLOAD_MAX_BYTES = 512 * 1024 * 1024
@@ -91,7 +92,7 @@ class ReleaseVersion(tuple):
         return hash(self._sort_key())
 
 
-def parse_release_version(value):
+def parse_release_version(value: object) -> ReleaseVersion:
     if not isinstance(value, str):
         raise ValueError("Phiên bản release không hợp lệ.")
     match = re.fullmatch(
@@ -260,9 +261,46 @@ def verify_release_signature(version, zip_name, zip_sha256, signature_text, *, p
     return key_id
 
 
-def fetch_latest_release_payload(*, current_version, api_url=LATEST_RELEASE_API, urlopen=urllib.request.urlopen):
+def select_latest_release(releases, *, include_prereleases=False):
+    """Pick the highest SemVer release from a GitHub releases list, skipping drafts."""
+    items = releases if isinstance(releases, list) else None
+    if items is None:
+        raise RuntimeError("Dữ liệu release từ GitHub không hợp lệ.")
+    best_version = None
+    best_payload = None
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        if item.get("draft"):
+            continue
+        raw_tag = str(item.get("tag_name", "")).strip().lstrip("v")
+        if not raw_tag:
+            continue
+        try:
+            parsed = parse_release_version(raw_tag)
+        except ValueError:
+            continue
+        is_prerelease = bool(item.get("prerelease") or parsed.prerelease)
+        if is_prerelease and not include_prereleases:
+            continue
+        if best_version is None or parsed > best_version:
+            best_version = parsed
+            best_payload = item
+    if best_payload is None:
+        raise RuntimeError("Không tìm thấy bản phát hành hợp lệ trên GitHub.")
+    return best_payload
+
+
+def fetch_latest_release_payload(
+    *,
+    current_version,
+    include_prereleases=False,
+    api_url=None,
+    urlopen=urllib.request.urlopen,
+):
+    resolved_url = api_url or (RELEASES_API if include_prereleases else LATEST_RELEASE_API)
     req = urllib.request.Request(
-        api_url,
+        resolved_url,
         headers={
             "Accept": "application/vnd.github+json",
             "User-Agent": f"VietSub-Studio/{current_version}",
@@ -274,6 +312,12 @@ def fetch_latest_release_payload(*, current_version, api_url=LATEST_RELEASE_API,
             payload = json.loads(response.read().decode("utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
         raise RuntimeError("Không thể kiểm tra bản cập nhật từ GitHub.") from error
+    if include_prereleases:
+        if isinstance(payload, list):
+            return select_latest_release(payload, include_prereleases=True)
+        if isinstance(payload, dict) and not payload.get("draft"):
+            return payload
+        raise RuntimeError("Dữ liệu release từ GitHub không hợp lệ.")
     if not isinstance(payload, dict):
         raise RuntimeError("Dữ liệu release từ GitHub không hợp lệ.")
     return payload
@@ -310,22 +354,31 @@ def get_update_status(
     fetch_payload,
     supports_update,
     public_keys=None,
+    include_prereleases=False,
 ):
     now = __import__("time").time()
+    want_prereleases = bool(include_prereleases)
     with cache_lock:
         cached = cache.get("status")
-        if cached and not force and now - cache["checked_at"] < UPDATE_CACHE_TTL_SECONDS:
+        cached_prereleases = bool(cache.get("include_prereleases", False))
+        if (
+            cached
+            and not force
+            and cached_prereleases == want_prereleases
+            and now - cache["checked_at"] < UPDATE_CACHE_TTL_SECONDS
+        ):
             return dict(cached)
 
         payload = fetch_payload()
         latest_version = str(payload.get("tag_name", "")).strip().lstrip("v")
-        parse_release_version(latest_version)
+        parsed_version = parse_release_version(latest_version)
         release_url = validate_release_url(payload.get("html_url") or LATEST_RELEASE_URL)
         try:
             select_update_assets(payload, latest_version, require_signature=True)
             install_assets_available = has_valid_public_keys(public_keys)
         except (RuntimeError, ValueError):
             install_assets_available = False
+        is_prerelease = bool(payload.get("prerelease") or parsed_version.prerelease)
         status = {
             "current_version": current_version,
             "latest_version": latest_version,
@@ -333,12 +386,18 @@ def get_update_status(
             "release_name": str(payload.get("name") or f"VietSub Studio v{latest_version}"),
             "release_url": release_url,
             "automatic_update_supported": bool(supports_update() and install_assets_available),
+            "is_prerelease": is_prerelease,
+            "channel": "beta" if want_prereleases else "stable",
         }
-        cache.update({"checked_at": now, "status": status})
+        cache.update({
+            "checked_at": now,
+            "status": status,
+            "include_prereleases": want_prereleases,
+        })
         return dict(status)
 
 
-def parse_update_checksum(text, expected_filename):
+def parse_update_checksum(text: object, expected_filename: str) -> str:
     for line in str(text or "").splitlines():
         match = re.fullmatch(r"\s*([0-9A-Fa-f]{64})\s+\*?(.+?)\s*", line)
         if match and match.group(2) == expected_filename:

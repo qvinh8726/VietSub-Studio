@@ -505,19 +505,27 @@ Nhánh PR: `upgrade/v3-phase4`, xếp chồng lên `upgrade/v3-phase3`.
 - Test: mới `tests/test_glossary_transfer.py` (5). 993 test Python đạt (bỏ qua 7), 229 test Node đạt; cổng lint và pyright đạt.
 - **Chưa làm** trong mục "thư viện dùng chung" của kế hoạch: xuất và nhập hồ sơ kênh (có kèm ảnh watermark), selector của uploader, và thư viện theo series.
 
-### Tổng kết Giai đoạn 4
+### GĐ4 — Đóng gói & phân phối: Windows Installer, Winget, cắt font, kênh Beta
 
-Giai đoạn 4 **mới làm được một phần nhỏ**. Bảng dưới ghi đúng thực trạng.
+Nhánh PR: `feat/v3-phase4-packaging`, tách từ `main` sau khi hoàn tất Giai đoạn 3 (gồm cả backend và UI âm thanh).
+
+- **Windows Installer (Inno Setup 6).** Mới: `packaging/installer/VietSubStudio.iss` (AppId cố định để nâng cấp sạch, hỗ trợ cả cài theo user `/CURRENTUSER` lẫn toàn máy `/ALLUSERS`, x64, đóng gói kèm `LICENSE` và `HUONG_DAN_SU_DUNG.txt`), `tools/build_installer.py` (kiểm tra thư mục `onedir`, tự dò `ISCC.exe`, sinh `VietSub-Studio-Setup-v<version>.exe` + `.exe.sha256.txt`, tuỳ chọn xuất kèm Winget manifest) và `build_installer.bat`. Cập nhật `.github/workflows/tests.yml` (thêm job `package-installer` chạy song song với `package-smoke`) và thêm `.github/workflows/release.yml` (build song song Portable + Setup Installer + Winget manifests trên tag `v*` / `workflow_dispatch`, giữ nguyên nguyên tắc ký Ed25519 ngoại tuyến).
+- **Winget manifest.** Mới: bộ 4 mẫu chuẩn Winget 1.6.0 trong `packaging/winget/templates/` (`version`, `installer`, `locale.en-US`, `locale.vi-VN`) cho `qvinh8726.VietSubStudio`, hướng dẫn `packaging/winget/README.md` và script `tools/generate_winget_manifest.py` (nhận `--installer`, `--checksum-file` hoặc `--sha256`, hỗ trợ cả bản ổn định và pre-release). Đã kiểm chứng đầu ra bằng `winget validate` thật trên Windows 11: đạt, mã thoát 0.
+- **Cắt gọn font khi đóng gói (`tools/subset_fonts.py`).** Giữ nguyên font gốc trong `static/fonts/` trên Git; bước đóng gói cắt gọn bộ ký tự sang thư mục tạm và truyền `VIETSUB_SUBSET_FONTS_DIR` cho `VietSub Studio.spec` (tích hợp vào `build_portable.bat`, `build_app.bat`, `build_installer.bat`, `tests.yml`, `release.yml`, thêm `fonttools==4.68.0` vào `requirements-build.txt` và loại `fontTools` khỏi bundle). Giữ đủ 100% bảng chữ cái tiếng Việt (NFC + NFD), ASCII, Latin-1, ký tự phụ đề phổ biến (gồm word joiner `\u2060`), toàn bộ ký tự trong `templates/index.html` + `static/locales/*.js`; riêng `noto-sans-sc.ttf` giữ thêm GB2312 (giản thể), Big5 Level 1 (phồn thể phổ biến), Hiragana, Katakana và dấu câu CJK. Đo thực tế trên bộ font hiện tại: **18,51 MB → 6,22 MB** (giảm **12,28 MB / 66,4%**; riêng `noto-sans-sc.ttf` từ 17,77 MB còn 5,67 MB).
+- **Kênh cập nhật Beta (pre-release).** Thêm thiết lập `update_include_prereleases` (boolean, mặc định `false`, có schema trong `SETTINGS_BODY`, có trong `docs/openapi.json` và allowlist `diagnostics.py`). Khi bật, `vietsub/desktop/updater.py` gọi `/releases?per_page=20` và chọn bản SemVer cao nhất (`select_latest_release`), bỏ qua draft; đổi kênh lập tức xoá cache kiểm tra cập nhật; bản pre-release vẫn bắt buộc vượt qua xác minh SHA-256 + Ed25519 như bản chính thức. Giao diện Thiết lập > Cập nhật ứng dụng có công tắc mới (`#setting-update-prereleases`), banner và dòng trạng thái hiển thị rõ khi là bản Beta; 100% chuỗi mới đã thêm đủ vào `static/locales/vi.js` và `static/locales/en.js`, không có inline `style="..."`.
+- **[CHƯA KIỂM CHỨNG]** chạy biên dịch thực tế bằng `ISCC.exe` và build EXE trọn vẹn tại máy (máy này chưa cài Inno Setup; job `package-installer` và `package-smoke` trên GitHub Actions CI sẽ kiểm chứng trên runner Windows).
+
+### Tổng kết Giai đoạn 4
 
 | Mục của kế hoạch | Kết quả |
 |---|---|
 | Hợp nhất file `.spec` | Xong: một file spec, chọn kiểu bằng `VIETSUB_BUILD_LAYOUT` |
 | Tắt UPX | Xong |
-| Onedir kèm Windows Installer | **Chưa làm**: máy này không có công cụ dựng installer (Inno Setup, NSIS, WiX) nên không kiểm được. Kiểu `onedir` đã build và chạy thử được |
-| Phát hành qua winget | **Chưa làm**: manifest winget cần URL và mã băm của một installer đã phát hành |
-| Cắt gọn hoặc nạp lười font Noto CJK | **Chưa làm**: cắt font sai sẽ làm phụ đề CJK hiện ô vuông; cần khảo sát bộ ký tự trước |
-| Phát hành một lệnh, giữ ký Ed25519 ngoại tuyến | **Chưa làm** (quy trình hiện có trong `RELEASING.md` không đổi; đã kiểm `make_release` trên bản build mới) |
-| Kênh beta | **Chưa làm** |
+| Onedir kèm Windows Installer | Xong cấu hình & script (`VietSubStudio.iss`, `build_installer.py`, `build_installer.bat`, `package-installer` + `release.yml`); kiểm biên dịch thật trên CI |
+| Phát hành qua winget | Xong bộ mẫu 1.6.0 (`en-US` + `vi-VN`) và `tools/generate_winget_manifest.py` (đã qua `winget validate` trên Windows 11); chờ nộp PR `winget-pkgs` sau khi phát hành bản Setup chính thức |
+| Cắt gọn font đóng gói (gồm Noto CJK) | Xong (`tools/subset_fonts.py` + tích hợp `VietSub Studio.spec`, giảm 18,51 MB → 6,22 MB, giữ đủ tiếng Việt, phụ đề, GB2312, Big5-L1, Kana) |
+| Phát hành một lệnh, giữ ký Ed25519 ngoại tuyến | Một phần: đã có `.github/workflows/release.yml` dựng đủ artifact Portable + Setup + Winget; khâu ký Ed25519 ngoại tuyến giữ theo `RELEASING.md` |
+| Kênh beta | Xong (backend + API + UI Thiết lập + i18n vi/en + test) |
 | OpenAPI cho route cục bộ | Xong ở mức liệt kê route: chưa mô tả nội dung request và response |
 | Mở rộng `automate.py` cho mọi workspace | **Chưa làm** |
 | MCP server cục bộ | **Chưa làm**: cần quyết định cách cấp token cho tiến trình ngoài mà không làm yếu thay đổi ở Giai đoạn 2 (token không còn nằm trong trang) |

@@ -1,0 +1,30 @@
+# Created with tools/generate_winget_manifest.py for VietSub Studio
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.6.0.schema.json
+
+PackageIdentifier: {{PACKAGE_IDENTIFIER}}
+PackageVersion: {{VERSION}}
+PackageLocale: en-US
+Publisher: Le Quang Vinh (qvinh8726)
+PublisherUrl: https://github.com/qvinh8726/VietSub-Studio
+PublisherSupportUrl: https://github.com/qvinh8726/VietSub-Studio/issues
+Author: Le Quang Vinh
+PackageName: VietSub Studio
+PackageUrl: https://github.com/qvinh8726/VietSub-Studio
+License: MIT
+LicenseUrl: https://github.com/qvinh8726/VietSub-Studio/blob/main/LICENSE
+Copyright: Copyright (c) Le Quang Vinh
+ShortDescription: Desktop studio for Vietnamese video subtitling, OCR, AI translation, Auto Edit, and multi-platform publishing.
+Description: VietSub Studio is a Windows desktop application that automates video subtitle extraction (OCR and ASR), Vietnamese translation (Gemini Notebook or OpenAI-compatible APIs), Auto Edit rendering (FFmpeg/NVENC, subtitle animations, TTS voiceover), and multi-platform Publish Hub workflows.
+Moniker: vietsub-studio
+Tags:
+  - subtitle
+  - srt
+  - ocr
+  - translation
+  - video-editor
+  - ffmpeg
+  - vietnamese
+  - vietsub
+ReleaseNotesUrl: {{RELEASE_NOTES_URL}}
+ManifestType: defaultLocale
+ManifestVersion: 1.6.0

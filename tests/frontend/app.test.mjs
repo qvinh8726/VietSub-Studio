@@ -1251,3 +1251,44 @@ test('audio settings wire /api/audio/settings, /api/asr/status and capabilities 
     assert.equal(app.elements['setting-elevenlabs-voice-select'].hidden, false);
     assert.equal(app.elements['setting-elevenlabs-voice-select'].children[1].value, 'BBBBBBBBBBBBBBBBBBBB');
 });
+
+test('beta update channel setting persists and shows beta labels in update banner and help text', async () => {
+    const saved = [];
+    let settings = {check_updates_on_start: true, update_include_prereleases: false};
+    let updateResponse = {
+        current_version: '2.1.0', latest_version: '3.0.0-beta.1', update_available: true,
+        is_prerelease: true, channel: 'beta', automatic_update_supported: false,
+    };
+    const app = loadApp({fetch: async (url, options = {}) => {
+        if (url === '/api/settings') {
+            if (options.method === 'POST') {
+                const body = JSON.parse(options.body);
+                saved.push(body);
+                settings = {...settings, ...body};
+                return jsonResponse(settings);
+            }
+            return jsonResponse(settings);
+        }
+        if (String(url).startsWith('/api/update')) return jsonResponse(updateResponse);
+        return jsonResponse({ready_local: true, ready_douyin: true, checks: {}});
+    }});
+
+    await app.run('loadSettings()');
+    assert.equal(app.elements['setting-update-prereleases'].checked, false);
+    app.elements['setting-update-prereleases'].checked = true;
+    await app.run('saveSettingsNow({silent: true})');
+    assert.equal(saved.at(-1).update_include_prereleases, true);
+
+    await app.run('checkForUpdate(true)');
+    assert.equal(app.elements['update-banner'].hidden, false);
+    assert.equal(app.elements['update-banner-label'].textContent, 'Bản cập nhật Beta');
+    assert.equal(app.elements['check-update-help'].textContent, 'Có bản Beta v3.0.0-beta.1.');
+
+    updateResponse = {
+        current_version: '3.0.0-beta.1', latest_version: '3.0.0-beta.1', update_available: false,
+        is_prerelease: true, channel: 'beta', automatic_update_supported: false,
+    };
+    await app.run('checkForUpdate(true)');
+    assert.equal(app.elements['update-banner'].hidden, true);
+    assert.equal(app.elements['check-update-help'].textContent, 'Bạn đang dùng bản mới nhất trên kênh Beta (v3.0.0-beta.1).');
+});

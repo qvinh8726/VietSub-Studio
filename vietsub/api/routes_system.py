@@ -80,10 +80,16 @@ def update_check_enabled(config=None):
     return (host.load_app_config() if config is None else config).get("check_updates_on_start", True) is not False
 
 
+def update_prereleases_enabled(config=None):
+    """Whether update checks include GitHub pre-release (Beta) builds."""
+    return (host.load_app_config() if config is None else config).get("update_include_prereleases", False) is True
+
+
 @bp.route('/api/update')
 def check_update():
     # ?force=1 is the user's "check now" button; it works even with the automatic check off.
-    if request.args.get("force") != "1" and not host.update_check_enabled():
+    force = request.args.get("force") == "1"
+    if not force and not host.update_check_enabled():
         return jsonify({
             "current_version": host.APP_VERSION,
             "latest_version": "",
@@ -91,7 +97,7 @@ def check_update():
             "check_disabled": True,
         })
     try:
-        return jsonify(host.get_update_status())
+        return jsonify(host.get_update_status(force=True) if force else host.get_update_status())
     except (RuntimeError, ValueError, urllib.error.URLError):
         return jsonify({
             "current_version": host.APP_VERSION,
