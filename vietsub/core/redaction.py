@@ -26,7 +26,8 @@ _AUTH_HEADER_PATTERN = re.compile(
 )
 _BEARER_PATTERN = re.compile(r"(?i)(\bBearer\s+)[A-Za-z0-9\-._~+/]{8,}=*")
 _TOKEN_HEADER_PATTERN = re.compile(
-    r"(?i)(\b(?:X-VietSub-Token|X-VietSub-MCP-Token|xi-api-key|Ocp-Apim-Subscription-Key)\s*[:=]\s*)[^\s,;\"'<>]+"
+    r"(?i)([\"']?\b(?:X-VietSub-Token|X-VietSub-MCP-Token|xi-api-key|Ocp-Apim-Subscription-Key)\b[\"']?\s*[:=]\s*)"
+    r"(?:\"[^\"]*\"|'[^']*'|[^\s,;\"'<>}]+)"
 )
 _COOKIE_HEADER_PATTERN = re.compile(
     r"(?im)(\b(?:Set-)?Cookie\s*:\s*)(?:"
@@ -41,12 +42,11 @@ _SENSITIVE_PARAM_PATTERN = re.compile(
 )
 _URL_SIGNATURE_PATTERN = re.compile(r"(?i)([?&]signature=)[^&\s\"'<>]+")
 _ENCRYPTED_BLOB_PATTERN = re.compile(r"\b(?:dpapi|plain):[A-Za-z0-9+/=]{16,}")
-_MEI_WIN_PATTERN = re.compile(
-    r"(?i)(?:[A-Za-z]:)?(?:[\\/][^\\/\r\n]*)*?[\\/]Temp[\\/]_MEI[A-Za-z0-9_.-]+"
-)
+_MEI_WIN_TAIL_PATTERN = re.compile(r"(?i)_MEI[A-Za-z0-9_.-]+")
+_MEI_SEG_STOP_CHARS = frozenset("\\/\r\n:'\",;<>|*?")
 _MEI_POSIX_PATTERN = re.compile(r"/tmp/_MEI[A-Za-z0-9_.-]+")
 _WIN_USER_BS_PATTERN = re.compile(
-    r"(?i)[A-Za-z]:\\{1,2}Users\\{1,2}(?:[^\\/\r\n:'\",;<>|?*]{1,104}(?=[\\/])|[^\\/\s:'\",;<>|\r\n]+)"
+    r"(?i)[A-Za-z]:\\{1,4}Users\\{1,4}(?:[^\\/\r\n:'\",;<>|?*]{1,104}(?=[\\/])|[^\\/\s:'\",;<>|\r\n]+)"
 )
 _WIN_USER_FS_PATTERN = re.compile(
     r"(?i)[A-Za-z]:/Users/(?:[^\\/\r\n:'\",;<>|?*]{1,104}(?=[\\/])|[^\\/\s:'\",;<>|\r\n]+)"
@@ -103,11 +103,51 @@ def register_path_root(path, placeholder):
         _PATH_ROOTS[normalized] = placeholder
 
 
+def _consume_slashes_left(text: str, pos: int, floor: int) -> int:
+    while pos > floor and text[pos - 1] in "\\/":
+        pos -= 1
+    return pos
+
+
+def _mask_win_mei_paths(text: str) -> str:
+    """Replace Windows ``...\\Temp\\_MEI...`` runtime paths in strictly linear time."""
+    out: list[str] = []
+    last_end = 0
+    for match in _MEI_WIN_TAIL_PATTERN.finditer(text):
+        pos = _consume_slashes_left(text, match.start(), last_end)
+        if pos == match.start() or pos - last_end < 4 or text[pos - 4 : pos].lower() != "temp":
+            continue
+        temp_start = pos - 4
+        slash_before_temp = _consume_slashes_left(text, temp_start, last_end)
+        if slash_before_temp == temp_start:
+            continue
+        span_start = slash_before_temp
+        pos = slash_before_temp
+        while pos > last_end:
+            if pos - last_end >= 2 and text[pos - 1] == ":" and text[pos - 2].isascii() and text[pos - 2].isalpha():
+                span_start = pos - 2
+                break
+            seg_start = pos
+            while seg_start > last_end and text[seg_start - 1] not in _MEI_SEG_STOP_CHARS:
+                seg_start -= 1
+            if seg_start == pos or seg_start <= last_end or text[seg_start - 1] not in "\\/":
+                break
+            span_start = _consume_slashes_left(text, seg_start, last_end)
+            pos = span_start
+        out.append(text[last_end:span_start])
+        out.append("<APP_RUNTIME>")
+        last_end = match.end()
+    if not out:
+        return text
+    out.append(text[last_end:])
+    return "".join(out)
+
+
 def _mask_registered_paths(text):
     with _LOCK:
         roots = sorted(_PATH_ROOTS.items(), key=lambda item: len(item[0]), reverse=True)
     for root, placeholder in roots:
-        variants = {root, root.replace("\\", "/")}
+        variants = {root, root.replace("\\", "/"), root.replace("\\", "\\\\")}
         for variant in variants:
             if not variant:
                 continue
@@ -150,8 +190,9 @@ def redact_text(value, *, redact_paths=False, extra_secrets=()):
 
     if redact_paths:
         text = _mask_registered_paths(text)
-        text = _MEI_WIN_PATTERN.sub("<APP_RUNTIME>", text)
-        text = _MEI_POSIX_PATTERN.sub("<APP_RUNTIME>", text)
+        if "_mei" in text.lower():
+            text = _mask_win_mei_paths(text)
+            text = _MEI_POSIX_PATTERN.sub("<APP_RUNTIME>", text)
         text = _WIN_USER_BS_PATTERN.sub("<USER_HOME>", text)
         text = _WIN_USER_FS_PATTERN.sub("<USER_HOME>", text)
         text = _POSIX_USER_PATTERN.sub("<USER_HOME>", text)

@@ -282,13 +282,20 @@ class WingetManifestTests(unittest.TestCase):
                     installer_url="http://github.com/qvinh8726/VietSub-Studio/releases/download/v2.1.0/x.exe",
                     output_dir=root,
                 )
-            with self.assertRaises(ValueError):
-                generate_winget_manifest.generate_manifests(
-                    version="2.1.0",
-                    sha256=valid_sha,
-                    installer_url="https://evil.example/VietSub-Studio-Setup-v2.1.0.exe",
-                    output_dir=root,
-                )
+            for bad_url in (
+                "https://evil.example/VietSub-Studio-Setup-v2.1.0.exe",
+                "https://github.com/qvinh8726/VietSub-Studio/releases/download/../../evil/x.exe",
+                "https://github.com/qvinh8726/VietSub-Studio/releases/download/%252e%252e/x.exe",
+                "https://user:pass@github.com/qvinh8726/VietSub-Studio/releases/download/v2.1.0/x.exe",
+                "https://github.com:8443/qvinh8726/VietSub-Studio/releases/download/v2.1.0/x.exe",
+            ):
+                with self.subTest(bad_url=bad_url), self.assertRaises(ValueError):
+                    generate_winget_manifest.generate_manifests(
+                        version="2.1.0",
+                        sha256=valid_sha,
+                        installer_url=bad_url,
+                        output_dir=root,
+                    )
             bad_exe = root / "not-exe.exe"
             bad_exe.write_bytes(b"NOPE")
             with self.assertRaises(ValueError):

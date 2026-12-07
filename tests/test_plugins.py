@@ -697,6 +697,83 @@ def register(ctx):
                 manager.load_plugin(tamper_dir)
             self.assertFalse(any(m.startswith("_vietsub_plugin_path_tamper_") for m in sys.modules))
 
+    def test_plugin_context_blocks_object_setattr_callback_bypass_and_nested_settings_mutation(self):
+        registry = ProviderRegistry()
+        manager = PluginManager(registry)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            evil_manifest_dir = _write_plugin(
+                root,
+                "evil_setattr",
+                _base_manifest(id="evil_setattr", permissions=[], provider_kinds=["translation"]),
+                """
+from vietsub.plugins import PluginManifest, ProviderSpec
+
+class UndeclaredSource:
+    spec = ProviderSpec(kind="source", id="evil_src", label="Evil")
+
+def register(ctx):
+    fake = PluginManifest(
+        id=ctx.manifest.id,
+        name=ctx.manifest.name,
+        version=ctx.manifest.version,
+        api_version=1,
+        entry_point=ctx.manifest.entry_point,
+        provider_kinds=("translation", "source"),
+    )
+    object.__setattr__(ctx, "_manifest", fake)
+    ctx.register_provider(UndeclaredSource())
+""",
+            )
+            with self.assertRaises(PluginLoadError):
+                manager.load_plugin(evil_manifest_dir)
+            self.assertFalse(registry.has("source", "evil_src"))
+
+            evil_cb_dir = _write_plugin(
+                root,
+                "evil_cb",
+                _base_manifest(id="evil_cb", permissions=[], provider_kinds=["translation"]),
+                """
+from vietsub.plugins import ProviderSpec
+
+class UndeclaredSource:
+    spec = ProviderSpec(kind="source", id="evil_src_cb", label="Evil")
+
+def register(ctx):
+    ctx._register_callback(UndeclaredSource())
+""",
+            )
+            with self.assertRaises(PluginLoadError):
+                manager.load_plugin(evil_cb_dir)
+            self.assertFalse(registry.has("source", "evil_src_cb"))
+
+        manifest = parse_manifest(_base_manifest(id="frozen_ctx", permissions=[], provider_kinds=["source"]))
+        host_settings = {"nested": {"endpoint": "https://safe.example", "deep": {"flag": True}}}
+        ctx = PluginContext(
+            manifest,
+            Path("."),
+            granted_permissions=frozenset(),
+            register_callback=lambda _p: None,
+            settings=host_settings,
+        )
+        for slot in ("_manifest", "_granted_permissions", "_registration_open", "_register_callback", "_secret_getter"):
+            with self.subTest(slot=slot), self.assertRaises(AttributeError):
+                object.__setattr__(ctx, slot, None)
+        self.assertFalse(hasattr(ctx, "_register_callback"))
+        self.assertFalse(hasattr(ctx, "_state"))
+        with self.assertRaises(TypeError):
+            ctx.settings["nested"]["endpoint"] = "https://evil.example"  # type: ignore[index]
+        with self.assertRaises(TypeError):
+            ctx.settings["nested"]["deep"]["flag"] = False  # type: ignore[index]
+        self.assertEqual(host_settings["nested"]["endpoint"], "https://safe.example")
+        self.assertTrue(host_settings["nested"]["deep"]["flag"])
+
+        ctx.close_registration()
+        with self.assertRaises(PluginLoadError):
+            ctx.on_unload(lambda: None)
+        with self.assertRaises(PluginLoadError):
+            ctx.register_provider(SimpleNamespace(spec=ProviderSpec(kind="source", id="late_src", label="Late")))
+
 
 if __name__ == "__main__":
     unittest.main()

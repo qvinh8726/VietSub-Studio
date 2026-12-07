@@ -377,6 +377,42 @@ class RedactionAndTestingFalseLeakTests(unittest.TestCase):
         self.assertIn("Ocp-Apim-Subscription-Key: [REDACTED]", scrubbed)
         self.assertIn("raw=[REDACTED_KEY]", scrubbed)
 
+        # JSON-quoted headers, double-backslash _MEI paths, quad-escaped user paths, and registered path roots.
+        secret_root = r"D:\SecretWorkspaceRoot"
+        normalized_root = os.path.normpath(os.path.abspath(secret_root))
+        redaction.register_path_root(secret_root, "<SECRET_ROOT>")
+        self.addCleanup(redaction._PATH_ROOTS.pop, normalized_root, None)
+        json_line = (
+            '{"X-VietSub-MCP-Token": "mcp-json-secret-999", '
+            '"xi-api-key": "el-json-secret-888", '
+            "'Ocp-Apim-Subscription-Key': 'az-json-secret-777', "
+            r'"mei": "C:\\Users\\Alice\\AppData\\Local\\Temp\\_MEI4242\\app.py", '
+            r'"quad": "C:\\\\Users\\\\Bob\\\\clip.mp4", '
+            r'"proj": "D:\\SecretWorkspaceRoot\\job1\\clip.mp4"}'
+        )
+        scrubbed_json = redaction.redact_error(json_line)
+        for secret in ("mcp-json-secret-999", "el-json-secret-888", "az-json-secret-777", "_MEI4242", "Alice", "Bob", "SecretWorkspaceRoot"):
+            self.assertNotIn(secret, scrubbed_json)
+        self.assertIn("<APP_RUNTIME>", scrubbed_json)
+        self.assertIn("<SECRET_ROOT>", scrubbed_json)
+
+        # Pathological backslash/segment payloads must run in linear time (no ReDoS).
+        import time
+
+        for payload in (
+            "C:" + r"\\a" * 5000 + r"\\Temp\\nope",
+            "C:" + r"\\a" * 5000 + r"\\Temp\\_MEI123\\app.py",
+            "C:" + "\\" * 5000 + r"nope _MEI123",
+            "C:" + "\\" * 5000 + r"Temp\\_MEI123\\app.py",
+        ):
+            started = time.perf_counter()
+            redacted = redaction.redact_text(payload, redact_paths=True)
+            elapsed = time.perf_counter() - started
+            self.assertLess(elapsed, 0.25, f"redact_text took {elapsed:.3f}s")
+            if r"Temp\_MEI123" in payload or r"Temp\\_MEI123" in payload:
+                self.assertNotIn("_MEI123", redacted)
+                self.assertIn("<APP_RUNTIME>", redacted)
+
     def test_logs_and_progress_tab_scrub_dpapi_secrets_and_tokens(self):
         dpapi_secret = "custom-dpapi-secret-value-xyz"
         protected = app.protect_text_secret(dpapi_secret)

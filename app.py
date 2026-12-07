@@ -1185,13 +1185,17 @@ def download_release_asset(url, destination, max_bytes):
     )
 
 
-def prepare_update_executable(payload):
+def prepare_update_executable(payload, *, include_prereleases=None):
+    use_prereleases = (
+        update_prereleases_enabled() if include_prereleases is None else bool(include_prereleases)
+    )
     return app_updater.prepare_update_executable(
         payload,
         current_version=APP_VERSION,
         supports_update=supports_in_place_update,
         current_executable=sys.executable,
         download_asset=download_release_asset,
+        include_prereleases=use_prereleases,
     )
 
 

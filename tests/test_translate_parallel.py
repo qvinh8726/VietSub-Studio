@@ -160,6 +160,12 @@ class SlowDownTests(unittest.TestCase):
         self.chunk([app.TranslationApiError("HTTP 503", retryable=True, status=503)], gate)
         self.assertEqual(gate.concurrency, 2)
 
+    def test_parse_retry_after_seconds_rejects_non_finite_values(self):
+        for raw in ("inf", "-inf", "nan", "1e999"):
+            with self.subTest(raw=raw):
+                self.assertIsNone(app.parse_retry_after_seconds({"Retry-After": raw}))
+        self.assertEqual(app.parse_retry_after_seconds({"Retry-After": "3.7"}), 3)
+
 
 if __name__ == "__main__":
     unittest.main()

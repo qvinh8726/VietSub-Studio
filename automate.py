@@ -355,16 +355,22 @@ def _tts_runtime_config(provider: str) -> dict[str, Any]:
     key = tts_settings.credential(config, provider, app.unprotect_config_secret)
     if not key:
         raise ValueError(f"Chưa cấu hình API key cho {spec.label}.")
+    if provider == "azure_speech" and not tts_settings.azure_region(config):
+        raise ValueError(f"Chưa cấu hình region cho {spec.label}.")
     return {**config, tts_providers.CREDENTIALS: {provider: key}}
 
 
 def _cmd_tts_providers(args: argparse.Namespace) -> int:
     config = app.load_app_config()
     saved_keys = tts_settings.saved_keys(config)
+    azure_region = tts_settings.azure_region(config)
     items = [
         {
             **tts_providers.describe(spec),
-            "configured": not tts_providers.requires_key(spec) or spec.id in saved_keys,
+            "configured": (
+                not tts_providers.requires_key(spec)
+                or (spec.id in saved_keys and (spec.id != "azure_speech" or bool(azure_region)))
+            ),
             "default_voice": tts_settings.default_voice(config, spec.id),
         }
         for spec in tts_providers.TTS_PROVIDERS.specs("tts")
@@ -375,7 +381,12 @@ def _cmd_tts_providers(args: argparse.Namespace) -> int:
         return 0
     for item in items:
         badge = "official" if item["official"] else "unofficial"
-        ready = "đã cấu hình" if item["configured"] else "chưa có API key"
+        if item["configured"]:
+            ready = "đã cấu hình"
+        elif item["name"] == "azure_speech" and "azure_speech" in saved_keys:
+            ready = "thiếu region"
+        else:
+            ready = "chưa có API key"
         print(f"  {item['name']} ({item['label']}, {badge}) — {ready}")
     return 0
 
@@ -476,12 +487,14 @@ def _cmd_plugins_inspect(args: argparse.Namespace) -> int:
     if args.load:
         allowed = set(DEFAULT_ALLOWED_PERMISSIONS) | set(args.allow or ())
         manager = PluginManager(ProviderRegistry(), allowed_permissions=allowed)
-        record = manager.load_plugin(target, allow_permissions=allowed)
-        try:
-            payload["loaded"] = True
-            payload["providers"] = record.to_dict()["providers"]
-        finally:
-            manager.unload(manifest.id)
+        redirect_ctx = contextlib.redirect_stdout(sys.stderr) if args.json else contextlib.nullcontext()
+        with redirect_ctx:
+            record = manager.load_plugin(target, allow_permissions=allowed)
+            try:
+                payload["loaded"] = True
+                payload["providers"] = record.to_dict()["providers"]
+            finally:
+                manager.unload(manifest.id)
     if args.json:
         _emit_json(payload)
         return 0
@@ -505,12 +518,12 @@ def _cmd_plugins_providers(args: argparse.Namespace) -> int:
             allowed_permissions=allowed,
             quiet=bool(args.json),
         )
-    try:
-        data = plugin_host.list_all_providers(app, kind=args.kind)
-        loaded_plugins = plugin_host.describe_loaded(manager)
-        report_dict = report.to_dict()
-    finally:
-        plugin_host.unload_all_host_plugins(app, manager)
+        try:
+            data = plugin_host.list_all_providers(app, kind=args.kind)
+            loaded_plugins = plugin_host.describe_loaded(manager)
+            report_dict = report.to_dict()
+        finally:
+            plugin_host.unload_all_host_plugins(app, manager)
     payload = {
         "directory": str(target),
         "providers": data,

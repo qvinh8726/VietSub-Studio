@@ -522,7 +522,7 @@ class McpHttpSecurityTests(unittest.TestCase):
             if os.name == "nt":
                 icacls = os.path.join(os.environ.get("SystemRoot") or r"C:\Windows", "System32", "icacls.exe")
                 acl_out = subprocess.run([icacls, str(path)], check=True, capture_output=True, text=True).stdout
-                self.assertIn(":(R,W)", acl_out)
+                self.assertIn(":(R,W,D)", acl_out)
                 self.assertNotIn("(I)", acl_out)
 
             # Empty token rejected.
@@ -751,6 +751,108 @@ class DirectAndHttpBackendTests(unittest.TestCase):
                 backend.list_queue(kind="vietsub")
                 backend.get_job("v1", kind="vietsub")
             self.assertEqual(seen_flags, [True, True, True])
+
+    def test_mcp_http_closes_rejected_post_and_validates_headers_and_host(self):
+        token = "t" * 32
+        cfg = McpHttpConfig(host="  127.0.0.1  ", port=0, token=token)
+        self.assertEqual(cfg.host, "127.0.0.1")
+        body = b'{"jsonrpc":"2.0","id":1,"method":"ping"}'
+        with McpHttpServer(McpServer(), cfg) as srv:
+            port = srv.port
+            for label, extra_hdr, expected in (
+                ("fake content-type", "Content-Type: text/plain; x=application/json\r\n", b" 415 "),
+                ("duplicate content-type", "Content-Type: application/json\r\nContent-Type: text/plain\r\n", b" 415 "),
+                ("transfer-encoding", "Content-Type: application/json\r\nTransfer-Encoding: chunked\r\n", b" 400 "),
+            ):
+                with self.subTest(label=label), socket.create_connection(("127.0.0.1", port), timeout=5) as sock:
+                    req = (
+                        f"POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n"
+                        f"Authorization: Bearer {token}\r\n{extra_hdr}"
+                        f"Content-Length: {len(body)}\r\nConnection: close\r\n\r\n"
+                    ).encode() + body
+                    sock.sendall(req)
+                    reply = sock.recv(4096)
+                    self.assertIn(expected, reply.split(b"\r\n", 1)[0])
+
+            # Rejected POST with unread body containing a pipelined valid request must close after 1 response.
+            smuggled = (
+                f"POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n"
+                f"Authorization: Bearer {token}\r\nContent-Type: application/json\r\n"
+                f"Content-Length: {len(body)}\r\nConnection: close\r\n\r\n"
+            ).encode() + body
+            outer = (
+                f"POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n"
+                f"Authorization: Bearer {'x' * 32}\r\nContent-Type: application/json\r\n"
+                f"Content-Length: {len(smuggled)}\r\n\r\n"
+            ).encode() + smuggled
+            with socket.create_connection(("127.0.0.1", port), timeout=3) as sock:
+                sock.sendall(outer)
+                chunks = []
+                while True:
+                    chunk = sock.recv(4096)
+                    if not chunk:
+                        break
+                    chunks.append(chunk)
+                raw_reply = b"".join(chunks)
+                self.assertEqual(raw_reply.count(b"HTTP/1.1 "), 1)
+                self.assertIn(b" 401 ", raw_reply.split(b"\r\n", 1)[0])
+
+    def test_write_token_file_rejects_junction_parent_directory(self):
+        if os.name != "nt":
+            self.skipTest("Windows NTFS junction test")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            outside = root / "outside"
+            outside.mkdir()
+            junction = root / "link_parent"
+            subprocess.run(["cmd", "/c", "mklink", "/J", str(junction), str(outside)], check=True, capture_output=True)
+            try:
+                with self.assertRaises(OSError):
+                    write_token_file(junction / "mcp.token", "0123456789abcdef_secret")
+                self.assertFalse((outside / "mcp.token").exists())
+            finally:
+                subprocess.run(["cmd", "/c", "rmdir", str(junction)], check=False, capture_output=True)
+
+    def test_http_backend_falls_back_to_queue_on_409_and_handles_non_json_error(self):
+        class _Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, format, *args):
+                return
+
+            def do_GET(self):
+                if self.path == "/api/projects/queued-1":
+                    payload = json.dumps({"error": "Job chưa tạo bộ file dự án."}).encode("utf-8")
+                    self.send_response(409)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(payload)))
+                    self.end_headers()
+                    self.wfile.write(payload)
+                elif self.path.startswith("/api/queue?"):
+                    payload = json.dumps({"total": 1, "jobs": [{"id": "queued-1", "status": "queued", "step": "resolve"}]}).encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(payload)))
+                    self.end_headers()
+                    self.wfile.write(payload)
+                else:
+                    body_html = b"<html><body>404 Not Found</body></html>"
+                    self.send_response(404)
+                    self.send_header("Content-Type", "text/html")
+                    self.send_header("Content-Length", str(len(body_html)))
+                    self.end_headers()
+                    self.wfile.write(body_html)
+
+        httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        try:
+            backend = HttpApiBackend(f"http://127.0.0.1:{httpd.server_port}", "valid-token-123456")
+            found = backend.get_job("queued-1", kind="vietsub")
+            self.assertEqual(found["kind"], "vietsub")
+            self.assertEqual(found["job"]["status"], "queued")
+            with self.assertRaisesRegex(RuntimeError, r"HTTP 404:"):
+                backend.get_job("missing-html", kind="vietsub")
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
 
 
 if __name__ == "__main__":

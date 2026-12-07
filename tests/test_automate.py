@@ -340,6 +340,53 @@ class AsrTtsPluginAndMcpCliTests(unittest.TestCase):
             self.assertFalse(err_json["ok"])
             self.assertIn("Missing plugin manifest", err_json["error"])
 
+    def test_tts_providers_requires_azure_region_and_plugin_json_suppresses_teardown_stdout(self):
+        cfg_no_region = {"tts_api_keys_protected": {"azure_speech": "enc:secret1234567890"}}
+        with (
+            patch.object(app, "load_app_config", return_value=cfg_no_region),
+            patch.object(app, "unprotect_config_secret", return_value="secret1234567890"),
+        ):
+            code, stdout, _ = _run_cli(["tts", "providers", "--json"])
+            self.assertEqual(code, 0)
+            items = {item["name"]: item for item in json.loads(stdout)["providers"]}
+            self.assertFalse(items["azure_speech"]["configured"])
+            code_v, stdout_v, _ = _run_cli(["tts", "voices", "--provider", "azure_speech", "--json"])
+            self.assertEqual(code_v, 1)
+            self.assertIn("region", json.loads(stdout_v)["error"].lower())
+
+        with tempfile.TemporaryDirectory() as tmp:
+            pdir = Path(tmp) / "noisy"
+            pdir.mkdir()
+            (pdir / "vietsub-plugin.json").write_text(json.dumps({
+                "id": "noisy_cli_plugin",
+                "name": "Noisy",
+                "version": "1.0.0",
+                "api_version": 1,
+                "entry_point": "plugin:register",
+                "provider_kinds": ["source"],
+                "permissions": [],
+            }), encoding="utf-8")
+            (pdir / "plugin.py").write_text(
+                "from vietsub.core.providers import ProviderSpec\n"
+                "class S:\n"
+                "    spec = ProviderSpec(kind='source', id='noisy_cli_src', label='Noisy')\n"
+                "def register(ctx):\n"
+                "    print('NOISE_REGISTER')\n"
+                "    ctx.register_provider(S())\n"
+                "    ctx.on_unload(lambda: print('NOISE_UNLOAD'))\n",
+                encoding="utf-8",
+            )
+            code_p, stdout_p, stderr_p = _run_cli(["plugins", "providers", "--dir", tmp, "--json"])
+            self.assertEqual(code_p, 0, stderr_p)
+            self.assertIn("noisy_cli_src", [item["id"] for item in json.loads(stdout_p)["providers"]["source"]])
+            self.assertIn("NOISE_UNLOAD", stderr_p)
+
+            code_i, stdout_i, stderr_i = _run_cli(["plugins", "inspect", str(pdir), "--load", "--json"])
+            self.assertEqual(code_i, 0, stderr_i)
+            self.assertTrue(json.loads(stdout_i)["loaded"])
+            self.assertIn("NOISE_REGISTER", stderr_i)
+            self.assertIn("NOISE_UNLOAD", stderr_i)
+
 
 if __name__ == "__main__":
     unittest.main()

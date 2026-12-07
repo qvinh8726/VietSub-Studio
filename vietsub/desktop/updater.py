@@ -111,15 +111,18 @@ def is_newer_release(latest_version, current_version):
 
 
 def _has_path_traversal(path):
-    raw = str(path or "")
-    lowered = raw.lower()
-    if ".." in raw or "\\" in raw or "%2e" in lowered or "%2f" in lowered or "%5c" in lowered:
-        return True
-    decoded = unquote(raw)
-    decoded_lower = decoded.lower()
-    if ".." in decoded or "\\" in decoded or "%2e" in decoded_lower:
-        return True
-    return any(segment in (".", "..") for segment in raw.split("/") + decoded.split("/"))
+    current = str(path or "")
+    for _ in range(8):
+        lowered = current.lower()
+        if ".." in current or "\\" in current or "%2e" in lowered or "%2f" in lowered or "%5c" in lowered:
+            return True
+        if any(segment in (".", "..") for segment in current.split("/")):
+            return True
+        decoded = unquote(current)
+        if decoded == current:
+            return False
+        current = decoded
+    return True
 
 
 def _verify_https_url(url, message):
@@ -153,10 +156,22 @@ def _open_https_request(req, *, timeout, urlopen):
     return opener(req, timeout=timeout)
 
 
+def _is_official_github_https(parsed):
+    if parsed.scheme != "https" or parsed.username is not None or parsed.password is not None:
+        return False
+    if (parsed.hostname or "").lower() != "github.com":
+        return False
+    try:
+        port = parsed.port
+    except ValueError:
+        return False
+    return port in (None, 443)
+
+
 def validate_release_url(value, repository=GITHUB_REPOSITORY):
     parsed = urlparse(value or "")
     expected_prefix = f"/{repository.lower()}/releases/"
-    if parsed.scheme != "https" or (parsed.hostname or "").lower() != "github.com":
+    if not _is_official_github_https(parsed):
         raise ValueError("Link cập nhật không thuộc GitHub chính thức.")
     if _has_path_traversal(parsed.path) or not parsed.path.lower().startswith(expected_prefix):
         raise ValueError("Link cập nhật không thuộc repository chính thức.")
@@ -176,7 +191,7 @@ def validate_release_download_url(value, version, repository=GITHUB_REPOSITORY):
     if not normalized_version:
         raise ValueError("Phiên bản release không hợp lệ.")
     expected_prefix = f"/{repository.lower()}/releases/download/v{normalized_version}/"
-    if parsed.scheme != "https" or (parsed.hostname or "").lower() != "github.com":
+    if not _is_official_github_https(parsed):
         raise ValueError("File cập nhật không thuộc GitHub chính thức.")
     if _has_path_traversal(parsed.path) or not parsed.path.lower().startswith(expected_prefix):
         raise ValueError("File cập nhật không thuộc đúng release chính thức.")

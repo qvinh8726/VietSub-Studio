@@ -76,17 +76,28 @@ def default_release_notes_url(version: str, repository: str = app_updater.GITHUB
 
 
 def validate_installer_url(url: str, *, allow_custom_url: bool = False, repository: str = app_updater.GITHUB_REPOSITORY) -> str:
-    parsed = urlparse(url.strip())
-    if parsed.scheme != "https" or not parsed.netloc:
-        raise ValueError(f"Installer URL must be HTTPS: {url!r}")
+    cleaned = url.strip()
+    parsed = urlparse(cleaned)
+    if parsed.scheme != "https" or not parsed.netloc or parsed.username is not None or parsed.password is not None:
+        raise ValueError(f"Installer URL must be HTTPS without credentials: {url!r}")
+    if app_updater._has_path_traversal(parsed.path):
+        raise ValueError(f"Installer URL cannot contain path traversal segments: {url!r}")
     if not allow_custom_url:
+        try:
+            port = parsed.port
+        except ValueError as error:
+            raise ValueError(f"Installer URL has an invalid port: {url!r}") from error
         expected_prefix = f"/{repository.lower()}/releases/download/"
-        if (parsed.hostname or "").lower() != "github.com" or not parsed.path.lower().startswith(expected_prefix):
+        if (
+            (parsed.hostname or "").lower() != "github.com"
+            or port not in (None, 443)
+            or not parsed.path.lower().startswith(expected_prefix)
+        ):
             raise ValueError(
                 f"Installer URL must belong to https://github.com/{repository}/releases/download/ "
                 "(pass --allow-custom-url to override)."
             )
-    return url.strip()
+    return cleaned
 
 
 def validate_release_date(value: str) -> str:
