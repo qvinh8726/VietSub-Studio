@@ -28,9 +28,11 @@ AUDIO_SETTINGS_BODY = Body({
     "elevenlabs_api_key": Field("string", nullable=True, max_length=256),
     "elevenlabs_model": Field("string", max_length=64),
     "elevenlabs_language": Field("string", max_length=2),
+    "elevenlabs_voice_id": Field("string", max_length=64),
     "elevenlabs_workers": Field("integer"),
     "azure_speech_api_key": Field("string", nullable=True, max_length=256),
     "azure_speech_region": Field("string", max_length=40),
+    "azure_speech_voice": Field("string", max_length=120),
     "azure_speech_workers": Field("integer"),
 }, closed=True)
 

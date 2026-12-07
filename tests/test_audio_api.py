@@ -80,7 +80,9 @@ class AudioRoutesTests(unittest.TestCase):
         self.assertFalse(view["tts"]["elevenlabs"]["api_key_set"])
         response = self.client.post("/api/audio/settings", json={
             "subtitle_source": "asr", "asr_model": "large-v3-turbo", "asr_language": "zh",
-            "elevenlabs_api_key": KEY, "elevenlabs_model": "eleven_multilingual_v2", "azure_speech_region": "eastus"})
+            "elevenlabs_api_key": KEY, "elevenlabs_model": "eleven_multilingual_v2",
+            "elevenlabs_voice_id": "JBFqnCBsd6RMkjVDRZzb", "azure_speech_region": "eastus",
+            "azure_speech_voice": "vi-VN-HoaiMyNeural"})
         self.assertEqual(response.status_code, 200, response.get_json())
         self.assertNotIn(KEY, response.get_data(as_text=True))
         saved = app.load_app_config()
@@ -89,10 +91,13 @@ class AudioRoutesTests(unittest.TestCase):
         view = self.client.get("/api/audio/settings").get_json()
         self.assertTrue(view["tts"]["elevenlabs"]["api_key_set"])
         self.assertEqual(view["tts"]["elevenlabs"]["model"], "eleven_multilingual_v2")
+        self.assertEqual(view["tts"]["elevenlabs"]["voice_id"], "JBFqnCBsd6RMkjVDRZzb")
+        self.assertEqual(view["tts"]["azure_speech"]["voice"], "vi-VN-HoaiMyNeural")
         self.assertNotIn(KEY, json.dumps(view))
 
     def test_bad_or_unknown_fields_save_nothing(self):
-        for data in ({"asr_beam_size": 0}, {"elevenlabs_api_key": "short"}, {"subtitle_source": "both"},
+        for data in ({"asr_beam_size": 0}, {"elevenlabs_api_key": "short"}, {"elevenlabs_voice_id": "bad!"},
+                     {"azure_speech_voice": "not a voice"}, {"subtitle_source": "both"},
                      {"surprise": True}, {"asr_vad_filter": "yes"}):
             with self.subTest(data=data):
                 response = self.client.post("/api/audio/settings", json=data)
@@ -123,12 +128,18 @@ class AudioRoutesTests(unittest.TestCase):
         self.assertEqual(self.client.get("/api/editor/voices?provider=unknown").status_code, 400)
 
     def test_capabilities_list_the_providers_and_whether_they_are_configured(self):
-        self.client.post("/api/audio/settings", json={"azure_speech_api_key": KEY})
+        self.client.post("/api/audio/settings", json={
+            "azure_speech_api_key": KEY, "azure_speech_voice": "vi-VN-NamMinhNeural",
+            "elevenlabs_voice_id": "JBFqnCBsd6RMkjVDRZzb",
+        })
         with patch.object(renderer, "detect_encoders", return_value={}), \
                 patch("vietsub.editor.runtime.availability", return_value={}):
             providers = self.client.get("/api/editor/capabilities").get_json()["tts_providers"]
         self.assertEqual({item["name"]: item["configured"] for item in providers},
                          {"capcut_internal": True, "edge_tts": True, "elevenlabs": False, "azure_speech": True})
+        self.assertEqual({item["name"]: item["default_voice"] for item in providers},
+                         {"capcut_internal": "", "edge_tts": "", "elevenlabs": "JBFqnCBsd6RMkjVDRZzb",
+                          "azure_speech": "vi-VN-NamMinhNeural"})
 
     def test_tts_task_with_an_official_provider_carries_the_key_in_memory_only(self):
         captured = {}

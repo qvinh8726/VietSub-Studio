@@ -886,6 +886,20 @@ html[data-motion="on"] .uploader-job[data-status="running"], html[data-motion="o
 .translation-preset-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px; min-width: 0; margin-top: 8px; }
 .translation-preset-row label { margin: 0; color: var(--text-2); font-size: var(--text-sm); }
 .api-key-row, .path-picker { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 7px; min-width: 0; }
+.audio-runtime-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; }
+.audio-runtime-head small { margin: 0; flex: 1 1 180px; }
+.audio-command-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; min-width: 0; }
+.audio-fields-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; min-width: 0; }
+.audio-subpanel { display: grid; gap: 10px; min-width: 0; }
+.audio-secret-row { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; min-width: 0; }
+.audio-secret-label { color: var(--text-1); font-size: var(--text-sm); font-weight: 500; }
+.audio-secret-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
+.audio-secret-editor { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 6px; min-width: 0; margin-top: 6px; }
+.audio-provider-chips { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.audio-provider-chip { display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px; border: 1px solid var(--border-subtle); border-radius: var(--radius-xs); color: var(--text-2); background: var(--surface-1); font-size: var(--text-xs); }
+.audio-provider-chip.ok { border-color: rgba(52, 199, 133, 0.28); color: var(--status-ok); background: var(--ok-surface); }
+.audio-provider-chip.warn { border-color: rgba(224, 168, 58, 0.34); color: var(--status-warn); background: var(--warn-surface); }
+.audio-voice-select { margin-top: 6px; }
 .browser-path-field { margin-top: 7px; }
 .toggle-setting { display: flex !important; align-items: flex-start; gap: 10px; padding: 10px 11px; border: 1px solid var(--border-subtle); border-radius: var(--radius); background: var(--surface-2); cursor: pointer; }
 .toggle-setting:hover { border-color: var(--border-default); }

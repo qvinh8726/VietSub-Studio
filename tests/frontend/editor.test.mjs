@@ -1352,3 +1352,79 @@ test('a 2,400-cue SRT renders only the rows near the viewport, follows scrolling
     assert.deepEqual(shown(), [1999]);
     assert.equal(h.editor.state().srtInvalidCount, 0);
 });
+
+test('Auto Edit wires capabilities.tts_providers for ElevenLabs/Azure and direct ElevenLabs voice_id input', async () => {
+    const providerCaps = configured => caps({tts_providers: [
+        {name: 'capcut_internal', label: 'CapCut', official: false, requires_key: false, configured: true, default_voice: ''},
+        {name: 'edge_tts', label: 'Edge TTS', official: false, requires_key: false, configured: true, default_voice: ''},
+        {name: 'elevenlabs', label: 'ElevenLabs', official: true, requires_key: true, configured, default_voice: 'JBFqnCBsd6RMkjVDRZzb'},
+        {name: 'azure_speech', label: 'Azure AI Speech', official: true, requires_key: true, configured: true, default_voice: 'vi-VN-NamMinhNeural'},
+    ]});
+    let currentCaps = providerCaps(false);
+    const h = harness({handler: url => url === '/api/editor/capabilities' ? currentCaps : undefined});
+    await h.init(); await h.receive();
+
+    // Provider select reflects capabilities.tts_providers.
+    assert.deepEqual(h.elements['editor-tts-provider'].options.map(opt => opt.value), ['capcut_internal', 'edge_tts', 'elevenlabs', 'azure_speech']);
+    assert.match(h.elements['editor-tts-provider'].options[2].textContent, /ElevenLabs.*chưa cấu hình/);
+
+    // Switching to unconfigured ElevenLabs prefills default_voice, reveals voice_id field, and gates TTS launch until configured.
+    h.change('editor-tts-provider', 'elevenlabs', 'change');
+    assert.equal(h.elements['editor-tts-voice-id-wrap'].hidden, false);
+    assert.equal(h.elements['editor-tts-voice-id'].value, 'JBFqnCBsd6RMkjVDRZzb');
+    assert.equal(h.editor.state().options.tts_voice, 'JBFqnCBsd6RMkjVDRZzb');
+    assert.equal(h.elements['editor-tts-generate-btn'].disabled, true, 'unconfigured official provider stays gated');
+
+    // Direct voice_id typing syncs with options.tts_voice.
+    h.change('editor-tts-voice-id', 'CUSTOMVOICE12345', 'input');
+    assert.equal(h.editor.state().options.tts_voice, 'CUSTOMVOICE12345');
+
+    // Once Settings reports updated audio settings, capabilities refresh enables ElevenLabs TTS.
+    currentCaps = providerCaps(true);
+    h.document.emit('vietsub:audio-settings-updated'); await settle();
+    assert.equal(h.elements['editor-tts-generate-btn'].disabled, false);
+
+    // Switching to configured Azure AI Speech hides ElevenLabs voice_id field and prefills Azure voice.
+    h.change('editor-tts-provider', 'azure_speech', 'change');
+    assert.equal(h.elements['editor-tts-voice-id-wrap'].hidden, true);
+    assert.equal(h.editor.state().options.tts_voice, 'vi-VN-NamMinhNeural');
+    assert.equal(h.elements['editor-tts-generate-btn'].disabled, false);
+});
+
+test('Auto Edit ASR action submits action=asr, shows ASR phases and exposes downloadable SRT output without playing it as media', async () => {
+    let polls = 0;
+    const h = harness({handler: (url, options) => {
+        if (url === '/api/editor/jobs' && options.method === 'POST') {
+            return task({id: 'asr-1', action: 'asr', status: 'queued', phase: 'prepare', output_kind: 'subtitle'});
+        }
+        if (url === '/api/editor/jobs/asr-1') {
+            polls++;
+            if (polls === 1) return task({id: 'asr-1', action: 'asr', status: 'running', phase: 'asr_model', percent: 15, message: 'Đang nạp model Whisper.'});
+            if (polls === 2) return task({id: 'asr-1', action: 'asr', status: 'running', phase: 'asr', percent: 60, message: 'Đang nhận dạng giọng nói: 12 đoạn (60%).'});
+            return task({id: 'asr-1', action: 'asr', status: 'success', phase: 'asr_done', percent: 100,
+                output_kind: 'subtitle', output_path: 'project/clip.asr.1234567890.srt',
+                output_url: '/api/editor/jobs/asr-1/output?signature=abc', cues: 12, language: 'zh'});
+        }
+    }});
+    await h.init();
+    assert.equal(h.elements['editor-asr-btn'].disabled, true, 'ASR waits for a ready project');
+    await h.receive();
+    assert.equal(h.elements['editor-asr-btn'].disabled, false);
+
+    await h.elements['editor-asr-btn'].emit('click').done;
+    const submit = h.calls.find(call => call.url === '/api/editor/jobs' && call.options.method === 'POST');
+    assert.equal(JSON.parse(submit.options.body).action, 'asr');
+
+    await h.runTimer(700);
+    assert.equal(h.elements['editor-task-stage'].textContent, 'Đang xử lý · Đang nạp model Whisper.');
+    await h.runTimer(1000);
+    assert.equal(h.elements['editor-task-stage'].textContent, 'Đang xử lý · Đang nhận dạng giọng nói: 12 đoạn (60%).');
+    await h.runTimer(1000);
+    assert.equal(h.elements['editor-task-stage'].textContent, 'Hoàn tất');
+    assert.equal(h.elements['editor-output'].hidden, false);
+    assert.equal(h.elements['editor-output-video'].hidden, true);
+    assert.equal(h.elements['editor-output-audio'].hidden, true, 'SRT subtitle output must never be loaded into the audio player');
+    assert.equal(h.elements['editor-output-link'].hidden, false);
+    assert.equal(h.elements['editor-output-link'].href, '/api/editor/jobs/asr-1/output?signature=abc');
+    assert.match(h.elements['editor-output-path'].textContent, /clip\.asr\.1234567890\.srt.*12 câu · zh/);
+});

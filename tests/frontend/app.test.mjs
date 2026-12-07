@@ -1159,3 +1159,95 @@ test('switching language loads the page again with ?lang=, and only that page sa
     await flush();
     assert.equal(saved.length, 1, 'a language that is already saved is not saved again');
 });
+
+test('audio settings wire /api/audio/settings, /api/asr/status and capabilities tts_providers without exposing saved keys', async () => {
+    const posts = [];
+    const view = {
+        asr: {
+            subtitle_source: 'ocr', asr_model: 'small', asr_language: '', asr_device: 'auto',
+            asr_compute_type: 'auto', asr_vad_filter: true, asr_local_files_only: false,
+            models: ['tiny', 'small', 'large-v3'], install_command: 'python -m pip install faster-whisper',
+        },
+        tts: {
+            elevenlabs: {api_key_set: true, model: 'eleven_flash_v2_5', models: ['eleven_flash_v2_5', 'eleven_v3'], language: 'vi', voice_id: 'JBFqnCBsd6RMkjVDRZzb', workers: 2, max_workers: 10},
+            azure_speech: {api_key_set: false, region: 'southeastasia', voice: 'vi-VN-HoaiMyNeural', workers: 4, max_workers: 10},
+            providers: [
+                {name: 'capcut_internal', label: 'CapCut', official: false, requires_key: false},
+                {name: 'edge_tts', label: 'Edge TTS', official: false, requires_key: false},
+                {name: 'elevenlabs', label: 'ElevenLabs', official: true, requires_key: true},
+                {name: 'azure_speech', label: 'Azure AI Speech', official: true, requires_key: true},
+            ],
+        },
+    };
+    const app = loadApp({fetch: async (url, options = {}) => {
+        if (url === '/api/audio/settings' && options.method === 'POST') {
+            const body = JSON.parse(options.body);
+            posts.push(body);
+            if (Object.hasOwn(body, 'subtitle_source')) view.asr.subtitle_source = body.subtitle_source;
+            if (Object.hasOwn(body, 'elevenlabs_api_key')) view.tts.elevenlabs.api_key_set = body.elevenlabs_api_key !== null;
+            if (Object.hasOwn(body, 'azure_speech_api_key')) view.tts.azure_speech.api_key_set = body.azure_speech_api_key !== null;
+            if (Object.hasOwn(body, 'azure_speech_voice')) view.tts.azure_speech.voice = body.azure_speech_voice;
+            return jsonResponse({ok: true, ...view});
+        }
+        if (url === '/api/audio/settings') return jsonResponse(view);
+        if (url === '/api/editor/capabilities') {
+            return jsonResponse({tts_providers: [
+                {name: 'capcut_internal', label: 'CapCut', official: false, requires_key: false, configured: true},
+                {name: 'edge_tts', label: 'Edge TTS', official: false, requires_key: false, configured: true},
+                {name: 'elevenlabs', label: 'ElevenLabs', official: true, requires_key: true, configured: view.tts.elevenlabs.api_key_set},
+                {name: 'azure_speech', label: 'Azure AI Speech', official: true, requires_key: true, configured: view.tts.azure_speech.api_key_set},
+            ]});
+        }
+        if (url === '/api/asr/status') {
+            return jsonResponse({available: true, installed: true, reason: 'faster-whisper ready', install_command: 'python -m pip install faster-whisper', settings: view.asr});
+        }
+        if (String(url).startsWith('/api/editor/voices?provider=elevenlabs')) {
+            return jsonResponse({voices: [{id: 'BBBBBBBBBBBBBBBBBBBB', name: 'Linh · vi'}]});
+        }
+        return jsonResponse({});
+    }});
+    await app.run('loadAudioSettings({withCapabilities: true})');
+    assert.equal(app.elements['setting-subtitle-source'].value, 'ocr');
+    assert.equal(app.elements['setting-elevenlabs-model'].value, 'eleven_flash_v2_5');
+    assert.equal(app.elements['setting-elevenlabs-voice-id'].value, 'JBFqnCBsd6RMkjVDRZzb');
+    assert.equal(app.elements['setting-elevenlabs-api-key'].value, '', 'saved API key must never be placed in input');
+    assert.equal(app.elements['elevenlabs-key-status'].textContent, 'Đã cấu hình');
+    assert.equal(app.elements['elevenlabs-key-edit-btn'].textContent, 'Cập nhật API key');
+    assert.equal(app.elements['elevenlabs-key-clear-btn'].disabled, false);
+    assert.equal(app.elements['azure-key-status'].textContent, 'Chưa cấu hình');
+    assert.equal(app.elements['azure-key-edit-btn'].textContent, 'Nhập API key');
+    assert.equal(app.elements['azure-key-clear-btn'].disabled, true);
+    assert.equal(app.elements['setting-tts-providers-summary'].children.length, 4);
+
+    // Switch provider panel to Azure AI Speech and save a new key without leaving plain text behind.
+    app.elements['setting-tts-provider'].value = 'azure_speech';
+    app.run('updateOfficialTtsProviderUI()');
+    assert.equal(app.elements['elevenlabs-tts-settings'].hidden, true);
+    assert.equal(app.elements['azure-tts-settings'].hidden, false);
+    app.run("toggleTtsKeyEditor('azure_speech', true)");
+    assert.equal(app.elements['azure-key-editor'].hidden, false);
+    app.elements['setting-azure-api-key'].value = 'az_secret_0123456789abcdef';
+    await app.run("saveTtsApiKey('azure_speech')");
+    assert.deepEqual(posts.at(-1), {azure_speech_api_key: 'az_secret_0123456789abcdef'});
+    assert.equal(app.elements['setting-azure-api-key'].value, '', 'plain text key must be cleared immediately after save');
+    assert.equal(app.elements['azure-key-editor'].hidden, true);
+    assert.equal(app.elements['azure-key-status'].textContent, 'Đã cấu hình');
+    assert.ok(app.dispatchedEvents.some(event => event.type === 'vietsub:audio-settings-updated'));
+
+    // Clearing ElevenLabs key sends null after confirm and updates status.
+    await app.run("clearTtsApiKey('elevenlabs')");
+    assert.deepEqual(posts.at(-1), {elevenlabs_api_key: null});
+    assert.equal(app.elements['elevenlabs-key-status'].textContent, 'Chưa cấu hình');
+
+    // Subtitle source update and /api/asr/status check.
+    await app.run("saveAudioSettings({subtitle_source: 'asr'})");
+    assert.equal(app.elements['setting-subtitle-source'].value, 'asr');
+    await app.run('loadAsrStatus()');
+    assert.equal(app.elements['setting-asr-status-pill'].textContent, 'Sẵn sàng');
+    assert.equal(app.elements['setting-asr-status-detail'].textContent, 'faster-whisper ready');
+
+    // Loading official voices populates the picker cleanly.
+    await app.run("loadOfficialTtsVoices('elevenlabs')");
+    assert.equal(app.elements['setting-elevenlabs-voice-select'].hidden, false);
+    assert.equal(app.elements['setting-elevenlabs-voice-select'].children[1].value, 'BBBBBBBBBBBBBBBBBBBB');
+});

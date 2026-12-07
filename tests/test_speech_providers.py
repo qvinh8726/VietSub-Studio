@@ -273,30 +273,41 @@ class SettingsTests(unittest.TestCase):
     def test_keys_are_protected_and_only_their_presence_is_shown(self):
         config = {}
         tts_settings.apply_update(config, {"elevenlabs_api_key": f" {KEY} ", "elevenlabs_model": "eleven_v3",
-                                           "elevenlabs_language": "", "azure_speech_region": "EastUS",
+                                           "elevenlabs_language": "", "elevenlabs_voice_id": f" {VOICE_ID} ",
+                                           "azure_speech_region": "EastUS", "azure_speech_voice": " vi-VN-NamMinhNeural ",
                                            "azure_speech_workers": 6}, protect=lambda secret: "enc:" + secret)
         self.assertEqual(config["tts_api_keys_protected"], {"elevenlabs": "enc:" + KEY})
         view = tts_settings.view(config)
         self.assertEqual(view["elevenlabs"]["api_key_set"], True)
-        self.assertEqual((view["elevenlabs"]["model"], view["elevenlabs"]["language"]), ("eleven_v3", ""))
-        self.assertEqual((view["azure_speech"]["region"], view["azure_speech"]["workers"]), ("eastus", 6))
+        self.assertEqual((view["elevenlabs"]["model"], view["elevenlabs"]["language"], view["elevenlabs"]["voice_id"]),
+                         ("eleven_v3", "", VOICE_ID))
+        self.assertEqual((view["azure_speech"]["region"], view["azure_speech"]["voice"], view["azure_speech"]["workers"]),
+                         ("eastus", "vi-VN-NamMinhNeural", 6))
+        self.assertEqual(tts_settings.default_voice(config, "elevenlabs"), VOICE_ID)
+        self.assertEqual(tts_settings.default_voice(config, "azure_speech"), "vi-VN-NamMinhNeural")
+        self.assertEqual(tts_settings.default_voice(config, "edge_tts"), "")
         self.assertNotIn(KEY, json.dumps(view))
         self.assertEqual(tts_settings.credential(config, "elevenlabs", lambda value: value[4:]), KEY)
         self.assertEqual(tts_settings.credential(config, "azure_speech", lambda value: value), "")
-        tts_settings.apply_update(config, {"elevenlabs_api_key": None}, protect=str)
+        tts_settings.apply_update(config, {"elevenlabs_api_key": None, "elevenlabs_voice_id": "", "azure_speech_voice": ""},
+                                  protect=str)
         self.assertEqual(config["tts_api_keys_protected"], {})
+        self.assertEqual((tts_settings.elevenlabs_voice_id(config), tts_settings.azure_voice(config)), ("", ""))
 
     def test_one_bad_field_saves_nothing_and_defaults_survive_bad_saved_values(self):
         config = {"editor_tts_elevenlabs_model": "eleven_flash_v2_5"}
         for data in ({"elevenlabs_api_key": "short"}, {"elevenlabs_api_key": KEY, "elevenlabs_workers": 11},
+                     {"elevenlabs_voice_id": "bad!"}, {"azure_speech_voice": "invalid"},
                      {"azure_speech_region": "bad region"}, {"elevenlabs_model": "BAD"}):
             with self.subTest(data=data), self.assertRaises(ValueError):
                 tts_settings.apply_update(config, data, protect=lambda secret: "enc:" + secret)
             self.assertEqual(config, {"editor_tts_elevenlabs_model": "eleven_flash_v2_5"})
-        broken = {"editor_tts_elevenlabs_model": "BAD", "editor_tts_azure_workers": 99, "tts_api_keys_protected": "x"}
+        broken = {"editor_tts_elevenlabs_model": "BAD", "editor_tts_elevenlabs_voice_id": "!",
+                  "editor_tts_azure_voice": "bad voice", "editor_tts_azure_workers": 99, "tts_api_keys_protected": "x"}
         view = tts_settings.view(broken)
-        self.assertEqual((view["elevenlabs"]["model"], view["elevenlabs"]["language"]), ("eleven_flash_v2_5", "vi"))
-        self.assertEqual(view["azure_speech"]["workers"], azure_speech.DEFAULT_WORKERS)
+        self.assertEqual((view["elevenlabs"]["model"], view["elevenlabs"]["language"], view["elevenlabs"]["voice_id"]),
+                         ("eleven_flash_v2_5", "vi", ""))
+        self.assertEqual((view["azure_speech"]["voice"], view["azure_speech"]["workers"]), ("", azure_speech.DEFAULT_WORKERS))
         self.assertFalse(view["elevenlabs"]["api_key_set"])
 
 

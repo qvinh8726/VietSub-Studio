@@ -145,6 +145,10 @@
                     "type": "string",
                     "maxLength": 2
                   },
+                  "elevenlabs_voice_id": {
+                    "type": "string",
+                    "maxLength": 64
+                  },
                   "elevenlabs_workers": {
                     "type": "integer"
                   },
@@ -158,6 +162,10 @@
                   "azure_speech_region": {
                     "type": "string",
                     "maxLength": 40
+                  },
+                  "azure_speech_voice": {
+                    "type": "string",
+                    "maxLength": 120
                   },
                   "azure_speech_workers": {
                     "type": "integer"
