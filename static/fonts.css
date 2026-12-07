@@ -24,7 +24,7 @@
     font-family: "Noto Sans SC";
     src: url("/static/fonts/noto-sans-sc.ttf") format("truetype");
     font-weight: 100 900; font-style: normal; font-display: swap;
-    unicode-range: U+2E80-2FFF, U+3000-303F, U+31C0-31EF, U+3400-4DBF, U+4E00-9FFF, U+F900-FAFF, U+FE30-FE4F, U+FF00-FFEF, U+20000-2FA1F;
+    unicode-range: U+2E80-2FFF, U+3000-303F, U+3040-309F, U+30A0-30FF, U+31C0-31EF, U+3400-4DBF, U+4E00-9FFF, U+F900-FAFF, U+FE30-FE4F, U+FF00-FFEF, U+20000-2FA1F;
 }
 @font-face {
     font-family: "JetBrains Mono";

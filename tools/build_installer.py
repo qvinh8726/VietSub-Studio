@@ -1,4 +1,4 @@
-"""Compile the Windows Setup installer (Inno Setup 6) from a PyInstaller onedir build.
+"""Compile the Windows Setup installer (Inno Setup 6.3+) from a PyInstaller onedir build.
 
 Usage (from repository root after building the onedir layout):
 
@@ -45,8 +45,14 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
+def numeric_installer_version(version: str) -> str:
+    normalized = str(version).strip().removeprefix("v")
+    parsed = app_updater.parse_release_version(normalized)
+    return f"{int(parsed[0])}.{int(parsed[1])}.{int(parsed[2])}.0"
+
+
 def installer_asset_names(version: str) -> tuple[str, str]:
-    normalized = str(version).strip().lstrip("v")
+    normalized = str(version).strip().removeprefix("v")
     app_updater.parse_release_version(normalized)
     exe_name = f"VietSub-Studio-Setup-v{normalized}.exe"
     return exe_name, f"{exe_name}.sha256.txt"
@@ -81,8 +87,9 @@ def find_iscc(explicit_path: str | Path | None = None) -> Path:
         if candidate.is_file():
             return candidate
     raise FileNotFoundError(
-        "Inno Setup 6 (ISCC.exe) was not found. Install Inno Setup 6 (e.g. `winget install JRSoftware.InnoSetup` "
-        "or `choco install innosetup`) or pass --iscc /path/to/ISCC.exe."
+        "Inno Setup 6.3+ (ISCC.exe) was not found. Note: ArchitecturesAllowed=x64compatible requires "
+        "Inno Setup 6.3 or newer (install via `winget install JRSoftware.InnoSetup` "
+        "or `choco install innosetup`, or pass --iscc /path/to/ISCC.exe)."
     )
 
 
@@ -112,16 +119,53 @@ def validate_iss_script(iss_path: Path = DEFAULT_ISS_PATH) -> Path:
     for required_token in (
         f"AppId={{{INNO_APP_ID}",
         "OutputBaseFilename=VietSub-Studio-Setup-v{#MyAppVersion}",
+        "VersionInfoVersion={#MyAppNumericVersion}",
         "PrivilegesRequired=lowest",
         "ArchitecturesAllowed=x64compatible",
+        "[InstallDelete]",
     ):
         if required_token not in content:
             raise ValueError(f"Inno Setup script {resolved.name} is missing required directive: {required_token}")
     return resolved
 
 
-def prepare_output_directory(output_dir: Path, clean: bool) -> Path:
+def _assert_safe_clean_target(
+    output_dir: Path,
+    *,
+    source_dir: Path | None = None,
+    repo_root: Path = REPO_ROOT,
+) -> Path:
     resolved = Path(output_dir).resolve()
+    if resolved == resolved.parent:
+        raise ValueError(f"Refusing to --clean filesystem root directory: {resolved}")
+    resolved_repo = Path(repo_root).resolve()
+    if resolved == resolved_repo or resolved_repo.is_relative_to(resolved):
+        raise ValueError(
+            f"Refusing to --clean output directory {resolved} because it matches or contains REPO_ROOT ({resolved_repo})."
+        )
+    if source_dir is not None:
+        resolved_source = Path(source_dir).resolve()
+        if (
+            resolved == resolved_source
+            or resolved_source.is_relative_to(resolved)
+            or resolved.is_relative_to(resolved_source)
+        ):
+            raise ValueError(
+                f"Refusing to --clean output directory {resolved} because it overlaps source directory ({resolved_source})."
+            )
+    return resolved
+
+
+def prepare_output_directory(
+    output_dir: Path,
+    clean: bool,
+    *,
+    source_dir: Path | None = None,
+    repo_root: Path = REPO_ROOT,
+) -> Path:
+    resolved = Path(output_dir).resolve()
+    if clean:
+        _assert_safe_clean_target(resolved, source_dir=source_dir, repo_root=repo_root)
     if resolved.exists() and any(resolved.iterdir()):
         if not clean:
             raise FileExistsError(f"{resolved} is not empty; pass --clean to replace it.")
@@ -139,12 +183,13 @@ def build_iscc_command(
     output_dir: Path,
     repo_root: Path = REPO_ROOT,
 ) -> list[str]:
-    normalized = str(version).strip().lstrip("v")
-    app_updater.parse_release_version(normalized)
+    normalized = str(version).strip().removeprefix("v")
+    numeric_version = numeric_installer_version(normalized)
     return [
         str(iscc_path),
         "/Qp",
         f"/DMyAppVersion={normalized}",
+        f"/DMyAppNumericVersion={numeric_version}",
         f"/DSourceDir={source_dir}",
         f"/DOutputDir={output_dir}",
         f"/DRepoRoot={repo_root}",
@@ -181,10 +226,12 @@ def build_installer(
     winget_output: Path | None = None,
     release_date: str = "",
 ) -> tuple[Path, Path]:
-    resolved_version = str(version or app.APP_VERSION).strip().lstrip("v")
+    resolved_version = str(version or app.APP_VERSION).strip().removeprefix("v")
     exe_name, checksum_name = installer_asset_names(resolved_version)
     validated_iss = validate_iss_script(iss_path)
     validated_source = validate_onedir_source(source_dir)
+    if clean:
+        _assert_safe_clean_target(output_dir, source_dir=validated_source)
 
     if dry_run:
         resolved_out = Path(output_dir).resolve()
@@ -200,7 +247,7 @@ def build_installer(
         return resolved_out / exe_name, resolved_out / checksum_name
 
     compiler = find_iscc(iscc_path)
-    resolved_out = prepare_output_directory(output_dir, clean)
+    resolved_out = prepare_output_directory(output_dir, clean, source_dir=validated_source)
     command = build_iscc_command(
         compiler,
         validated_iss,
@@ -236,7 +283,7 @@ def build_installer(
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Build the Windows Setup installer using Inno Setup 6.")
+    parser = argparse.ArgumentParser(description="Build the Windows Setup installer using Inno Setup 6.3+.")
     parser.add_argument("--source", default=str(DEFAULT_SOURCE_DIR), help="PyInstaller onedir output folder.")
     parser.add_argument("--output", default=str(DEFAULT_OUTPUT_DIR), help="Output directory for Setup EXE + checksum.")
     parser.add_argument("--version", default=None, help="Defaults to app.APP_VERSION.")

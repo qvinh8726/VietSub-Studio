@@ -178,6 +178,134 @@ class BetaUpdateChannelTests(unittest.TestCase):
         self.assertEqual((s1["channel"], s1["update_available"]), ("stable", False))
         self.assertEqual((s2["channel"], s2["is_prerelease"], s2["update_available"]), ("beta", True, True))
 
+    def test_uppercase_prerelease_download_url_and_path_traversal_rejection(self):
+        rc_url = (
+            "https://github.com/qvinh8726/VietSub-Studio/releases/download/"
+            "v3.0.0-RC.1/VietSub-Studio-Portable-v3.0.0-RC.1.zip"
+        )
+        self.assertEqual(app_updater.validate_release_download_url(rc_url, "3.0.0-RC.1"), rc_url)
+        self.assertEqual(app_updater.validate_release_download_url(rc_url, "v3.0.0-RC.1"), rc_url)
+
+        for bad_release_url in (
+            "https://github.com/qvinh8726/VietSub-Studio/releases/../../evil/repo",
+            "https://github.com/qvinh8726/VietSub-Studio/releases/%2e%2e/evil",
+            "https://github.com/qvinh8726/VietSub-Studio/releases/%2E%2E/evil",
+            "https://github.com/qvinh8726/VietSub-Studio/releases/%252e%252e/evil",
+            "https://github.com/qvinh8726/VietSub-Studio/releases/tag/..\\evil",
+        ):
+            with self.subTest(bad_release_url=bad_release_url), self.assertRaises(ValueError):
+                app_updater.validate_release_url(bad_release_url)
+
+        for bad_download_url in (
+            "https://github.com/qvinh8726/VietSub-Studio/releases/download/v3.0.0/../../evil.zip",
+            "https://github.com/qvinh8726/VietSub-Studio/releases/download/v3.0.0/%2e%2e/evil.zip",
+            "https://github.com/qvinh8726/VietSub-Studio/releases/download/v3.0.0/%2E./evil.zip",
+            "https://github.com/qvinh8726/VietSub-Studio/releases/download/v3.0.0/%252e%252e/evil.zip",
+        ):
+            with self.subTest(bad_download_url=bad_download_url), self.assertRaises(ValueError):
+                app_updater.validate_release_download_url(bad_download_url, "3.0.0")
+
+    def test_draft_and_stable_prerelease_payloads_are_rejected(self):
+        draft_stable = self._release("3.0.0", prerelease=False, draft=True)
+        draft_beta = self._release("3.0.0-beta.1", prerelease=True, draft=True)
+        flag_pre = self._release("3.0.0", prerelease=True, draft=False)
+        semver_pre = self._release("3.0.0-RC.1", prerelease=False, draft=False)
+
+        for include_pre, payload in (
+            (False, draft_stable),
+            (True, draft_beta),
+            (False, flag_pre),
+            (False, semver_pre),
+        ):
+            with self.subTest(include_pre=include_pre, tag=payload["tag_name"]):
+                def fake_urlopen(_req, timeout=10, _payload=payload):
+                    return io.BytesIO(json.dumps(_payload).encode("utf-8"))
+
+                with self.assertRaises(RuntimeError):
+                    app_updater.fetch_latest_release_payload(
+                        current_version="2.1.0",
+                        include_prereleases=include_pre,
+                        urlopen=fake_urlopen,
+                    )
+                with self.assertRaises(RuntimeError):
+                    app_updater.get_update_status(
+                        cache={},
+                        cache_lock=threading.Lock(),
+                        current_version="2.1.0",
+                        fetch_payload=lambda _p=payload: _p,
+                        supports_update=lambda: False,
+                        include_prereleases=include_pre,
+                    )
+
+        # Double "vv" prefix must be rejected (removeprefix strips only one "v").
+        double_v = {**self._release("3.0.0"), "tag_name": "vv3.0.0"}
+        with self.assertRaises(ValueError):
+            app_updater.get_update_status(
+                cache={},
+                cache_lock=threading.Lock(),
+                current_version="2.1.0",
+                fetch_payload=lambda: double_v,
+                supports_update=lambda: False,
+                include_prereleases=False,
+            )
+
+    def test_https_enforced_after_redirect_and_cache_handles_missing_checked_at(self):
+        class _DowngradedResponse(io.BytesIO):
+            def __init__(self, data, url):
+                super().__init__(data)
+                self._url = url
+
+            def geturl(self):
+                return self._url
+
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp) / "update.zip"
+
+            def downgraded_open(_req, timeout=30):
+                return _DowngradedResponse(b"payload", "http://downgraded.example/update.zip")
+
+            with self.assertRaisesRegex(RuntimeError, "HTTPS"):
+                app_updater.download_release_asset(
+                    "https://github.com/qvinh8726/VietSub-Studio/releases/download/v3.0.0/x.zip",
+                    str(dest),
+                    1024,
+                    urlopen=downgraded_open,
+                )
+            self.assertFalse(dest.exists())
+
+            with self.assertRaisesRegex(RuntimeError, "HTTPS"):
+                app_updater.fetch_latest_release_payload(
+                    current_version="2.1.0",
+                    urlopen=lambda _req, timeout=10: _DowngradedResponse(
+                        json.dumps(self._release("3.0.0")).encode("utf-8"),
+                        "http://api.github.com/repos/qvinh8726/VietSub-Studio/releases/latest",
+                    ),
+                )
+
+            handler = app_updater._HttpsOnlyRedirectHandler()
+            with self.assertRaisesRegex(RuntimeError, "HTTPS"):
+                handler.redirect_request(
+                    app_updater.urllib.request.Request("https://github.com/a"),
+                    io.BytesIO(),
+                    302,
+                    "Found",
+                    {},
+                    "http://insecure.example/b",
+                )
+
+        # Pre-populated cache missing "checked_at" must not raise KeyError.
+        cache = {"status": {"latest_version": "1.0.0"}, "include_prereleases": False}
+        status = app_updater.get_update_status(
+            cache=cache,
+            cache_lock=threading.Lock(),
+            current_version="2.1.0",
+            fetch_payload=lambda: self._release("3.0.0"),
+            supports_update=lambda: False,
+            include_prereleases=False,
+        )
+        self.assertEqual(status["latest_version"], "3.0.0")
+        self.assertIn("checked_at", cache)
+
 
 if __name__ == "__main__":
     unittest.main()

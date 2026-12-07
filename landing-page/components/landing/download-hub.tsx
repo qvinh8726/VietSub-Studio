@@ -205,7 +205,8 @@ export function DownloadHub() {
       <div className="download-verify-bar">
         <span className="download-verify-badge">
           <ShieldCheck size={15} aria-hidden="true" />
-          Mã nguồn mở MIT · Ký số Ed25519 + SHA256 · Không nén UPX
+          Mã nguồn mở MIT · SHA256 cho mọi gói · Ed25519 (.sig) cho Portable ·
+          Không nén UPX
         </span>
         <div className="download-verify-links">
           <a href={CHECKSUM_URL} target="_blank" rel="noreferrer">

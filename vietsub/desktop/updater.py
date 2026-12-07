@@ -11,7 +11,7 @@ import tempfile
 import urllib.request
 import uuid
 import zipfile
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 GITHUB_REPOSITORY = "qvinh8726/VietSub-Studio"
 LATEST_RELEASE_API = f"https://api.github.com/repos/{GITHUB_REPOSITORY}/releases/latest"
@@ -110,22 +110,75 @@ def is_newer_release(latest_version, current_version):
     return parse_release_version(latest_version) > parse_release_version(current_version)
 
 
+def _has_path_traversal(path):
+    raw = str(path or "")
+    lowered = raw.lower()
+    if ".." in raw or "\\" in raw or "%2e" in lowered or "%2f" in lowered or "%5c" in lowered:
+        return True
+    decoded = unquote(raw)
+    decoded_lower = decoded.lower()
+    if ".." in decoded or "\\" in decoded or "%2e" in decoded_lower:
+        return True
+    return any(segment in (".", "..") for segment in raw.split("/") + decoded.split("/"))
+
+
+def _verify_https_url(url, message):
+    parsed = urlparse(str(url or ""))
+    if parsed.scheme.lower() != "https" or not parsed.netloc:
+        raise RuntimeError(message)
+    return str(url)
+
+
+def _verify_https_response(response, request_url, message="Kết nối tải bản cập nhật phải giữ HTTPS sau chuyển hướng."):
+    geturl = getattr(response, "geturl", None)
+    final_url = geturl() if callable(geturl) else getattr(response, "url", None)
+    if final_url:
+        _verify_https_url(final_url, message)
+    elif request_url:
+        _verify_https_url(request_url, message)
+
+
+class _HttpsOnlyRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        _verify_https_url(newurl, "Kết nối tải bản cập nhật phải giữ HTTPS sau chuyển hướng.")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_HTTPS_OPENER = urllib.request.build_opener(_HttpsOnlyRedirectHandler)
+
+
+def _open_https_request(req, *, timeout, urlopen):
+    _verify_https_url(req.full_url, "URL bản cập nhật bắt buộc phải dùng HTTPS.")
+    opener = _HTTPS_OPENER.open if urlopen is urllib.request.urlopen else urlopen
+    return opener(req, timeout=timeout)
+
+
 def validate_release_url(value, repository=GITHUB_REPOSITORY):
     parsed = urlparse(value or "")
     expected_prefix = f"/{repository.lower()}/releases/"
     if parsed.scheme != "https" or (parsed.hostname or "").lower() != "github.com":
         raise ValueError("Link cập nhật không thuộc GitHub chính thức.")
-    if not parsed.path.lower().startswith(expected_prefix):
+    if _has_path_traversal(parsed.path) or not parsed.path.lower().startswith(expected_prefix):
         raise ValueError("Link cập nhật không thuộc repository chính thức.")
     return value
 
 
+def _strip_version_prefix(value):
+    stripped = str(value or "").strip().removeprefix("v")
+    if stripped.startswith(("v", "V")):
+        raise ValueError("Phiên bản release không đúng định dạng.")
+    return stripped
+
+
 def validate_release_download_url(value, version, repository=GITHUB_REPOSITORY):
     parsed = urlparse(value or "")
-    expected_prefix = f"/{repository.lower()}/releases/download/v{version}/"
+    normalized_version = _strip_version_prefix(version).lower()
+    if not normalized_version:
+        raise ValueError("Phiên bản release không hợp lệ.")
+    expected_prefix = f"/{repository.lower()}/releases/download/v{normalized_version}/"
     if parsed.scheme != "https" or (parsed.hostname or "").lower() != "github.com":
         raise ValueError("File cập nhật không thuộc GitHub chính thức.")
-    if not parsed.path.lower().startswith(expected_prefix):
+    if _has_path_traversal(parsed.path) or not parsed.path.lower().startswith(expected_prefix):
         raise ValueError("File cập nhật không thuộc đúng release chính thức.")
     return value
 
@@ -152,7 +205,7 @@ def public_key_id(raw_public_bytes):
 
 
 def canonical_release_message(version, zip_name, zip_sha256):
-    normalized_version = str(version or "").strip().lstrip("v")
+    normalized_version = _strip_version_prefix(version)
     parse_release_version(normalized_version)
     normalized_zip = os.path.basename(str(zip_name or "").strip())
     if not normalized_zip or normalized_zip != str(zip_name or "").strip():
@@ -273,10 +326,10 @@ def select_latest_release(releases, *, include_prereleases=False):
             continue
         if item.get("draft"):
             continue
-        raw_tag = str(item.get("tag_name", "")).strip().lstrip("v")
-        if not raw_tag:
-            continue
         try:
+            raw_tag = _strip_version_prefix(item.get("tag_name", ""))
+            if not raw_tag:
+                continue
             parsed = parse_release_version(raw_tag)
         except ValueError:
             continue
@@ -308,18 +361,31 @@ def fetch_latest_release_payload(
         },
     )
     try:
-        with urlopen(req, timeout=10) as response:
+        with _open_https_request(req, timeout=10, urlopen=urlopen) as response:
+            _verify_https_response(response, resolved_url)
             payload = json.loads(response.read().decode("utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
         raise RuntimeError("Không thể kiểm tra bản cập nhật từ GitHub.") from error
     if include_prereleases:
         if isinstance(payload, list):
             return select_latest_release(payload, include_prereleases=True)
-        if isinstance(payload, dict) and not payload.get("draft"):
-            return payload
+        if not isinstance(payload, dict) or payload.get("draft"):
+            raise RuntimeError("Dữ liệu release từ GitHub không hợp lệ.")
+        try:
+            raw_tag = _strip_version_prefix(payload.get("tag_name", ""))
+            parse_release_version(raw_tag)
+        except ValueError as error:
+            raise RuntimeError("Dữ liệu release từ GitHub không hợp lệ.") from error
+        return payload
+    if not isinstance(payload, dict) or payload.get("draft"):
         raise RuntimeError("Dữ liệu release từ GitHub không hợp lệ.")
-    if not isinstance(payload, dict):
-        raise RuntimeError("Dữ liệu release từ GitHub không hợp lệ.")
+    try:
+        raw_tag = _strip_version_prefix(payload.get("tag_name", ""))
+        parsed_version = parse_release_version(raw_tag)
+    except ValueError as error:
+        raise RuntimeError("Dữ liệu release từ GitHub không hợp lệ.") from error
+    if payload.get("prerelease") or parsed_version.prerelease:
+        raise RuntimeError("Kênh ổn định không chấp nhận bản phát hành thử nghiệm (pre-release).")
     return payload
 
 
@@ -361,24 +427,29 @@ def get_update_status(
     with cache_lock:
         cached = cache.get("status")
         cached_prereleases = bool(cache.get("include_prereleases", False))
+        checked_at = cache.get("checked_at", 0.0)
         if (
             cached
             and not force
             and cached_prereleases == want_prereleases
-            and now - cache["checked_at"] < UPDATE_CACHE_TTL_SECONDS
+            and now - (0.0 if checked_at is None else checked_at) < UPDATE_CACHE_TTL_SECONDS
         ):
             return dict(cached)
 
         payload = fetch_payload()
-        latest_version = str(payload.get("tag_name", "")).strip().lstrip("v")
+        if not isinstance(payload, dict) or payload.get("draft"):
+            raise RuntimeError("Dữ liệu release từ GitHub không hợp lệ.")
+        latest_version = _strip_version_prefix(payload.get("tag_name", ""))
         parsed_version = parse_release_version(latest_version)
+        is_prerelease = bool(payload.get("prerelease") or parsed_version.prerelease)
+        if is_prerelease and not want_prereleases:
+            raise RuntimeError("Kênh ổn định không chấp nhận bản phát hành thử nghiệm (pre-release).")
         release_url = validate_release_url(payload.get("html_url") or LATEST_RELEASE_URL)
         try:
             select_update_assets(payload, latest_version, require_signature=True)
             install_assets_available = has_valid_public_keys(public_keys)
         except (RuntimeError, ValueError):
             install_assets_available = False
-        is_prerelease = bool(payload.get("prerelease") or parsed_version.prerelease)
         status = {
             "current_version": current_version,
             "latest_version": latest_version,
@@ -428,16 +499,18 @@ def download_release_asset(url, destination, max_bytes, *, current_version="0.0.
     total_bytes = 0
     req = urllib.request.Request(url, headers=request_headers)
     try:
-        with urlopen(req, timeout=30) as response, open(destination, "wb") as output:
-            while True:
-                chunk = response.read(1024 * 1024)
-                if not chunk:
-                    break
-                total_bytes += len(chunk)
-                if total_bytes > max_bytes:
-                    raise RuntimeError("File cập nhật vượt quá kích thước cho phép.")
-                digest.update(chunk)
-                output.write(chunk)
+        with _open_https_request(req, timeout=30, urlopen=urlopen) as response:
+            _verify_https_response(response, url)
+            with open(destination, "wb") as output:
+                while True:
+                    chunk = response.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    total_bytes += len(chunk)
+                    if total_bytes > max_bytes:
+                        raise RuntimeError("File cập nhật vượt quá kích thước cho phép.")
+                    digest.update(chunk)
+                    output.write(chunk)
     except OSError as error:
         raise RuntimeError("Không thể tải file cập nhật từ GitHub.") from error
     return digest.hexdigest(), total_bytes
@@ -451,12 +524,17 @@ def prepare_update_executable(
     current_executable,
     download_asset,
     public_keys=None,
+    include_prereleases=True,
 ):
     if not supports_update():
         raise RuntimeError("Tự cập nhật tại chỗ chỉ hỗ trợ bản portable one-file.")
+    if not isinstance(payload, dict) or payload.get("draft"):
+        raise RuntimeError("Dữ liệu release từ GitHub không hợp lệ.")
 
-    latest_version = str(payload.get("tag_name", "")).strip().lstrip("v")
-    parse_release_version(latest_version)
+    latest_version = _strip_version_prefix(payload.get("tag_name", ""))
+    parsed_version = parse_release_version(latest_version)
+    if not include_prereleases and (payload.get("prerelease") or parsed_version.prerelease):
+        raise RuntimeError("Kênh ổn định không chấp nhận bản phát hành thử nghiệm (pre-release).")
     if not is_newer_release(latest_version, current_version):
         raise RuntimeError("Bạn đang dùng phiên bản mới nhất.")
 
