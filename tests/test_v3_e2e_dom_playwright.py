@@ -1,0 +1,1282 @@
+"""Real Playwright Chromium E2E coverage for Phase 3 UI workflows.
+
+Covers:
+1. Interface language switching (vi <-> en) from Settings without raw i18n keys or console errors.
+2. Queue search, status filtering, pagination and filter reset.
+3. ASR (faster-whisper) runtime status, subtitle_source toggle, and official TTS (ElevenLabs /
+   Azure AI Speech) API key & default voice persistence without ever exposing saved keys in DOM.
+4. Auto Edit official TTS providers loaded from capabilities.tts_providers, ElevenLabs voice_id
+   input, and the ``asr`` action progress + downloadable SRT link (without loading into media tags).
+5. Virtualized SRT editor with 800 cues: bounded DOM nodes, scrolling to the bottom, editing and
+   saving with accurate state synchronization.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
+
+from werkzeug.serving import make_server
+
+_REAL_LOCALAPPDATA = os.environ.get("LOCALAPPDATA", "")
+if os.name == "nt" and _REAL_LOCALAPPDATA and "PLAYWRIGHT_BROWSERS_PATH" not in os.environ:
+    os.environ["PLAYWRIGHT_BROWSERS_PATH"] = str(Path(_REAL_LOCALAPPDATA) / "ms-playwright")
+
+try:
+    from . import _isolation
+except ImportError:
+    import _isolation  # noqa: F401
+
+import app
+
+_RAW_I18N_KEY_RE = re.compile(r"\b(?:shell|vietsub|editor|uploader|settings|app|workbench)\.[a-z0-9_]+\b")
+_UNFILLED_PLACEHOLDER_RE = re.compile(r"\{[a-zA-Z_][a-zA-Z0-9_]*\}")
+
+
+def _protect_secret(secret: str) -> str:
+    return "enc:" + secret[::-1]
+
+
+def _unprotect_secret(protected: str) -> str:
+    if not protected.startswith("enc:"):
+        raise ValueError("not an encrypted test secret")
+    return protected[4:][::-1]
+
+
+def _make_snapshot(job_id: str, project_name: str = "Phase 3 Demo") -> dict:
+    return {
+        "job_id": job_id,
+        "workspace": "editor",
+        "ready": True,
+        "availability": {"video": True, "translated_srt": True},
+        "video_url": "",
+        "manifest": {
+            "schema_version": 1,
+            "project_id": f"proj-{job_id}",
+            "project_name": project_name,
+            "crop_box": {"x": 0.04, "y": 0.64, "width": 0.92, "height": 0.30},
+            "source_resolution": {"width": 1920, "height": 1080},
+            "assets": {
+                "video": f"D:/projects/{job_id}/clip.mp4",
+                "translated_srt": f"D:/projects/{job_id}/clip.vi.srt",
+            },
+            "metadata": {"title": project_name},
+            "stages": {"vietsub": {"status": "success"}},
+        },
+    }
+
+
+def _default_capabilities(tts_providers: list[dict] | None = None) -> dict:
+    providers = tts_providers if tts_providers is not None else [
+        {"name": "capcut_internal", "label": "CapCut", "official": False, "requires_key": False, "configured": True, "default_voice": ""},
+        {"name": "edge_tts", "label": "Edge TTS", "official": False, "requires_key": False, "configured": True, "default_voice": ""},
+        {"name": "elevenlabs", "label": "ElevenLabs", "official": True, "requires_key": True, "configured": False, "default_voice": ""},
+        {"name": "azure_speech", "label": "Azure AI Speech", "official": True, "requires_key": True, "configured": False, "default_voice": ""},
+    ]
+    return {
+        "ffmpeg": True,
+        "ffprobe": True,
+        "encoders": {"libx264": True, "h264_nvenc": False},
+        "optional": {
+            "edge_tts": {"available": True, "detail": "ready", "install_command": "python -m pip install edge-tts"},
+            "audio_separator": {"available": False, "detail": "not installed", "install_command": "python -m pip install audio-separator"},
+        },
+        "presets": ["standard", "anime", "social"],
+        "fonts": ["Be Vietnam Pro"],
+        "tts_providers": providers,
+    }
+
+
+def _default_api_fixtures() -> dict[str, object]:
+    return {
+        "/api/health": {
+            "ready_local": True,
+            "ready_douyin": True,
+            "sources": {
+                "local": True,
+                "douyin": True,
+                "youtube": True,
+                "tiktok": True,
+                "bilibili": True,
+                "xiaohongshu": True,
+                "kuaishou": True,
+            },
+            "checks": {},
+        },
+        "/api/update": {"current_version": app.APP_VERSION, "update_available": False},
+        "/api/check-edge": {"connected": False, "browser": "Chrome"},
+        "/api/history": [],
+        "/api/sources/sessions": {"browser_connected": False, "sites": {}},
+        "/api/queue": {
+            "jobs": [],
+            "total": 0,
+            "matched": 0,
+            "offset": 0,
+            "limit": 50,
+            "counts": {},
+            "source_counts": {},
+            "queued_sources": [],
+            "revision": 1,
+            "running": False,
+            "current_job_id": "",
+        },
+        "/api/progress": {
+            "status": "idle",
+            "step": "resolve",
+            "logs": [],
+            "next_log_index": 0,
+            "download": {"active": False},
+        },
+        "/api/glossaries": {
+            "active_id": "default",
+            "profiles": [{"id": "default", "name": "Mặc định", "style_note": "", "entries": []}],
+        },
+        "/api/channel-presets": {"active_id": "", "presets": [], "resolved_warnings": {}},
+        "/api/uploader/profiles": {"profiles": []},
+        "/api/uploader/queue": {"jobs": []},
+        "/api/uploader/capabilities": {
+            "browser_available": False,
+            "timezone": "Asia/Saigon",
+            "scheduling": "local",
+            "default_upload_mode": "assisted",
+            "youtube_api_supported": False,
+            "platforms": [],
+        },
+        "/api/editor/capabilities": _default_capabilities(),
+        "/api/asr/status": {
+            "available": False,
+            "installed": False,
+            "reason": "Chưa cài faster-whisper.",
+            "install_command": "python -m pip install faster-whisper",
+        },
+    }
+
+
+class Phase3E2EDomPlaywrightTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        from playwright.sync_api import Error as PlaywrightError
+        from playwright.sync_api import sync_playwright
+
+        cls._testing_patch = patch.dict(app.app.config, TESTING=False)
+        cls._testing_patch.start()
+        cls.server = make_server("127.0.0.1", 0, app.app, threaded=True)
+        cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
+        cls.thread.start()
+        cls.base_url = f"http://127.0.0.1:{cls.server.server_port}"
+
+        cls._pw_manager = sync_playwright()
+        cls._pw = cls._pw_manager.start()
+        try:
+            cls.browser = cls._pw.chromium.launch(headless=True)
+        except PlaywrightError as exc:
+            cls._cleanup_class_resources()
+            if "Executable doesn't exist" in str(exc) and os.environ.get("VIETSUB_REQUIRE_BROWSER_TESTS") != "1":
+                raise unittest.SkipTest("Playwright Chromium browser binary is not installed in this environment.") from exc
+            raise
+
+    @classmethod
+    def _cleanup_class_resources(cls) -> None:
+        browser = getattr(cls, "browser", None)
+        if browser is not None:
+            browser.close()
+            cls.browser = None
+        pw = getattr(cls, "_pw", None)
+        if pw is not None:
+            pw.stop()
+            cls._pw = None
+            cls._pw_manager = None
+        server = getattr(cls, "server", None)
+        if server is not None:
+            server.shutdown()
+            server.server_close()
+            cls.server = None
+        thread = getattr(cls, "thread", None)
+        if thread is not None:
+            thread.join(5)
+            cls.thread = None
+        testing_patch = getattr(cls, "_testing_patch", None)
+        if testing_patch is not None:
+            testing_patch.stop()
+            cls._testing_patch = None
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls._cleanup_class_resources()
+
+    def setUp(self) -> None:
+        temp_dir = tempfile.TemporaryDirectory(prefix="vietsub-v3-e2e-")
+        self.addCleanup(temp_dir.cleanup)
+        self.root = Path(temp_dir.name)
+        self.config_path = self.root / "app_config.json"
+        self.enterContext(patch.object(app, "CONFIG_DIR", str(self.root)))
+        self.enterContext(patch.object(app, "CONFIG_PATH", str(self.config_path)))
+        self.enterContext(patch.object(app, "protect_text_secret", side_effect=_protect_secret))
+        self.enterContext(patch.object(app, "unprotect_config_secret", side_effect=_unprotect_secret))
+
+        self.context = self.browser.new_context(
+            viewport={"width": 1280, "height": 720},
+            reduced_motion="reduce",
+        )
+        self.addCleanup(self.context.close)
+        self.page = self.context.new_page()
+        self.page_errors: list[str] = []
+        self.console_errors: list[str] = []
+        self.page.on("pageerror", lambda err: self.page_errors.append(str(err)))
+        self.page.on(
+            "console",
+            lambda msg: self.console_errors.append(msg.text) if msg.type == "error" else None,
+        )
+
+    def _assert_clean_console(self) -> None:
+        self.assertEqual(self.page_errors, [], f"Unexpected pageerror(s): {self.page_errors}")
+        self.assertEqual(self.console_errors, [], f"Unexpected console.error(s): {self.console_errors}")
+
+    def _install_api_router(self, custom_handler=None) -> None:
+        fixtures = _default_api_fixtures()
+
+        def route_api(route) -> None:
+            parsed = urlsplit(route.request.url)
+            path = parsed.path
+            if path == "/api/events":
+                route.fulfill(
+                    status=200,
+                    content_type="text/event-stream",
+                    body=": keep-alive\n\n",
+                )
+                return
+            if custom_handler is not None and custom_handler(route, path, parsed) is True:
+                return
+            if path in fixtures and route.request.method == "GET":
+                route.fulfill(
+                    status=200,
+                    content_type="application/json",
+                    body=json.dumps(fixtures[path]),
+                )
+                return
+            route.continue_()
+
+        self.page.route("**/api/**", route_api)
+
+    def _goto_ready(self, expected_lang: str = "vi") -> None:
+        self.page.goto(self.base_url, wait_until="load")
+        self.page.wait_for_selector(
+            f"html[lang='{expected_lang}'][data-i18n-pending='false'][data-app-ready='1']",
+            state="attached",
+        )
+        self.page.wait_for_function(
+            "() => typeof VietSubWorkbench !== 'undefined' && typeof VietSubEditor !== 'undefined' && typeof VietSubI18n !== 'undefined'"
+        )
+
+    def _assert_no_raw_i18n_keys(self) -> None:
+        samples = self.page.evaluate(
+            """() => {
+                const items = [];
+                for (const el of document.querySelectorAll('[data-i18n]')) {
+                    for (const node of el.childNodes) {
+                        if (node.nodeType === 3 && node.nodeValue.trim()) {
+                            items.push(node.nodeValue.trim());
+                        }
+                    }
+                }
+                for (const el of document.querySelectorAll('[data-i18n-attr]')) {
+                    const spec = el.getAttribute('data-i18n-attr') || '';
+                    for (const pair of spec.split(';')) {
+                        const name = pair.split(':')[0];
+                        if (name) {
+                            const val = el.getAttribute(name);
+                            if (val) items.push(val);
+                        }
+                    }
+                }
+                return items;
+            }"""
+        )
+        self.assertGreater(len(samples), 50)
+        raw_hits = [text for text in samples if _RAW_I18N_KEY_RE.search(text) or "key.missing" in text]
+        self.assertEqual(raw_hits, [], f"Found untranslated raw i18n keys: {raw_hits[:10]}")
+        placeholder_hits = [text for text in samples if _UNFILLED_PLACEHOLDER_RE.search(text)]
+        self.assertEqual(placeholder_hits, [], f"Found unfilled i18n placeholders: {placeholder_hits[:10]}")
+
+    def test_ui_language_switch_vi_en_roundtrip(self) -> None:
+        self._install_api_router()
+        self._goto_ready(expected_lang="vi")
+
+        # 1. Verify Vietnamese text on main tabs, source tabs, action buttons and Settings drawer.
+        self.assertEqual(self.page.locator("#settings-open-btn").inner_text().strip(), "Thiết lập")
+        self.assertEqual(self.page.locator("#workspace-uploader-tab").inner_text().strip(), "Đăng")
+        self.assertEqual(self.page.locator("#workspace-uploader-tab").get_attribute("aria-label"), "Đăng đa nền tảng")
+        self.assertEqual(self.page.locator("#source-link-tab").inner_text().strip(), "Dán link")
+        self.assertEqual(self.page.locator("#source-local-tab").inner_text().strip(), "File nội bộ")
+        self.assertEqual(self.page.locator("#prepare-btn").inner_text().strip(), "Tải preview")
+        self.assertEqual(self.page.locator("#batch-queue-btn").inner_text().strip(), "Thêm nhiều link")
+        self.assertEqual(self.page.locator("#add-queue-btn").inner_text().strip(), "Thêm vào hàng đợi →")
+        self.assertEqual(self.page.locator("#start-queue-btn").inner_text().strip(), "Chạy hàng đợi")
+
+        self.page.locator("#settings-open-btn").click()
+        self.assertFalse(self.page.locator("#settings-drawer").is_hidden())
+        self.assertEqual(self.page.locator("#settings-title").inner_text().strip(), "Thiết lập")
+        self.assertEqual(self.page.locator("#settings-general-tab").inner_text().strip(), "Chung & Hệ thống")
+        self.assertEqual(self.page.locator("#settings-translation-tab").inner_text().strip(), "Dịch thuật & Từ điển")
+        self.assertEqual(self.page.locator("#settings-presets-tab").inner_text().strip(), "Hồ sơ kênh")
+        self.assertEqual(self.page.locator("#setting-ui-language").input_value(), "vi")
+        self._assert_no_raw_i18n_keys()
+
+        # 2. Switch language directly from Settings (vi -> en); page reloads with ?lang=en and persists it.
+        with (
+            self.page.expect_navigation(wait_until="load"),
+            self.page.expect_response(
+                lambda resp: resp.url.endswith("/api/settings") and resp.request.method == "POST" and resp.status == 200
+            ),
+        ):
+            self.page.locator("#setting-ui-language").select_option("en")
+
+        self.page.wait_for_selector(
+            "html[lang='en'][data-i18n-pending='false'][data-app-ready='1']",
+            state="attached",
+        )
+        self.page.wait_for_function("() => window.location.search === ''")
+
+        # Main tabs, source tabs and action buttons update immediately to English.
+        self.assertEqual(self.page.locator("#settings-open-btn").inner_text().strip(), "Settings")
+        self.assertEqual(self.page.locator("#workspace-uploader-tab").inner_text().strip(), "Publish")
+        self.assertEqual(self.page.locator("#workspace-uploader-tab").get_attribute("aria-label"), "Publish Hub")
+        self.assertIn("Subtitle recognition", self.page.locator("#workspace-vietsub-tab").get_attribute("title") or "")
+        self.assertIn("Project handover", self.page.locator("#workspace-editor-tab").get_attribute("title") or "")
+        self.assertEqual(self.page.locator("#source-link-tab").inner_text().strip(), "Paste link")
+        self.assertEqual(self.page.locator("#source-local-tab").inner_text().strip(), "Local file")
+        self.assertEqual(self.page.locator("#prepare-btn").inner_text().strip(), "Load preview")
+        self.assertEqual(self.page.locator("#batch-queue-btn").inner_text().strip(), "Add multiple links")
+        self.assertEqual(self.page.locator("#add-queue-btn").inner_text().strip(), "Add to queue →")
+        self.assertEqual(self.page.locator("#start-queue-btn").inner_text().strip(), "Run queue")
+
+        # Auto Edit tab labels and buttons are also translated cleanly.
+        self.page.locator("#workspace-editor-tab").click()
+        self.assertEqual(self.page.locator("#editor-save-btn").inner_text().strip(), "Save settings")
+        self.assertEqual(self.page.locator("#editor-inspector-frame-tab").inner_text().strip(), "Frame & mask")
+        self.assertEqual(self.page.locator("#editor-inspector-audio-tab").inner_text().strip(), "Audio & TTS")
+        self.assertEqual(self.page.locator("#editor-inspector-subtitle-tab").inner_text().strip(), "Subtitles & logo")
+        self.assertEqual(self.page.locator("#editor-inspector-export-tab").inner_text().strip(), "Publishing")
+        self.page.locator("#editor-inspector-audio-tab").click()
+        self.assertEqual(self.page.locator("#editor-asr-btn").inner_text().strip(), "Transcribe speech (ASR → SRT)")
+
+        # Settings drawer renders in English with saved ui_language = "en".
+        self.page.locator("#workspace-vietsub-tab").click()
+        self.page.locator("#settings-open-btn").click()
+        self.assertEqual(self.page.locator("#settings-title").inner_text().strip(), "Settings")
+        self.assertEqual(self.page.locator("#settings-general-tab").inner_text().strip(), "General & system")
+        self.assertEqual(self.page.locator("#settings-translation-tab").inner_text().strip(), "Translation & glossary")
+        self.assertEqual(self.page.locator("#settings-presets-tab").inner_text().strip(), "Channel profiles")
+        self.assertEqual(self.page.locator('label[for="setting-ui-language"]').inner_text().strip(), "Interface language")
+        self.assertEqual(self.page.locator("#setting-ui-language").input_value(), "en")
+        self._assert_no_raw_i18n_keys()
+
+        # Reloading without ?lang= preserves English from saved config.
+        self.page.reload(wait_until="load")
+        self.page.wait_for_selector(
+            "html[lang='en'][data-i18n-pending='false'][data-app-ready='1']",
+            state="attached",
+        )
+        self.assertEqual(self.page.locator("#settings-open-btn").inner_text().strip(), "Settings")
+
+        # 3. Switch back (en -> vi) right on Settings and confirm full Vietnamese restoration.
+        self.page.locator("#settings-open-btn").click()
+        with (
+            self.page.expect_navigation(wait_until="load"),
+            self.page.expect_response(
+                lambda resp: resp.url.endswith("/api/settings") and resp.request.method == "POST" and resp.status == 200
+            ),
+        ):
+            self.page.locator("#setting-ui-language").select_option("vi")
+
+        self.page.wait_for_selector(
+            "html[lang='vi'][data-i18n-pending='false'][data-app-ready='1']",
+            state="attached",
+        )
+        self.page.wait_for_function("() => window.location.search === ''")
+        self.assertEqual(self.page.locator("#settings-open-btn").inner_text().strip(), "Thiết lập")
+        self.assertEqual(self.page.locator("#workspace-uploader-tab").inner_text().strip(), "Đăng")
+        self.assertEqual(self.page.locator("#prepare-btn").inner_text().strip(), "Tải preview")
+        self.page.locator("#settings-open-btn").click()
+        self.assertEqual(self.page.locator("#settings-general-tab").inner_text().strip(), "Chung & Hệ thống")
+        self.assertEqual(self.page.locator("#setting-ui-language").input_value(), "vi")
+        self._assert_no_raw_i18n_keys()
+
+        self._assert_clean_console()
+
+    def test_queue_search_status_filter_and_pagination(self) -> None:
+        jobs: list[dict] = [
+            {
+                "id": "th-1",
+                "position": 1,
+                "status": "success",
+                "project_name": "Tiên Hiệp Tập 1",
+                "source_type": "douyin",
+                "video_id": "dy-th-1",
+                "step": "done",
+                "ocr_lang": "ch",
+                "result": {"translated_srt": "th1.vi.srt"},
+                "result_ready": True,
+            },
+            {
+                "id": "th-2",
+                "position": 2,
+                "status": "error",
+                "project_name": "Tiên Hiệp Tập 2",
+                "source_type": "youtube",
+                "video_id": "yt-th-2",
+                "step": "ocr",
+                "ocr_lang": "ch",
+                "error": "VideOCR timeout",
+                "result": {},
+            },
+            {
+                "id": "th-3",
+                "position": 3,
+                "status": "queued",
+                "project_name": "Tiên Hiệp Tập 3",
+                "source_type": "douyin",
+                "video_id": "dy-th-3",
+                "step": "resolve",
+                "ocr_lang": "ch",
+                "result": {},
+            },
+            {
+                "id": "th-4",
+                "position": 4,
+                "status": "cancelled",
+                "project_name": "Tiên Hiệp Tập 4",
+                "source_type": "local",
+                "video_id": "local-th-4",
+                "step": "translate",
+                "ocr_lang": "ch",
+                "result": {},
+            },
+            {
+                "id": "run-1",
+                "position": 5,
+                "status": "running",
+                "project_name": "Kiếm Lai Đang Chạy",
+                "source_type": "tiktok",
+                "video_id": "tt-run-1",
+                "step": "ocr",
+                "ocr_lang": "ch",
+                "result": {},
+            },
+        ]
+        statuses_cycle = ("queued", "success", "error", "cancelled")
+        sources_cycle = ("douyin", "youtube", "local", "tiktok")
+        for idx in range(6, 66):
+            st = statuses_cycle[(idx - 6) % len(statuses_cycle)]
+            src = sources_cycle[(idx - 6) % len(sources_cycle)]
+            jobs.append(
+                {
+                    "id": f"job-{idx:03d}",
+                    "position": idx,
+                    "status": st,
+                    "project_name": f"Đấu La Tập {idx:02d}",
+                    "source_type": src,
+                    "video_id": f"vid-{idx:03d}",
+                    "step": "done" if st == "success" else "resolve",
+                    "ocr_lang": "ch",
+                    "result": {"translated_srt": f"j{idx}.vi.srt"} if st == "success" else {},
+                    "result_ready": st == "success",
+                }
+            )
+
+        counts: dict[str, int] = {}
+        source_counts: dict[str, int] = {}
+        queued_sources_set: set[str] = set()
+        for job in jobs:
+            counts[job["status"]] = counts.get(job["status"], 0) + 1
+            source_counts[job["source_type"]] = source_counts.get(job["source_type"], 0) + 1
+            if job["status"] == "queued":
+                queued_sources_set.add(job["source_type"])
+
+        queue_requests: list[dict[str, str]] = []
+
+        def handle_api(route, path, parsed) -> bool:
+            if path == "/api/queue" and route.request.method == "GET":
+                params = {k: v[0] for k, v in parse_qs(parsed.query).items()}
+                queue_requests.append(params)
+                text = params.get("q", "").strip().lower()
+                status_filter = params.get("status", "")
+                source_filter = params.get("source", "")
+                offset = int(params.get("offset", "0"))
+                limit = int(params.get("limit", "50"))
+                matching = [
+                    job
+                    for job in jobs
+                    if (
+                        not text
+                        or text in job["project_name"].lower()
+                        or text in job["video_id"].lower()
+                    )
+                    and (not status_filter or job["status"] == status_filter)
+                    and (not source_filter or job["source_type"] == source_filter)
+                ]
+                route.fulfill(
+                    status=200,
+                    content_type="application/json",
+                    body=json.dumps(
+                        {
+                            "jobs": matching[offset : offset + limit],
+                            "total": len(jobs),
+                            "matched": len(matching),
+                            "offset": offset,
+                            "limit": limit,
+                            "counts": counts,
+                            "source_counts": source_counts,
+                            "queued_sources": sorted(queued_sources_set),
+                            "revision": 10,
+                            "running": True,
+                            "current_job_id": "run-1",
+                        }
+                    ),
+                )
+                return True
+            return False
+
+        self._install_api_router(handle_api)
+        self._goto_ready(expected_lang="vi")
+
+        # 1. Initial load: 65 total jobs across 2 pages (50 on page 1).
+        self.assertFalse(self.page.locator("#queue-filter-bar").is_hidden())
+        self.assertTrue(self.page.locator("#queue-filter-clear").is_hidden())
+        self.assertEqual(self.page.locator("#queue-count").inner_text().strip(), "65")
+        self.assertEqual(self.page.locator("#queue-list .queue-item").count(), 50)
+        self.assertFalse(self.page.locator("#queue-pager").is_hidden())
+        self.assertEqual(self.page.locator("#queue-page-label").inner_text().strip(), "Trang 1/2 · 65 job")
+        self.assertTrue(self.page.locator("#queue-page-prev").is_disabled())
+        self.assertFalse(self.page.locator("#queue-page-next").is_disabled())
+
+        # Status select reflects whole-queue counts per status.
+        error_opt_text = self.page.locator('#queue-filter-status option[value="error"]').inner_text()
+        self.assertIn(f"({counts['error']})", error_opt_text)
+
+        # 2. Pagination: go to page 2 (15 items) and back to page 1 (50 items).
+        self.page.locator("#queue-page-next").click()
+        self.page.wait_for_function("() => document.querySelectorAll('#queue-list .queue-item').length === 15")
+        self.assertEqual(self.page.locator("#queue-page-label").inner_text().strip(), "Trang 2/2 · 65 job")
+        self.assertFalse(self.page.locator("#queue-page-prev").is_disabled())
+        self.assertTrue(self.page.locator("#queue-page-next").is_disabled())
+        self.assertEqual(queue_requests[-1].get("offset"), "50")
+
+        self.page.locator("#queue-page-prev").click()
+        self.page.wait_for_function("() => document.querySelectorAll('#queue-list .queue-item').length === 50")
+        self.assertEqual(self.page.locator("#queue-page-label").inner_text().strip(), "Trang 1/2 · 65 job")
+
+        # Move to page 2 again, then apply a search filter -> must reset back to page 1 (offset=0).
+        self.page.locator("#queue-page-next").click()
+        self.page.wait_for_function("() => document.querySelectorAll('#queue-list .queue-item').length === 15")
+
+        # 3. Search input (debounced input event) filters list accurately.
+        self.page.locator("#queue-search").fill("Tiên Hiệp")
+        self.page.wait_for_function("() => document.querySelectorAll('#queue-list .queue-item').length === 4")
+        self.assertEqual(queue_requests[-1].get("q"), "Tiên Hiệp")
+        self.assertEqual(queue_requests[-1].get("offset"), "0")
+        self.assertEqual(self.page.locator("#queue-count").inner_text().strip(), "4/65")
+        self.assertFalse(self.page.locator("#queue-filter-clear").is_hidden())
+        self.assertTrue(self.page.locator("#queue-pager").is_hidden())
+        rendered_names = self.page.locator("#queue-list .queue-name").all_inner_texts()
+        self.assertEqual(
+            rendered_names,
+            ["Tiên Hiệp Tập 1", "Tiên Hiệp Tập 2", "Tiên Hiệp Tập 3", "Tiên Hiệp Tập 4"],
+        )
+
+        # 4. Combine with status filter ("error") -> narrows down to 1 matching error job.
+        self.page.locator("#queue-filter-status").select_option("error")
+        self.page.wait_for_function("() => document.querySelectorAll('#queue-list .queue-item').length === 1")
+        self.assertEqual(queue_requests[-1].get("q"), "Tiên Hiệp")
+        self.assertEqual(queue_requests[-1].get("status"), "error")
+        self.assertEqual(self.page.locator("#queue-count").inner_text().strip(), "1/65")
+        self.assertEqual(self.page.locator("#queue-list .queue-item").first.get_attribute("data-job-id"), "th-2")
+
+        # 5. Non-matching search shows the empty-match panel while keeping filter bar visible.
+        self.page.locator("#queue-search").fill("khong-ton-tai-xyz")
+        self.page.wait_for_selector("#queue-list .queue-no-match")
+        self.assertFalse(self.page.locator("#queue-filter-bar").is_hidden())
+        self.assertEqual(self.page.locator("#queue-count").inner_text().strip(), "0/65")
+
+        # 6. Clear filters restores full 65-item paginated queue cleanly.
+        self.page.locator("#queue-filter-clear").click()
+        self.page.wait_for_function("() => document.querySelectorAll('#queue-list .queue-item').length === 50")
+        self.assertEqual(self.page.locator("#queue-search").input_value(), "")
+        self.assertEqual(self.page.locator("#queue-filter-status").input_value(), "")
+        self.assertEqual(self.page.locator("#queue-filter-source").input_value(), "")
+        self.assertTrue(self.page.locator("#queue-filter-clear").is_hidden())
+        self.assertEqual(self.page.locator("#queue-count").inner_text().strip(), "65")
+        self.assertFalse(self.page.locator("#queue-pager").is_hidden())
+        self.assertEqual(self.page.locator("#queue-page-label").inner_text().strip(), "Trang 1/2 · 65 job")
+
+        # 7. Status-only filter ("success") updates to exact success count, then clear restores all.
+        self.page.locator("#queue-filter-status").select_option("success")
+        self.page.wait_for_function(
+            f"() => document.querySelectorAll('#queue-list .queue-item').length === {counts['success']}"
+        )
+        self.assertEqual(self.page.locator("#queue-count").inner_text().strip(), f"{counts['success']}/65")
+        self.page.locator("#queue-filter-clear").click()
+        self.page.wait_for_function("() => document.querySelectorAll('#queue-list .queue-item').length === 50")
+        self.assertEqual(self.page.locator("#queue-count").inner_text().strip(), "65")
+
+        self._assert_clean_console()
+
+    def test_asr_and_official_tts_settings_hide_saved_keys(self) -> None:
+        el_secret = "sk_live_elevenlabs_secret_9876543210abcdef"
+        az_secret = "az_speech_secret_key_0123456789fedcba"
+        asr_state = {
+            "available": False,
+            "installed": False,
+            "reason": "Chưa cài faster-whisper trong runtime",
+            "install_command": "python -m pip install faster-whisper",
+        }
+        audio_response_bodies: list[str] = []
+
+        def handle_api(route, path, _parsed) -> bool:
+            if path == "/api/asr/status" and route.request.method == "GET":
+                route.fulfill(
+                    status=200,
+                    content_type="application/json",
+                    body=json.dumps(asr_state),
+                )
+                return True
+            # Let /api/audio/settings hit the real Flask server so encryption & view logic run end-to-end.
+            return False
+
+        self._install_api_router(handle_api)
+        self._goto_ready(expected_lang="vi")
+
+        # 1. Open Settings -> verify /api/asr/status renders unavailable, then ready after re-check.
+        with self.page.expect_response(lambda r: urlsplit(r.url).path == "/api/asr/status" and r.status == 200):
+            self.page.locator("#settings-open-btn").click()
+        self.page.wait_for_function(
+            "() => document.getElementById('setting-asr-status-pill').textContent.trim() === 'Chưa cài đặt'"
+        )
+        self.assertEqual(
+            self.page.locator("#setting-asr-status-detail").inner_text().strip(),
+            "Chưa cài faster-whisper trong runtime",
+        )
+
+        asr_state.update(
+            {
+                "available": True,
+                "installed": True,
+                "reason": "faster-whisper 1.1.0 ready (CUDA)",
+            }
+        )
+        with self.page.expect_response(lambda r: urlsplit(r.url).path == "/api/asr/status" and r.status == 200):
+            self.page.locator("#check-asr-status-btn").click()
+        self.page.wait_for_function(
+            "() => document.getElementById('setting-asr-status-pill').textContent.trim() === 'Sẵn sàng'"
+        )
+        self.assertEqual(
+            self.page.locator("#setting-asr-status-detail").inner_text().strip(),
+            "faster-whisper 1.1.0 ready (CUDA)",
+        )
+
+        # 2. Toggle subtitle_source OCR -> ASR -> OCR -> ASR and verify persistence.
+        self.assertEqual(self.page.locator("#setting-subtitle-source").input_value(), "ocr")
+        for target_source in ("asr", "ocr", "asr"):
+            with self.page.expect_response(
+                lambda r: urlsplit(r.url).path == "/api/audio/settings"
+                and r.request.method == "POST"
+                and r.status == 200
+            ):
+                self.page.locator("#setting-subtitle-source").select_option(target_source)
+            self.assertEqual(self.page.locator("#setting-subtitle-source").input_value(), target_source)
+
+        # 3. Save ElevenLabs API key and default voice_id.
+        self.assertEqual(self.page.locator("#elevenlabs-key-status").inner_text().strip(), "Chưa cấu hình")
+        self.assertTrue(self.page.locator("#elevenlabs-key-clear-btn").is_disabled())
+        self.page.locator("#elevenlabs-key-edit-btn").click()
+        self.assertFalse(self.page.locator("#elevenlabs-key-editor").is_hidden())
+        self.assertEqual(self.page.locator("#setting-elevenlabs-api-key").get_attribute("type"), "password")
+        self.page.locator("#setting-elevenlabs-api-key").fill(el_secret)
+        with self.page.expect_response(
+            lambda r: urlsplit(r.url).path == "/api/audio/settings"
+            and r.request.method == "POST"
+            and r.status == 200
+        ) as el_key_resp:
+            self.page.locator("#elevenlabs-key-save-btn").click()
+        audio_response_bodies.append(el_key_resp.value.text())
+
+        self.page.wait_for_function("() => document.getElementById('elevenlabs-key-editor').hidden === true")
+        self.assertEqual(self.page.locator("#setting-elevenlabs-api-key").input_value(), "")
+        self.assertEqual(self.page.locator("#elevenlabs-key-status").inner_text().strip(), "Đã cấu hình")
+        self.assertEqual(self.page.locator("#elevenlabs-key-edit-btn").inner_text().strip(), "Cập nhật API key")
+        self.assertFalse(self.page.locator("#elevenlabs-key-clear-btn").is_disabled())
+
+        self.page.locator("#setting-elevenlabs-voice-id").fill("JBFqnCBsd6RMkjVDRZzb")
+        with self.page.expect_response(
+            lambda r: urlsplit(r.url).path == "/api/audio/settings"
+            and r.request.method == "POST"
+            and r.status == 200
+        ) as el_voice_resp:
+            self.page.locator("#setting-elevenlabs-voice-id").dispatch_event("change")
+        audio_response_bodies.append(el_voice_resp.value.text())
+
+        # 4. Switch official TTS panel to Azure AI Speech and save API key, region & default voice.
+        self.page.locator("#setting-tts-provider").select_option("azure_speech")
+        self.assertTrue(self.page.locator("#elevenlabs-tts-settings").is_hidden())
+        self.assertFalse(self.page.locator("#azure-tts-settings").is_hidden())
+        self.assertEqual(self.page.locator("#azure-key-status").inner_text().strip(), "Chưa cấu hình")
+
+        self.page.locator("#azure-key-edit-btn").click()
+        self.assertFalse(self.page.locator("#azure-key-editor").is_hidden())
+        self.assertEqual(self.page.locator("#setting-azure-api-key").get_attribute("type"), "password")
+        self.page.locator("#setting-azure-api-key").fill(az_secret)
+        with self.page.expect_response(
+            lambda r: urlsplit(r.url).path == "/api/audio/settings"
+            and r.request.method == "POST"
+            and r.status == 200
+        ) as az_key_resp:
+            self.page.locator("#azure-key-save-btn").click()
+        audio_response_bodies.append(az_key_resp.value.text())
+
+        self.page.wait_for_function("() => document.getElementById('azure-key-editor').hidden === true")
+        self.assertEqual(self.page.locator("#setting-azure-api-key").input_value(), "")
+        self.assertEqual(self.page.locator("#azure-key-status").inner_text().strip(), "Đã cấu hình")
+        self.assertFalse(self.page.locator("#azure-key-clear-btn").is_disabled())
+
+        self.page.locator("#setting-azure-region").fill("southeastasia")
+        with self.page.expect_response(
+            lambda r: urlsplit(r.url).path == "/api/audio/settings"
+            and r.request.method == "POST"
+            and r.status == 200
+        ) as az_region_resp:
+            self.page.locator("#setting-azure-region").dispatch_event("change")
+        audio_response_bodies.append(az_region_resp.value.text())
+
+        with self.page.expect_response(
+            lambda r: urlsplit(r.url).path == "/api/audio/settings"
+            and r.request.method == "POST"
+            and r.status == 200
+        ) as az_voice_resp:
+            self.page.locator("#setting-azure-voice").select_option("vi-VN-NamMinhNeural")
+        audio_response_bodies.append(az_voice_resp.value.text())
+        self.assertEqual(self.page.locator("#setting-tts-provider-status").inner_text().strip(), "Đã cấu hình")
+
+        # 5. Close Settings, reload the entire page, reopen Settings, and verify NO plain-text keys leak.
+        self.page.locator("#settings-close-btn").click()
+        self.page.reload(wait_until="load")
+        self.page.wait_for_selector("html[data-app-ready='1']", state="attached")
+
+        with self.page.expect_response(
+            lambda r: urlsplit(r.url).path == "/api/audio/settings"
+            and r.request.method == "GET"
+            and r.status == 200
+        ) as reload_get_resp:
+            self.page.locator("#settings-open-btn").click()
+        audio_response_bodies.append(reload_get_resp.value.text())
+        self.assertEqual(len(audio_response_bodies), 6)
+
+        self.page.wait_for_function(
+            "() => document.getElementById('elevenlabs-key-status').textContent.trim() === 'Đã cấu hình'"
+        )
+        self.assertEqual(self.page.locator("#setting-subtitle-source").input_value(), "asr")
+        self.assertEqual(self.page.locator("#setting-elevenlabs-voice-id").input_value(), "JBFqnCBsd6RMkjVDRZzb")
+        self.assertEqual(self.page.locator("#setting-elevenlabs-api-key").input_value(), "")
+
+        # Even opening the key update editor must leave the password input completely blank.
+        self.page.locator("#elevenlabs-key-edit-btn").click()
+        self.assertEqual(self.page.locator("#setting-elevenlabs-api-key").input_value(), "")
+        self.page.locator("#elevenlabs-key-cancel-btn").click()
+
+        self.page.locator("#setting-tts-provider").select_option("azure_speech")
+        self.assertEqual(self.page.locator("#azure-key-status").inner_text().strip(), "Đã cấu hình")
+        self.assertEqual(self.page.locator("#setting-tts-provider-status").inner_text().strip(), "Đã cấu hình")
+        self.assertEqual(self.page.locator("#setting-azure-region").input_value(), "southeastasia")
+        self.assertEqual(self.page.locator("#setting-azure-voice").input_value(), "vi-VN-NamMinhNeural")
+        self.assertEqual(self.page.locator("#setting-azure-api-key").input_value(), "")
+        self.page.locator("#azure-key-edit-btn").click()
+        self.assertEqual(self.page.locator("#setting-azure-api-key").input_value(), "")
+        self.page.locator("#azure-key-cancel-btn").click()
+
+        dom_snapshot = self.page.evaluate(
+            """() => ({
+                html: document.documentElement.outerHTML,
+                values: Array.from(document.querySelectorAll('input, textarea')).map(el => el.value || ''),
+            })"""
+        )
+        saved_config_text = self.config_path.read_text(encoding="utf-8")
+        for secret in (el_secret, az_secret):
+            self.assertNotIn(secret, dom_snapshot["html"], "Saved API key leaked into DOM HTML!")
+            self.assertFalse(
+                any(secret in val for val in dom_snapshot["values"]),
+                "Saved API key leaked into an input/textarea value!",
+            )
+            self.assertFalse(
+                any(secret in body for body in audio_response_bodies),
+                "Saved API key leaked in /api/audio/settings response!",
+            )
+            self.assertNotIn(secret, saved_config_text, "Saved API key stored as plain text in config file!")
+
+        self._assert_clean_console()
+
+    def test_auto_edit_official_tts_providers_and_asr_action(self) -> None:
+        state = {"elevenlabs_configured": False, "asr_polls": 0}
+        submitted_jobs: list[dict] = []
+        snapshot = _make_snapshot("job-asr", "Clip ASR & TTS")
+
+        def current_caps() -> dict:
+            return _default_capabilities(
+                tts_providers=[
+                    {
+                        "name": "capcut_internal",
+                        "label": "CapCut",
+                        "official": False,
+                        "requires_key": False,
+                        "configured": True,
+                        "default_voice": "",
+                    },
+                    {
+                        "name": "edge_tts",
+                        "label": "Edge TTS",
+                        "official": False,
+                        "requires_key": False,
+                        "configured": True,
+                        "default_voice": "",
+                    },
+                    {
+                        "name": "elevenlabs",
+                        "label": "ElevenLabs",
+                        "official": True,
+                        "requires_key": True,
+                        "configured": state["elevenlabs_configured"],
+                        "default_voice": "JBFqnCBsd6RMkjVDRZzb",
+                    },
+                    {
+                        "name": "azure_speech",
+                        "label": "Azure AI Speech",
+                        "official": True,
+                        "requires_key": True,
+                        "configured": True,
+                        "default_voice": "vi-VN-NamMinhNeural",
+                    },
+                ]
+            )
+
+        def handle_api(route, path, _parsed) -> bool:
+            method = route.request.method
+            if path == "/api/editor/capabilities" and method == "GET":
+                route.fulfill(
+                    status=200,
+                    content_type="application/json",
+                    body=json.dumps(current_caps()),
+                )
+                return True
+            if path == "/api/editor/projects/job-asr" and method == "GET":
+                route.fulfill(
+                    status=200,
+                    content_type="application/json",
+                    body=json.dumps(
+                        {
+                            "snapshot": snapshot,
+                            "options": {
+                                "mask_mode": "boxblur",
+                                "crop_box": snapshot["manifest"]["crop_box"],
+                                "tts_provider": "capcut_internal",
+                                "tts_voice": "",
+                            },
+                            "active_task": None,
+                            "last_render": None,
+                        }
+                    ),
+                )
+                return True
+            if path == "/api/editor/projects/job-asr/srt" and method == "GET":
+                route.fulfill(
+                    status=200,
+                    content_type="application/json",
+                    body=json.dumps(
+                        {
+                            "job_id": "job-asr",
+                            "cues": [
+                                {"index": 1, "start_ms": 0, "end_ms": 2000, "text": "Xin chào", "raw_text": "你好"},
+                            ],
+                            "has_raw": True,
+                            "has_backup": False,
+                            "locked": False,
+                        }
+                    ),
+                )
+                return True
+            if path == "/api/editor/jobs" and method == "POST":
+                body = json.loads(route.request.post_data or "{}")
+                submitted_jobs.append(body)
+                route.fulfill(
+                    status=202,
+                    content_type="application/json",
+                    body=json.dumps(
+                        {
+                            "id": "asr-task-1",
+                            "job_id": body.get("job_id", "job-asr"),
+                            "action": body.get("action", "asr"),
+                            "status": "queued",
+                            "phase": "prepare",
+                            "percent": 0,
+                            "fps": None,
+                            "error": "",
+                            "warnings": [],
+                            "output_url": "",
+                            "output_kind": "subtitle",
+                            "output_path": "",
+                        }
+                    ),
+                )
+                return True
+            if path == "/api/editor/jobs/asr-task-1" and method == "GET":
+                state["asr_polls"] += 1
+                poll_no = state["asr_polls"]
+                if poll_no == 1:
+                    payload = {
+                        "id": "asr-task-1",
+                        "job_id": "job-asr",
+                        "action": "asr",
+                        "status": "running",
+                        "phase": "asr_model",
+                        "percent": 25,
+                        "fps": None,
+                        "message": "Đang nạp model Whisper...",
+                        "error": "",
+                        "warnings": [],
+                        "output_url": "",
+                        "output_kind": "subtitle",
+                        "output_path": "",
+                    }
+                elif poll_no == 2:
+                    payload = {
+                        "id": "asr-task-1",
+                        "job_id": "job-asr",
+                        "action": "asr",
+                        "status": "running",
+                        "phase": "asr",
+                        "percent": 70,
+                        "fps": None,
+                        "message": "Đang nhận dạng giọng nói: 18 đoạn (70%).",
+                        "error": "",
+                        "warnings": [],
+                        "output_url": "",
+                        "output_kind": "subtitle",
+                        "output_path": "",
+                    }
+                else:
+                    payload = {
+                        "id": "asr-task-1",
+                        "job_id": "job-asr",
+                        "action": "asr",
+                        "status": "success",
+                        "phase": "asr_done",
+                        "percent": 100,
+                        "fps": None,
+                        "message": "",
+                        "error": "",
+                        "warnings": [],
+                        "output_kind": "subtitle",
+                        "output_path": "D:/projects/job-asr/clip.asr.20261208.srt",
+                        "output_url": "/api/editor/jobs/asr-task-1/output?signature=valid-sig",
+                        "cues": 18,
+                        "language": "zh",
+                    }
+                route.fulfill(status=200, content_type="application/json", body=json.dumps(payload))
+                return True
+            return False
+
+        self._install_api_router(handle_api)
+        self._goto_ready(expected_lang="vi")
+
+        # Open Auto Edit, receive project, switch inspector to Audio & TTS.
+        self.page.locator("#workspace-editor-tab").click()
+        self.page.evaluate("(snap) => VietSubWorkbench.projectReceived('editor', snap)", snapshot)
+        self.page.wait_for_function(
+            "() => !VietSubEditor.state().loading && !document.getElementById('editor-options-fieldset').disabled"
+        )
+        self.page.locator("#editor-inspector-audio-tab").click()
+
+        # 1. Provider list is populated from capabilities.tts_providers.
+        provider_options = self.page.evaluate(
+            """() => Array.from(document.getElementById('editor-tts-provider').options).map(o => ({
+                value: o.value,
+                text: o.textContent.trim(),
+            }))"""
+        )
+        self.assertEqual(
+            [opt["value"] for opt in provider_options],
+            ["capcut_internal", "edge_tts", "elevenlabs", "azure_speech"],
+        )
+        self.assertIn("chưa cấu hình", provider_options[2]["text"])
+        self.assertIn("chính thức", provider_options[3]["text"])
+
+        # 2. Selecting ElevenLabs reveals voice_id input, prefills default_voice, and gates unconfigured TTS.
+        self.page.locator("#editor-tts-provider").select_option("elevenlabs")
+        self.assertFalse(self.page.locator("#editor-tts-voice-id-wrap").is_hidden())
+        self.assertEqual(self.page.locator("#editor-tts-voice-id").input_value(), "JBFqnCBsd6RMkjVDRZzb")
+        self.assertEqual(
+            self.page.evaluate("() => VietSubEditor.state().options.tts_voice"),
+            "JBFqnCBsd6RMkjVDRZzb",
+        )
+        self.assertTrue(self.page.locator("#editor-tts-generate-btn").is_disabled())
+
+        # Direct voice_id typing syncs into Auto Edit state.
+        self.page.locator("#editor-tts-voice-id").fill("CustomVoiceId99999")
+        self.assertEqual(
+            self.page.evaluate("() => VietSubEditor.state().options.tts_voice"),
+            "CustomVoiceId99999",
+        )
+
+        # Once ElevenLabs is configured, capabilities refresh enables TTS generation.
+        state["elevenlabs_configured"] = True
+        with self.page.expect_response(lambda r: urlsplit(r.url).path == "/api/editor/capabilities" and r.status == 200):
+            self.page.evaluate("() => document.dispatchEvent(new CustomEvent('vietsub:audio-settings-updated'))")
+        self.page.wait_for_function("() => !document.getElementById('editor-tts-generate-btn').disabled")
+        el_label = self.page.locator('#editor-tts-provider option[value="elevenlabs"]').inner_text()
+        self.assertIn("chính thức", el_label)
+
+        # 3. Selecting Azure AI Speech hides ElevenLabs voice_id field and prefills Azure default_voice.
+        self.page.locator("#editor-tts-provider").select_option("azure_speech")
+        self.assertTrue(self.page.locator("#editor-tts-voice-id-wrap").is_hidden())
+        self.assertEqual(self.page.locator("#editor-tts-voice").input_value(), "vi-VN-NamMinhNeural")
+        self.assertEqual(
+            self.page.evaluate("() => VietSubEditor.state().options.tts_voice"),
+            "vi-VN-NamMinhNeural",
+        )
+        self.assertFalse(self.page.locator("#editor-tts-generate-btn").is_disabled())
+
+        # 4. Clicking ASR button sends action="asr", displays live progress, and exposes SRT link only.
+        self.assertFalse(self.page.locator("#editor-asr-btn").is_disabled())
+        with self.page.expect_response(
+            lambda r: urlsplit(r.url).path == "/api/editor/jobs" and r.request.method == "POST"
+        ):
+            self.page.locator("#editor-asr-btn").click()
+
+        self.assertEqual(len(submitted_jobs), 1)
+        self.assertEqual(submitted_jobs[0]["job_id"], "job-asr")
+        self.assertEqual(submitted_jobs[0]["action"], "asr")
+
+        # Observe intermediate ASR progress before completion.
+        self.page.wait_for_function(
+            "() => document.getElementById('editor-task-stage').textContent.includes('Đang nạp model Whisper')"
+        )
+        self.assertEqual(self.page.locator("#editor-task-percent").inner_text().strip(), "25%")
+
+        self.page.wait_for_function(
+            "() => document.getElementById('editor-task-stage').textContent.includes('18 đoạn (70%)')"
+        )
+        self.assertEqual(self.page.locator("#editor-task-percent").inner_text().strip(), "70%")
+
+        # Wait for completion and inspect SRT download output vs media elements.
+        self.page.wait_for_function(
+            "() => document.getElementById('editor-task-stage').textContent.trim() === 'Hoàn tất' && !document.getElementById('editor-output').hidden"
+        )
+        self.assertEqual(self.page.locator("#editor-task-percent").inner_text().strip(), "100%")
+        output_link = self.page.locator("#editor-output-link")
+        self.assertFalse(output_link.is_hidden())
+        self.assertEqual(output_link.inner_text().strip(), "Tải file SRT ↗")
+        self.assertTrue(
+            (output_link.get_attribute("href") or "").endswith("/api/editor/jobs/asr-task-1/output?signature=valid-sig")
+        )
+        output_path_text = self.page.locator("#editor-output-path").inner_text()
+        self.assertIn("clip.asr.20261208.srt", output_path_text)
+        self.assertIn("18 câu · zh", output_path_text)
+
+        # Subtitle output must NEVER be loaded into <video> or <audio>.
+        self.assertTrue(self.page.locator("#editor-output-video").is_hidden())
+        self.assertIsNone(self.page.locator("#editor-output-video").get_attribute("src"))
+        self.assertTrue(self.page.locator("#editor-output-audio").is_hidden())
+        self.assertIsNone(self.page.locator("#editor-output-audio").get_attribute("src"))
+
+        self._assert_clean_console()
+
+    def test_virtualized_srt_editor_large_list_scroll_and_edit_sync(self) -> None:
+        total_cues = 800
+        cues = [
+            {
+                "index": i + 1,
+                "start_ms": i * 1500,
+                "end_ms": i * 1500 + 1200,
+                "text": f"Phụ đề dòng thứ {i + 1}",
+                "raw_text": f"台词 {i + 1}",
+            }
+            for i in range(total_cues)
+        ]
+        snapshot = _make_snapshot("job-srt", "Large Virtualized SRT")
+        saved_payloads: list[dict] = []
+
+        def handle_api(route, path, _parsed) -> bool:
+            method = route.request.method
+            if path == "/api/editor/projects/job-srt" and method == "GET":
+                route.fulfill(
+                    status=200,
+                    content_type="application/json",
+                    body=json.dumps(
+                        {
+                            "snapshot": snapshot,
+                            "options": {
+                                "mask_mode": "boxblur",
+                                "crop_box": snapshot["manifest"]["crop_box"],
+                            },
+                            "active_task": None,
+                            "last_render": None,
+                        }
+                    ),
+                )
+                return True
+            if path == "/api/editor/projects/job-srt/srt" and method == "GET":
+                route.fulfill(
+                    status=200,
+                    content_type="application/json",
+                    body=json.dumps(
+                        {
+                            "job_id": "job-srt",
+                            "cues": cues,
+                            "has_raw": True,
+                            "has_backup": False,
+                            "locked": False,
+                        }
+                    ),
+                )
+                return True
+            if path == "/api/editor/projects/job-srt/srt" and method == "PUT":
+                payload = json.loads(route.request.post_data or "{}")
+                saved_payloads.append(payload)
+                route.fulfill(
+                    status=200,
+                    content_type="application/json",
+                    body=json.dumps(
+                        {
+                            "job_id": "job-srt",
+                            "cues": payload.get("cues", []),
+                            "has_raw": True,
+                            "has_backup": True,
+                            "locked": False,
+                        }
+                    ),
+                )
+                return True
+            return False
+
+        self._install_api_router(handle_api)
+        self._goto_ready(expected_lang="vi")
+
+        self.page.locator("#workspace-editor-tab").click()
+        self.page.evaluate("(snap) => VietSubWorkbench.projectReceived('editor', snap)", snapshot)
+        self.page.wait_for_function(
+            f"() => !VietSubEditor.state().loading && VietSubEditor.state().srtCount === {total_cues}"
+        )
+
+        # 1. Verify virtualization at the top: bounded DOM nodes, large bottom spacer, last cue absent.
+        self.assertFalse(self.page.locator("#editor-srt-card").is_hidden())
+        self.assertEqual(self.page.locator("#editor-srt-count").inner_text().strip(), f"{total_cues} câu")
+        top_metrics = self.page.evaluate(
+            """() => {
+                const list = document.getElementById('editor-srt-list');
+                const rows = Array.from(list.querySelectorAll('.editor-srt-row'));
+                return {
+                    domRows: rows.length,
+                    firstIdx: rows[0]?.dataset.cueIndex ?? null,
+                    firstPos: rows[0]?.getAttribute('aria-posinset') ?? null,
+                    firstSetSize: rows[0]?.getAttribute('aria-setsize') ?? null,
+                    hasLast: Boolean(list.querySelector('.editor-srt-row[data-cue-index="799"]')),
+                    spaceAbove: parseFloat(list.style.getPropertyValue('--srt-space-above')) || 0,
+                    spaceBelow: parseFloat(list.style.getPropertyValue('--srt-space-below')) || 0,
+                };
+            }"""
+        )
+        self.assertGreater(top_metrics["domRows"], 0)
+        self.assertLess(top_metrics["domRows"], 80, f"SRT list is not virtualized: {top_metrics}")
+        self.assertEqual(top_metrics["firstIdx"], "0")
+        self.assertEqual(top_metrics["firstPos"], "1")
+        self.assertEqual(top_metrics["firstSetSize"], str(total_cues))
+        self.assertFalse(top_metrics["hasLast"])
+        self.assertEqual(top_metrics["spaceAbove"], 0)
+        self.assertGreater(top_metrics["spaceBelow"], 10000)
+
+        # 2. Scroll to the very bottom of #editor-srt-list and verify virtualized window slides cleanly.
+        def scroll_to_bottom() -> None:
+            for _ in range(5):
+                self.page.evaluate(
+                    """() => {
+                        const list = document.getElementById('editor-srt-list');
+                        list.scrollTop = list.scrollHeight;
+                    }"""
+                )
+                self.page.wait_for_timeout(80)
+                if self.page.locator('#editor-srt-list .editor-srt-row[data-cue-index="799"]').count() > 0:
+                    break
+            self.page.wait_for_selector('#editor-srt-list .editor-srt-row[data-cue-index="799"]', state="attached")
+
+        scroll_to_bottom()
+        bottom_metrics = self.page.evaluate(
+            """() => {
+                const list = document.getElementById('editor-srt-list');
+                const rows = Array.from(list.querySelectorAll('.editor-srt-row'));
+                const last = list.querySelector('.editor-srt-row[data-cue-index="799"]');
+                return {
+                    domRows: rows.length,
+                    hasFirst: Boolean(list.querySelector('.editor-srt-row[data-cue-index="0"]')),
+                    lastPos: last?.getAttribute('aria-posinset') ?? null,
+                    lastSetSize: last?.getAttribute('aria-setsize') ?? null,
+                    spaceAbove: parseFloat(list.style.getPropertyValue('--srt-space-above')) || 0,
+                    spaceBelow: parseFloat(list.style.getPropertyValue('--srt-space-below')) || 0,
+                };
+            }"""
+        )
+        self.assertGreater(bottom_metrics["domRows"], 0)
+        self.assertLess(bottom_metrics["domRows"], 80, f"Bottom SRT window grew unbounded: {bottom_metrics}")
+        self.assertFalse(bottom_metrics["hasFirst"])
+        self.assertEqual(bottom_metrics["lastPos"], str(total_cues))
+        self.assertEqual(bottom_metrics["lastSetSize"], str(total_cues))
+        self.assertGreater(bottom_metrics["spaceAbove"], 10000)
+        self.assertEqual(bottom_metrics["spaceBelow"], 0)
+
+        # 3. Edit the last cue (#800, data-cue-index="799") and verify state sync across scroll detach/reattach.
+        edited_text = "Dòng cuối 800 đã chỉnh sửa trên trình duyệt thật"
+        last_textarea = self.page.locator(
+            '#editor-srt-list .editor-srt-row[data-cue-index="799"] textarea[data-srt-field="text"]'
+        )
+        last_textarea.scroll_into_view_if_needed()
+        last_textarea.fill(edited_text)
+        self.assertTrue(self.page.evaluate("() => VietSubEditor.state().srtDirty"))
+        self.assertFalse(self.page.locator("#editor-srt-save-btn").is_disabled())
+
+        # Scroll back to top (detaching row 799) and return to bottom -> edited text must persist.
+        self.page.evaluate("() => { document.getElementById('editor-srt-list').scrollTop = 0; }")
+        self.page.wait_for_selector('#editor-srt-list .editor-srt-row[data-cue-index="0"]', state="attached")
+        self.assertEqual(self.page.locator('#editor-srt-list .editor-srt-row[data-cue-index="799"]').count(), 0)
+
+        scroll_to_bottom()
+        self.assertEqual(
+            self.page.locator(
+                '#editor-srt-list .editor-srt-row[data-cue-index="799"] textarea[data-srt-field="text"]'
+            ).input_value(),
+            edited_text,
+        )
+
+        # 4. Save SRT and verify PUT payload has all 800 cues with cue #800 synchronized accurately.
+        with self.page.expect_response(
+            lambda r: urlsplit(r.url).path == "/api/editor/projects/job-srt/srt"
+            and r.request.method == "PUT"
+            and r.status == 200
+        ):
+            self.page.locator("#editor-srt-save-btn").click()
+        self.page.wait_for_function("() => !VietSubEditor.state().srtDirty")
+
+        self.assertEqual(len(saved_payloads), 1)
+        saved_cues = saved_payloads[0]["cues"]
+        self.assertEqual(len(saved_cues), total_cues)
+        self.assertEqual(saved_cues[0]["text"], "Phụ đề dòng thứ 1")
+        self.assertEqual(saved_cues[798]["text"], "Phụ đề dòng thứ 799")
+        self.assertEqual(saved_cues[799]["text"], edited_text)
+
+        self._assert_clean_console()
+
+
+if __name__ == "__main__":
+    unittest.main()
