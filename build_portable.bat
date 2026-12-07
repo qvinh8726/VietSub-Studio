@@ -9,8 +9,13 @@ echo Installing build dependencies...
 python -m pip install -r requirements-build.txt
 if errorlevel 1 goto :error
 
+echo Subsetting bundled fonts...
+python tools\subset_fonts.py --output build_fonts_subset --clean
+if errorlevel 1 goto :error
+
 echo Building portable VietSub Studio...
 set VIETSUB_BUILD_LAYOUT=onefile
+set VIETSUB_SUBSET_FONTS_DIR=build_fonts_subset
 python -m PyInstaller --noconfirm --clean --distpath dist_portable --workpath build_portable "VietSub Studio.spec"
 if errorlevel 1 goto :error
 

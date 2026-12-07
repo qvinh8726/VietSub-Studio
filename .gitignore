@@ -25,6 +25,7 @@ local_videos/
 *.zip
 *.zip.sha256.txt
 *.zip.sig
+*.exe.sha256.txt
 *.pem
 *.key
 release-signing-key*
@@ -51,6 +52,7 @@ build_*/
 dist/
 dist_*/
 release/
+release_*/
 VietSub Studio/
 
 # Series Studio is maintained as a separate standalone project

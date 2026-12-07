@@ -18,11 +18,37 @@ USE_UPX = False
 
 datas = [
     ('templates', 'templates'),
-    ('static', 'static'),
     ('vietsub/uploader/selectors.json', 'vietsub/uploader'),
     ('avatar.jpg', '.'),
     ('avatar.ico', '.'),
 ]
+
+SUBSET_FONTS_DIR = os.environ.get("VIETSUB_SUBSET_FONTS_DIR", "").strip()
+if SUBSET_FONTS_DIR:
+    resolved_subset_dir = os.path.abspath(SUBSET_FONTS_DIR)
+    if not os.path.isdir(resolved_subset_dir):
+        raise SystemExit(f"VIETSUB_SUBSET_FONTS_DIR does not exist: {resolved_subset_dir}")
+    expected_fonts = sorted(
+        name for name in os.listdir(os.path.join('static', 'fonts'))
+        if os.path.isfile(os.path.join('static', 'fonts', name))
+    )
+    missing_fonts = [
+        name for name in expected_fonts
+        if not os.path.isfile(os.path.join(resolved_subset_dir, name))
+    ]
+    if missing_fonts:
+        raise SystemExit(f"VIETSUB_SUBSET_FONTS_DIR is missing font files: {', '.join(missing_fonts)}")
+    for entry in sorted(os.listdir('static')):
+        if entry == 'fonts':
+            continue
+        source_entry = os.path.join('static', entry)
+        if os.path.isdir(source_entry):
+            datas.append((source_entry, f'static/{entry}'))
+        else:
+            datas.append((source_entry, 'static'))
+    datas.append((resolved_subset_dir, 'static/fonts'))
+else:
+    datas.append(('static', 'static'))
 
 
 a = Analysis(
@@ -37,7 +63,7 @@ a = Analysis(
     runtime_hooks=[],
     # Heavy speech/separation runtimes execute in an external Python worker only, and optional
     # models/providers stay outside the core even on a build host that has them installed.
-    excludes=['edge_tts', 'audio_separator', 'onnxruntime', 'torch', 'torchaudio', 'demucs', 'Cryptodome.SelfTest'],
+    excludes=['edge_tts', 'audio_separator', 'onnxruntime', 'torch', 'torchaudio', 'demucs', 'Cryptodome.SelfTest', 'fontTools'],
     noarchive=False,
     optimize=0,
 )
