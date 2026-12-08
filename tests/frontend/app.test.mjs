@@ -1394,3 +1394,64 @@ test('queue item info uses CSS class and English catalog covers pager, pipeline 
     await app.run('loadHealth()');
     assert.equal(app.elements['diagnostics-list'].children[0].children[0].textContent, 'JavaScript for YouTube: OK');
 });
+
+test('local MCP bridge settings load status, toggle, validate port, and copy HTTP/stdio snippets', async () => {
+    const posts = [];
+    let state = {
+        enabled: false, running: false, host: '127.0.0.1', port: 8765,
+        url: 'http://127.0.0.1:8765/mcp', endpoint: '/mcp',
+        token_set: false, token_preview: '', tool_count: 22, resource_count: 5, last_error: '',
+    };
+    const copied = [];
+    const app = loadApp({fetch: async (url, options = {}) => {
+        if (url === '/api/mcp/bridge' && options.method === 'POST') {
+            const body = JSON.parse(options.body);
+            posts.push(body);
+            if (Object.hasOwn(body, 'port')) state.port = body.port;
+            if (Object.hasOwn(body, 'enabled')) {
+                state.enabled = body.enabled;
+                state.running = body.enabled;
+            }
+            if (body.rotate_token) state.token_preview = 'new1…tok2';
+            else if (state.enabled && !state.token_preview) state.token_preview = 'abc1…xyz9';
+            state.url = `http://127.0.0.1:${state.port}/mcp`;
+            return jsonResponse(state);
+        }
+        if (url === '/api/mcp/bridge') return jsonResponse(state);
+        if (url === '/api/mcp/bridge/config-snippet' && options.method === 'POST') {
+            return jsonResponse({
+                url: state.url,
+                http_json: JSON.stringify({mcpServers: {'vietsub-studio': {url: state.url}}}),
+                stdio_json: JSON.stringify({mcpServers: {'vietsub-studio': {command: 'python', args: ['-m', 'vietsub.mcp', '--backend', 'auto']}}}),
+            });
+        }
+        return jsonResponse({});
+    }});
+    app.context.navigator = {clipboard: {async writeText(text) { copied.push(text); }}};
+
+    await app.run('loadMcpBridgeStatus()');
+    assert.equal(app.elements['mcp-bridge-status-badge'].dataset.state, 'off');
+    assert.equal(app.elements['mcp-copy-http-btn'].disabled, true);
+    assert.equal(app.elements['mcp-rotate-token-btn'].disabled, true);
+
+    await app.run("saveMcpBridge({enabled: true, port: 8765}, 'ok')");
+    assert.equal(app.elements['mcp-bridge-status-badge'].dataset.state, 'on');
+    assert.equal(app.elements['mcp-copy-http-btn'].disabled, false);
+    assert.equal(app.elements['mcp-copy-stdio-btn'].disabled, false);
+    assert.equal(app.elements['mcp-rotate-token-btn'].disabled, false);
+
+    // Invalid port is rejected client-side without sending a request.
+    app.elements['setting-mcp-bridge-port'].value = '80';
+    await app.run('applyMcpBridgePort()');
+    assert.equal(posts.length, 1);
+
+    // Valid port applies and copies both snippets.
+    app.elements['setting-mcp-bridge-port'].value = '8899';
+    await app.run('applyMcpBridgePort()');
+    assert.deepEqual(posts.at(-1), {port: 8899});
+    await app.run("copyMcpBridgeSnippet('http')");
+    await app.run("copyMcpBridgeSnippet('stdio')");
+    assert.equal(copied.length, 2);
+    assert.match(copied[0], /8899\/mcp/);
+    assert.match(copied[1], /--backend/);
+});

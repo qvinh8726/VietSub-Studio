@@ -19,7 +19,7 @@ from vietsub.core import fsio
 PLAIN_SETTINGS = ("translation_provider", "translation_api_model", "ocr_lang", "ocr_model_mode", "ocr_frames_to_skip",
                   "edge_background", "sakuga_vfx_enabled", "vfx_intensity", "browser_kind", "check_updates_on_start",
                   "update_include_prereleases", "subtitle_source", "asr_model", "asr_device", "asr_compute_type",
-                  "editor_tts_elevenlabs_model", "editor_tts_azure_region")
+                  "editor_tts_elevenlabs_model", "editor_tts_azure_region", "mcp_bridge_enabled", "mcp_bridge_port")
 #: Settings that may identify the user or a private service: only "set" or "not set" is reported.
 PRESENCE_SETTINGS = ("notebook_url", "translation_api_base_url", "translation_instructions", "output_dir", "browser_path",
                      "cookies_file", "videocr_path")

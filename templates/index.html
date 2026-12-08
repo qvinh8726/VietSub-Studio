@@ -882,6 +882,29 @@
                         <button id="create-shortcut-btn" class="btn-secondary" type="button" data-i18n="settings.tao_shortcut_ngoai_desktop">Tạo shortcut ngoài Desktop</button>
                         <small id="shortcut-help" data-i18n="settings.ban_exe_se_tu_tao">Bản EXE sẽ tự tạo shortcut ở lần mở đầu tiên; có thể bấm đây để tạo lại.</small>
                     </div>
+                    <div id="mcp-bridge-settings" class="setting-field setting-mcp-card">
+                        <div class="setting-mcp-head">
+                            <span class="setting-group-label" data-i18n="settings.cau_noi_mcp_cuc_bo">Cầu nối MCP cục bộ (AI điều khiển trực tiếp)</span>
+                            <span id="mcp-bridge-status-badge" class="mcp-status-badge" data-state="off" data-i18n="settings.mcp_dang_tat">Đang tắt</span>
+                        </div>
+                        <label class="toggle-setting" for="setting-mcp-bridge-enabled">
+                            <input id="setting-mcp-bridge-enabled" type="checkbox">
+                            <span><strong data-i18n="settings.bat_cau_noi_mcp_cuc_bo">Bật cầu nối MCP cục bộ</strong><small data-i18n="settings.mcp_bridge_mo_ta">Cho phép trợ lý AI (Antigravity, Claude, Cursor…) điều khiển trực tiếp cửa sổ VietSub Studio đang mở (tải video, OCR, dịch, chọn crop, sửa SRT, Auto Edit và Render). Chỉ lắng nghe trên 127.0.0.1 bằng token riêng, tách biệt hoàn toàn với phiên giao diện.</small></span>
+                        </label>
+                        <div class="setting-mcp-port-row">
+                            <label for="setting-mcp-bridge-port" data-i18n="settings.mcp_cong_cuc_bo">Cổng cục bộ</label>
+                            <div class="mcp-port-controls">
+                                <input id="setting-mcp-bridge-port" class="text-input mcp-port-input" type="number" min="1024" max="65535" step="1" value="8765" inputmode="numeric">
+                                <button id="mcp-apply-port-btn" class="btn-secondary" type="button" data-i18n="settings.mcp_ap_dung_cong">Áp dụng cổng</button>
+                            </div>
+                        </div>
+                        <small id="mcp-bridge-meta" class="mcp-bridge-meta" aria-live="polite" data-i18n="settings.mcp_chua_bat_meta">Chưa bật. Khi bật, app mở endpoint http://127.0.0.1:8765/mcp và tự đóng ngay khi thoát.</small>
+                        <div class="mcp-bridge-actions">
+                            <button id="mcp-copy-http-btn" class="btn-secondary" type="button" disabled data-i18n="settings.mcp_sao_chep_http">Sao chép cấu hình HTTP</button>
+                            <button id="mcp-copy-stdio-btn" class="btn-secondary" type="button" disabled data-i18n="settings.mcp_sao_chep_stdio">Sao chép cấu hình stdio</button>
+                            <button id="mcp-rotate-token-btn" class="btn-ghost" type="button" disabled data-i18n="settings.mcp_tao_token_moi">Tạo token mới</button>
+                        </div>
+                    </div>
                     <div class="setting-field">
                         <span class="setting-group-label" data-i18n="settings.runtime_auto_edit_tuy_chon">Runtime Auto Edit (tuỳ chọn)</span>
                         <small data-i18n="settings.ffmpeg_chay_doc_lap_khong|settings.tach_giong|settings.model_cai_rieng_app_khong">FFmpeg chạy độc lập, không cần thư viện AI. Edge TTS: <code>python -m pip install edge-tts</code>. Tách giọng: <code>python -m pip install "audio-separator[cpu]"</code>. Model cài riêng, app không tự tải hoặc chạy lệnh cài.</small>

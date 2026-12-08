@@ -1,4 +1,4 @@
-"""CLI entry point: ``python -m vietsub.mcp`` (stdio or loopback Streamable HTTP)."""
+"""CLI entry point: ``python -m vietsub.mcp`` (stdio, live-bridge proxy, or loopback Streamable HTTP)."""
 from __future__ import annotations
 
 import argparse
@@ -8,6 +8,7 @@ from collections.abc import Sequence
 
 from vietsub.core.mcp import serve_stdio
 from vietsub.mcp.backend import DirectBackend, HttpApiBackend, McpBackend
+from vietsub.mcp.proxy import discover_live_bridge, serve_stdio_proxy
 from vietsub.mcp.tools import create_server
 from vietsub.services.mcp_http import (
     McpHttpConfig,
@@ -20,7 +21,7 @@ from vietsub.services.mcp_http import (
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m vietsub.mcp",
-        description="Run the VietSub Studio local MCP server (stdio or loopback HTTP with bearer token).",
+        description="Run the VietSub Studio local MCP server (stdio, live-bridge proxy, or loopback HTTP with bearer token).",
     )
     parser.add_argument(
         "--transport",
@@ -48,9 +49,18 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--backend",
-        choices=("direct", "api"),
+        choices=("direct", "api", "auto", "bridge"),
         default="direct",
-        help="Backend mode: 'direct' (SQLite + local host) or 'api' (loopback VietSub REST API).",
+        help=(
+            "Backend mode: 'direct' (in-process SQLite + host), 'api' (loopback REST API), "
+            "'auto' (attach to live VietSub Studio Local MCP Bridge when enabled, else direct), "
+            "or 'bridge' (require live Local MCP Bridge)."
+        ),
+    )
+    parser.add_argument(
+        "--bridge-dir",
+        default="",
+        help="Optional VietSub Studio config directory containing mcp-bridge.json for --backend auto/bridge.",
     )
     parser.add_argument("--api-url", default="http://127.0.0.1:5000", help="VietSub Studio API URL for --backend api.")
     parser.add_argument(
@@ -62,8 +72,18 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _default_bridge_dir() -> str:
+    explicit = os.environ.get("VIETSUB_STUDIO_CONFIG_DIR", "").strip()
+    if explicit:
+        return explicit
+    appdata = os.environ.get("APPDATA", "").strip()
+    if appdata:
+        return os.path.join(appdata, "VietSub Studio")
+    return os.path.join(os.path.expanduser("~"), ".vietsub-studio")
+
+
 def _resolve_backend(args: argparse.Namespace) -> McpBackend:
-    if args.backend == "direct":
+    if args.backend in ("direct", "auto"):
         return DirectBackend()
     token = args.api_token or os.environ.get("VIETSUB_API_TOKEN", "")
     if not token and args.api_token_file:
@@ -75,6 +95,23 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     try:
+        if args.backend in ("auto", "bridge"):
+            if args.transport != "stdio":
+                raise ValueError("--backend auto/bridge chỉ dùng với --transport stdio.")
+            bridge_dir = args.bridge_dir.strip() or _default_bridge_dir()
+            proxy = discover_live_bridge(bridge_dir)
+            if proxy is not None:
+                print(
+                    f"Connected to live VietSub Studio Local MCP Bridge at {proxy.url}",
+                    file=sys.stderr,
+                    flush=True,
+                )
+                return serve_stdio_proxy(proxy, sys.stdin, sys.stdout)
+            if args.backend == "bridge":
+                raise RuntimeError(
+                    "Chưa thấy Cầu nối MCP cục bộ đang chạy. Hãy mở VietSub Studio và bật "
+                    "'Cầu nối MCP cục bộ' trong Thiết lập → Chung & Hệ thống."
+                )
         backend = _resolve_backend(args)
         server = create_server(backend)
         if args.transport == "stdio":

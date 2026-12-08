@@ -2914,10 +2914,89 @@
             }
         }
 
+        function paintMcpBridge(data) {
+            const toggle = byId('setting-mcp-bridge-enabled');
+            const badge = byId('mcp-bridge-status-badge');
+            const portInput = byId('setting-mcp-bridge-port');
+            const meta = byId('mcp-bridge-meta');
+            const copyHttp = byId('mcp-copy-http-btn');
+            const copyStdio = byId('mcp-copy-stdio-btn');
+            const rotateBtn = byId('mcp-rotate-token-btn');
+            if (!toggle || !badge || !meta) return;
+            const running = data?.running === true;
+            const enabled = data?.enabled === true;
+            const port = Number(data?.port) || 8765;
+            const tools = Number(data?.tool_count) || 22;
+            toggle.checked = enabled;
+            if (portInput && document.activeElement !== portInput) portInput.value = String(port);
+            if (running) {
+                badge.dataset.state = 'on';
+                badge.textContent = t('app.mcp_dang_chay');
+                meta.textContent = t('app.mcp_meta_dang_chay', {url: data.url || `http://127.0.0.1:${port}/mcp`, tools, preview: data.token_preview || '••••'});
+            } else if (data?.last_error) {
+                badge.dataset.state = 'error';
+                badge.textContent = t('app.mcp_loi_trang_thai');
+                meta.textContent = data.last_error;
+            } else {
+                badge.dataset.state = 'off';
+                badge.textContent = t('settings.mcp_dang_tat');
+                meta.textContent = t('app.mcp_meta_da_tat', {tools, port});
+            }
+            if (copyHttp) copyHttp.disabled = !running;
+            if (copyStdio) copyStdio.disabled = !running;
+            if (rotateBtn) rotateBtn.disabled = !enabled;
+        }
+
+        async function loadMcpBridgeStatus() {
+            if (!byId('mcp-bridge-settings')) return;
+            try {
+                const data = await fetchJson('/api/mcp/bridge');
+                paintMcpBridge(data);
+            } catch (_) {}
+        }
+
+        async function saveMcpBridge(payload, toastMessage) {
+            const toggle = byId('setting-mcp-bridge-enabled');
+            try {
+                const data = await fetchJson('/api/mcp/bridge', {
+                    method: 'POST',
+                    body: JSON.stringify(payload),
+                });
+                paintMcpBridge(data);
+                if (toastMessage) showToast(toastMessage);
+            } catch (error) {
+                showToast(error.message || String(error), 'error');
+                if (toggle) await loadMcpBridgeStatus();
+            }
+        }
+
+        async function applyMcpBridgePort() {
+            const portInput = byId('setting-mcp-bridge-port');
+            const parsed = Number(portInput?.value);
+            if (!Number.isInteger(parsed) || parsed < 1024 || parsed > 65535) {
+                showToast(t('app.mcp_cong_khong_hop_le'), 'error');
+                return;
+            }
+            await saveMcpBridge({port: parsed}, t('app.mcp_da_doi_cong', {port: parsed}));
+        }
+
+        async function copyMcpBridgeSnippet(kind) {
+            try {
+                const data = await fetchJson('/api/mcp/bridge/config-snippet', {method: 'POST', body: JSON.stringify({})});
+                const text = kind === 'stdio' ? data.stdio_json : data.http_json;
+                if (!text || typeof navigator === 'undefined' || !navigator.clipboard?.writeText) throw new Error('clipboard');
+                await navigator.clipboard.writeText(text);
+                showToast(kind === 'stdio' ? t('app.mcp_da_sao_chep_stdio') : t('app.mcp_da_sao_chep_http'));
+            } catch (error) {
+                const message = error?.message === 'clipboard' ? t('app.mcp_khong_sao_chep_duoc') : (error?.message || t('app.mcp_khong_sao_chep_duoc'));
+                showToast(message, 'error');
+            }
+        }
+
         function bootApp() {
             // data-app-ready marks the end of the first loads. Automation waits for it: the page keeps the
             // /api/events stream open, so the network never goes idle.
-            Promise.allSettled([loadSettings(), loadAudioSettings(), loadHealth(), loadHistory(), loadQueue(), checkEdge(), checkForUpdate(), loadSourceSessions(), loadChannelPresets()])
+            Promise.allSettled([loadSettings(), loadAudioSettings(), loadMcpBridgeStatus(), loadHealth(), loadHistory(), loadQueue(), checkEdge(), checkForUpdate(), loadSourceSessions(), loadChannelPresets()])
                 .then(() => { if (document.documentElement) document.documentElement.dataset.appReady = '1'; });
             scheduleQueuePolling(); startEventStream(); setInterval(checkEdge, 5000);
             byId('queue-page-prev').onclick = () => showQueuePage(queuePage - 1);
@@ -3128,6 +3207,20 @@
             byId('setting-asr-local-only')?.addEventListener('change', () => saveAudioSettings({asr_local_files_only: byId('setting-asr-local-only').checked === true}));
             if (byId('check-asr-status-btn')) byId('check-asr-status-btn').onclick = () => runOnce('asr-status', loadAsrStatus);
             if (byId('copy-asr-install-btn')) byId('copy-asr-install-btn').onclick = copyAsrInstallCommand;
+            if (byId('setting-mcp-bridge-enabled')) {
+                byId('setting-mcp-bridge-enabled').addEventListener('change', () => {
+                    const enabled = byId('setting-mcp-bridge-enabled').checked === true;
+                    const portVal = Number(byId('setting-mcp-bridge-port')?.value);
+                    const payload = Number.isInteger(portVal) && portVal >= 1024 && portVal <= 65535
+                        ? {enabled, port: portVal}
+                        : {enabled};
+                    runOnce('mcp-bridge-toggle', () => saveMcpBridge(payload, enabled ? t('app.mcp_da_bat') : t('app.mcp_da_tat')));
+                });
+            }
+            if (byId('mcp-apply-port-btn')) byId('mcp-apply-port-btn').onclick = () => runOnce('mcp-bridge-port', applyMcpBridgePort);
+            if (byId('mcp-copy-http-btn')) byId('mcp-copy-http-btn').onclick = () => runOnce('mcp-copy-http', () => copyMcpBridgeSnippet('http'));
+            if (byId('mcp-copy-stdio-btn')) byId('mcp-copy-stdio-btn').onclick = () => runOnce('mcp-copy-stdio', () => copyMcpBridgeSnippet('stdio'));
+            if (byId('mcp-rotate-token-btn')) byId('mcp-rotate-token-btn').onclick = () => runOnce('mcp-rotate-token', () => saveMcpBridge({rotate_token: true}, t('app.mcp_da_tao_token_moi')));
             byId('setting-tts-provider')?.addEventListener('change', updateOfficialTtsProviderUI);
             if (byId('elevenlabs-key-edit-btn')) byId('elevenlabs-key-edit-btn').onclick = () => toggleTtsKeyEditor('elevenlabs', true);
             if (byId('elevenlabs-key-cancel-btn')) byId('elevenlabs-key-cancel-btn').onclick = () => toggleTtsKeyEditor('elevenlabs', false);

@@ -66,6 +66,8 @@ class McpBackend(Protocol):
         name: str = "",
         channel_preset_id: str | None = None,
         autostart: bool = False,
+        crop_coords: Mapping[str, Any] | None = None,
+        preview_id: str = "",
     ) -> dict[str, Any]: ...
 
     def start_queue(self) -> dict[str, Any]: ...
@@ -86,6 +88,138 @@ class McpBackend(Protocol):
     def list_providers(self, *, kind: str | None = None) -> dict[str, Any]: ...
 
     def get_asr_status(self) -> dict[str, Any]: ...
+
+    def get_crop(self) -> dict[str, Any]: ...
+
+    def set_crop(
+        self,
+        *,
+        crop_x: float | None = None,
+        crop_y: float | None = None,
+        crop_width: float | None = None,
+        crop_height: float | None = None,
+        reset: bool = False,
+    ) -> dict[str, Any]: ...
+
+    def create_preview(self, *, url: str) -> dict[str, Any]: ...
+
+    def get_editor_capabilities(self) -> dict[str, Any]: ...
+
+    def get_editor_project(self, job_id: str) -> dict[str, Any]: ...
+
+    def update_editor_options(self, job_id: str, options: Mapping[str, Any]) -> dict[str, Any]: ...
+
+    def start_editor_task(
+        self,
+        job_id: str,
+        action: str,
+        options: Mapping[str, Any] | None = None,
+    ) -> dict[str, Any]: ...
+
+    def get_editor_task(self, task_id: str) -> dict[str, Any]: ...
+
+    def cancel_editor_task(self, task_id: str) -> dict[str, Any]: ...
+
+    def get_editor_srt(self, job_id: str, *, offset: int = 0, limit: int = 200) -> dict[str, Any]: ...
+
+    def update_editor_srt(self, job_id: str, cues: list[dict[str, Any]]) -> dict[str, Any]: ...
+
+
+def _safe_editor_task(task: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    """Path-free, signature-free snapshot of an Auto Edit task."""
+    if not isinstance(task, Mapping):
+        return None
+    raw_percent = task.get("percent")
+    percent = (
+        float(raw_percent)
+        if isinstance(raw_percent, (int, float)) and not isinstance(raw_percent, bool) and math.isfinite(raw_percent)
+        else 0.0
+    )
+    raw_fps = task.get("fps")
+    fps = (
+        float(raw_fps)
+        if isinstance(raw_fps, (int, float)) and not isinstance(raw_fps, bool) and math.isfinite(raw_fps)
+        else 0.0
+    )
+    raw_warnings = task.get("warnings")
+    warnings = (
+        [str(item) for item in cast(list[object], raw_warnings)]
+        if isinstance(raw_warnings, list)
+        else []
+    )
+    out: dict[str, Any] = {
+        "id": str(task.get("id") or ""),
+        "job_id": str(task.get("job_id") or ""),
+        "action": str(task.get("action") or ""),
+        "status": str(task.get("status") or ""),
+        "phase": str(task.get("phase") or ""),
+        "percent": percent,
+        "fps": fps,
+        "error": str(task.get("error") or ""),
+        "warnings": warnings,
+        "output_kind": str(task.get("output_kind") or ""),
+        "encoder": str(task.get("encoder") or ""),
+        "restored": task.get("restored") is True,
+    }
+    for key in ("created_at", "started_at", "finished_at", "duration", "preview_source"):
+        if key in task:
+            out[key] = task[key]
+    return out
+
+
+def _safe_editor_options(options: Any) -> dict[str, Any]:
+    if not isinstance(options, Mapping):
+        return {}
+    cleaned = dict(cast(Mapping[str, Any], options))
+    watermark_path = cleaned.pop("watermark_path", "")
+    cleaned["watermark_set"] = bool(watermark_path)
+    return cleaned
+
+
+def _safe_editor_project(payload: Mapping[str, Any]) -> dict[str, Any]:
+    raw_snap = payload.get("snapshot")
+    snap: Mapping[str, Any] = cast(Mapping[str, Any], raw_snap) if isinstance(raw_snap, Mapping) else {}
+    safe_snap: dict[str, Any] = {}
+    for key in (
+        "job_id", "project_name", "video_id", "source_url", "status", "ready",
+        "crop_box", "video_resolution", "duration", "srt_manually_edited",
+        "srt_stale_assets", "has_edited_video", "has_tts_audio", "has_extracted_audio",
+    ):
+        if key in snap:
+            safe_snap[key] = snap[key]
+    return {
+        "snapshot": safe_snap,
+        "options": _safe_editor_options(payload.get("options")),
+        "last_render": _safe_editor_task(cast(Mapping[str, Any] | None, payload.get("last_render"))),
+        "active_task": _safe_editor_task(cast(Mapping[str, Any] | None, payload.get("active_task"))),
+    }
+
+
+def _safe_editor_capabilities(payload: Mapping[str, Any]) -> dict[str, Any]:
+    cleaned = dict(payload)
+    cleaned["runtime_python_set"] = bool(cleaned.pop("runtime_python", ""))
+    cleaned["separation_model_dir_set"] = bool(cleaned.pop("separation_model_dir", ""))
+    return cleaned
+
+
+def _paginate_srt_payload(payload: Mapping[str, Any], *, offset: int, limit: int) -> dict[str, Any]:
+    if offset < 0 or not 1 <= limit <= 1000:
+        raise ValueError("offset must be >= 0 and limit must be between 1 and 1000.")
+    raw_cues = payload.get("cues")
+    all_cues = cast(list[dict[str, Any]], raw_cues) if isinstance(raw_cues, list) else []
+    page = all_cues[offset:offset + limit]
+    return {
+        "job_id": str(payload.get("job_id") or ""),
+        "total": len(all_cues),
+        "offset": offset,
+        "limit": limit,
+        "cues": page,
+        "has_raw": bool(payload.get("has_raw")),
+        "has_backup": bool(payload.get("has_backup")),
+        "locked": bool(payload.get("locked")),
+        "lock_reason": str(payload.get("lock_reason") or ""),
+        "srt_manually_edited": bool(payload.get("srt_manually_edited")),
+    }
 
 
 def _safe_editor_record(record: jobstore.JobRecord) -> dict[str, Any]:
@@ -356,14 +490,24 @@ class DirectBackend:
         name: str = "",
         channel_preset_id: str | None = None,
         autostart: bool = False,
+        crop_coords: Mapping[str, Any] | None = None,
+        preview_id: str = "",
     ) -> dict[str, Any]:
         host = self._ensure_queue_loaded()
+        kwargs: dict[str, Any] = {
+            "autostart": autostart,
+            "channel_preset_id": channel_preset_id,
+        }
+        if preview_id:
+            kwargs["preview_id"] = preview_id
+            kwargs["use_saved_crop"] = False
+        if crop_coords is not None:
+            kwargs["crop_coords"] = dict(crop_coords)
         job = host.enqueue_workflow(
             url,
             lang,
             name or None,
-            autostart=autostart,
-            channel_preset_id=channel_preset_id,
+            **kwargs,
         )
         return {"job": job, "autostart": autostart}
 
@@ -427,6 +571,126 @@ class DirectBackend:
             "availability": engine.availability(),
             "asr": {**asr_settings.view(config), "providers": asr_registry.describe()},
             "tts": tts_settings.view(config),
+        }
+
+    def _editor_api(self) -> Any:
+        host = self._ensure_queue_loaded()
+        editor = getattr(host, "editor_api", None)
+        if editor is None:
+            raise RuntimeError("Auto Edit chưa được khởi tạo trong VietSub Studio.")
+        return editor
+
+    def get_crop(self) -> dict[str, Any]:
+        host = self._host()
+        return {"crop_coords": host.get_saved_crop_coords()}
+
+    def set_crop(
+        self,
+        *,
+        crop_x: float | None = None,
+        crop_y: float | None = None,
+        crop_width: float | None = None,
+        crop_height: float | None = None,
+        reset: bool = False,
+    ) -> dict[str, Any]:
+        host = self._host()
+        if reset:
+            validated: dict[str, float] | None = None
+        else:
+            if None in (crop_x, crop_y, crop_width, crop_height):
+                raise ValueError("Cần đủ crop_x, crop_y, crop_width, crop_height (hoặc đặt reset=true).")
+            validated = host.validate_crop_coords({
+                "crop_x": crop_x,
+                "crop_y": crop_y,
+                "crop_width": crop_width,
+                "crop_height": crop_height,
+            })
+        with host.config_write_lock:
+            config: dict[str, Any] = host.load_app_config(strict=True)
+            config["crop_coords"] = validated
+            host.save_app_config(config)
+        return {"crop_coords": validated}
+
+    def create_preview(self, *, url: str) -> dict[str, Any]:
+        cleaned = url.strip()
+        if not cleaned:
+            raise ValueError("url is required.")
+        host = self._host()
+        preview = cast(dict[str, Any], host.create_video_preview(cleaned))
+        preview.pop("source_video", None)
+        return preview
+
+    def get_editor_capabilities(self) -> dict[str, Any]:
+        editor = self._editor_api()
+        return _safe_editor_capabilities(cast(Mapping[str, Any], editor.capabilities_snapshot()))
+
+    def get_editor_project(self, job_id: str) -> dict[str, Any]:
+        cleaned = job_id.strip()
+        if not cleaned:
+            raise ValueError("job_id is required.")
+        editor = self._editor_api()
+        return _safe_editor_project(cast(Mapping[str, Any], editor.get_project_state(cleaned)))
+
+    def update_editor_options(self, job_id: str, options: Mapping[str, Any]) -> dict[str, Any]:
+        cleaned = job_id.strip()
+        if not cleaned:
+            raise ValueError("job_id is required.")
+        editor = self._editor_api()
+        return _safe_editor_project(cast(Mapping[str, Any], editor.update_project_options(cleaned, dict(options))))
+
+    def start_editor_task(
+        self,
+        job_id: str,
+        action: str,
+        options: Mapping[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        cleaned = job_id.strip()
+        if not cleaned:
+            raise ValueError("job_id is required.")
+        editor = self._editor_api()
+        task = cast(
+            Mapping[str, Any],
+            editor.enqueue_project_task(cleaned, action, dict(options) if options is not None else {}),
+        )
+        return {"task": _safe_editor_task(task)}
+
+    def get_editor_task(self, task_id: str) -> dict[str, Any]:
+        cleaned = task_id.strip()
+        if not cleaned:
+            raise ValueError("task_id is required.")
+        editor = self._editor_api()
+        return {"task": _safe_editor_task(cast(Mapping[str, Any], editor.task_snapshot(cleaned)))}
+
+    def cancel_editor_task(self, task_id: str) -> dict[str, Any]:
+        cleaned = task_id.strip()
+        if not cleaned:
+            raise ValueError("task_id is required.")
+        editor = self._editor_api()
+        return {"task": _safe_editor_task(cast(Mapping[str, Any], editor.cancel_task(cleaned)))}
+
+    def get_editor_srt(self, job_id: str, *, offset: int = 0, limit: int = 200) -> dict[str, Any]:
+        cleaned = job_id.strip()
+        if not cleaned:
+            raise ValueError("job_id is required.")
+        editor = self._editor_api()
+        raw = cast(Mapping[str, Any], editor.get_project_srt(cleaned))
+        return _paginate_srt_payload(raw, offset=offset, limit=limit)
+
+    def update_editor_srt(self, job_id: str, cues: list[dict[str, Any]]) -> dict[str, Any]:
+        cleaned = job_id.strip()
+        if not cleaned:
+            raise ValueError("job_id is required.")
+        editor = self._editor_api()
+        saved = cast(Mapping[str, Any], editor.update_project_srt(cleaned, cues))
+        raw_cues = saved.get("cues")
+        total = len(cast(list[object], raw_cues)) if isinstance(raw_cues, list) else 0
+        return {
+            "job_id": str(saved.get("job_id") or cleaned),
+            "saved_cues": total,
+            "has_raw": bool(saved.get("has_raw")),
+            "has_backup": bool(saved.get("has_backup")),
+            "srt_manually_edited": bool(saved.get("srt_manually_edited")),
+            "srt_stale_assets": saved.get("srt_stale_assets") or {},
         }
 
 
@@ -591,12 +855,18 @@ class HttpApiBackend:
         name: str = "",
         channel_preset_id: str | None = None,
         autostart: bool = False,
+        crop_coords: Mapping[str, Any] | None = None,
+        preview_id: str = "",
     ) -> dict[str, Any]:
         body: dict[str, Any] = {"url": url, "lang": lang}
         if name:
             body["name"] = name
         if channel_preset_id is not None:
             body["channel_preset_id"] = channel_preset_id
+        if preview_id:
+            body["preview_id"] = preview_id
+        if crop_coords is not None:
+            body["crop_coords"] = dict(crop_coords)
         job = cast(dict[str, Any], self._request("POST", "/api/queue", body=body))
         if autostart:
             self._request("POST", "/api/queue/start", body={})
@@ -646,3 +916,108 @@ class HttpApiBackend:
 
     def get_asr_status(self) -> dict[str, Any]:
         return cast(dict[str, Any], self._request("GET", "/api/asr/status"))
+
+    def get_crop(self) -> dict[str, Any]:
+        settings = cast(dict[str, Any], self._request("GET", "/api/settings"))
+        return {"crop_coords": settings.get("crop_coords")}
+
+    def set_crop(
+        self,
+        *,
+        crop_x: float | None = None,
+        crop_y: float | None = None,
+        crop_width: float | None = None,
+        crop_height: float | None = None,
+        reset: bool = False,
+    ) -> dict[str, Any]:
+        if reset:
+            coords: dict[str, float] | None = None
+        else:
+            if crop_x is None or crop_y is None or crop_width is None or crop_height is None:
+                raise ValueError("Cần đủ crop_x, crop_y, crop_width, crop_height (hoặc đặt reset=true).")
+            coords = {
+                "crop_x": float(crop_x),
+                "crop_y": float(crop_y),
+                "crop_width": float(crop_width),
+                "crop_height": float(crop_height),
+            }
+        self._request("POST", "/api/settings", body={"crop_coords": coords})
+        return {"crop_coords": coords}
+
+    def create_preview(self, *, url: str) -> dict[str, Any]:
+        cleaned = url.strip()
+        if not cleaned:
+            raise ValueError("url is required.")
+        data = cast(dict[str, Any], self._request("POST", "/api/previews", body={"url": cleaned}))
+        data.pop("source_video", None)
+        return data
+
+    def get_editor_capabilities(self) -> dict[str, Any]:
+        data = cast(dict[str, Any], self._request("GET", "/api/editor/capabilities"))
+        return _safe_editor_capabilities(data)
+
+    def get_editor_project(self, job_id: str) -> dict[str, Any]:
+        quoted = urllib.parse.quote(job_id.strip(), safe="")
+        if not quoted:
+            raise ValueError("job_id is required.")
+        data = cast(dict[str, Any], self._request("GET", f"/api/editor/projects/{quoted}"))
+        return _safe_editor_project(data)
+
+    def update_editor_options(self, job_id: str, options: Mapping[str, Any]) -> dict[str, Any]:
+        quoted = urllib.parse.quote(job_id.strip(), safe="")
+        if not quoted:
+            raise ValueError("job_id is required.")
+        data = cast(dict[str, Any], self._request("POST", f"/api/editor/projects/{quoted}", body={"options": dict(options)}))
+        return _safe_editor_project(data)
+
+    def start_editor_task(
+        self,
+        job_id: str,
+        action: str,
+        options: Mapping[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        cleaned = job_id.strip()
+        if not cleaned:
+            raise ValueError("job_id is required.")
+        body: dict[str, Any] = {"job_id": cleaned, "action": action}
+        if options is not None:
+            body["options"] = dict(options)
+        task = cast(dict[str, Any], self._request("POST", "/api/editor/jobs", body=body))
+        return {"task": _safe_editor_task(task)}
+
+    def get_editor_task(self, task_id: str) -> dict[str, Any]:
+        quoted = urllib.parse.quote(task_id.strip(), safe="")
+        if not quoted:
+            raise ValueError("task_id is required.")
+        task = cast(dict[str, Any], self._request("GET", f"/api/editor/jobs/{quoted}"))
+        return {"task": _safe_editor_task(task)}
+
+    def cancel_editor_task(self, task_id: str) -> dict[str, Any]:
+        quoted = urllib.parse.quote(task_id.strip(), safe="")
+        if not quoted:
+            raise ValueError("task_id is required.")
+        task = cast(dict[str, Any], self._request("POST", f"/api/editor/jobs/{quoted}/cancel", body={}))
+        return {"task": _safe_editor_task(task)}
+
+    def get_editor_srt(self, job_id: str, *, offset: int = 0, limit: int = 200) -> dict[str, Any]:
+        quoted = urllib.parse.quote(job_id.strip(), safe="")
+        if not quoted:
+            raise ValueError("job_id is required.")
+        raw = cast(dict[str, Any], self._request("GET", f"/api/editor/projects/{quoted}/srt"))
+        return _paginate_srt_payload(raw, offset=offset, limit=limit)
+
+    def update_editor_srt(self, job_id: str, cues: list[dict[str, Any]]) -> dict[str, Any]:
+        quoted = urllib.parse.quote(job_id.strip(), safe="")
+        if not quoted:
+            raise ValueError("job_id is required.")
+        saved = cast(dict[str, Any], self._request("PUT", f"/api/editor/projects/{quoted}/srt", body={"cues": cues}))
+        raw_cues = saved.get("cues")
+        total = len(cast(list[object], raw_cues)) if isinstance(raw_cues, list) else 0
+        return {
+            "job_id": str(saved.get("job_id") or job_id.strip()),
+            "saved_cues": total,
+            "has_raw": bool(saved.get("has_raw")),
+            "has_backup": bool(saved.get("has_backup")),
+            "srt_manually_edited": bool(saved.get("srt_manually_edited")),
+            "srt_stale_assets": saved.get("srt_stale_assets") or {},
+        }

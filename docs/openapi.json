@@ -1241,6 +1241,80 @@
         }
       }
     },
+    "/api/mcp/bridge": {
+      "get": {
+        "operationId": "settings_handle_mcp_bridge_get",
+        "summary": "Inspect or toggle the opt-in loopback Local MCP Bridge",
+        "tags": [
+          "VietSub"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        }
+      },
+      "post": {
+        "operationId": "settings_handle_mcp_bridge_post",
+        "summary": "Inspect or toggle the opt-in loopback Local MCP Bridge",
+        "tags": [
+          "VietSub"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "port": {
+                    "type": "integer"
+                  },
+                  "rotate_token": {
+                    "type": "boolean"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/mcp/bridge/config-snippet": {
+      "post": {
+        "operationId": "settings_mcp_bridge_config_snippet_post",
+        "summary": "Return copy-pasteable MCP HTTP and stdio client JSON snippets for the active Local MCP Bridge",
+        "tags": [
+          "VietSub"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/open-folder": {
       "post": {
         "operationId": "system_open_folder_post",

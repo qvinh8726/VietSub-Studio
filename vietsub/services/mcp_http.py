@@ -134,20 +134,30 @@ def _private_opener(temporary: Path) -> int:
     return descriptor
 
 
-def write_token_file(path: str | os.PathLike[str], token: str) -> Path:
-    """Atomically write an MCP bearer token to an explicit owner-only file."""
-    cleaned = token.strip()
-    if not cleaned:
-        raise ValueError("MCP token cannot be empty.")
+def write_private_text_file(path: str | os.PathLike[str], text: str) -> Path:
+    """Atomically write UTF-8 text to an owner-only file guarded against symlink/junction traversal."""
     target = Path(path)
     fsio.write_text_atomic(
         target,
-        cleaned + "\n",
+        text,
         guard=_guard_token_path,
         opener=_private_opener,
         fsync=True,
     )
     return target
+
+
+def is_symlink_or_reparse(path: Path) -> bool:
+    """Return True when ``path`` is a symlink, junction, or Windows reparse point."""
+    return _is_symlink_or_reparse(path)
+
+
+def write_token_file(path: str | os.PathLike[str], token: str) -> Path:
+    """Atomically write an MCP bearer token to an explicit owner-only file."""
+    cleaned = token.strip()
+    if not cleaned:
+        raise ValueError("MCP token cannot be empty.")
+    return write_private_text_file(path, cleaned + "\n")
 
 
 def read_token_file(path: str | os.PathLike[str]) -> str:
@@ -267,7 +277,15 @@ def _extract_token(headers: Any) -> str:
 
 class _ThreadingMcpServer(http.server.ThreadingHTTPServer):
     daemon_threads = True
-    allow_reuse_address = True
+    # On POSIX, SO_REUSEADDR allows immediate restart after TIME_WAIT.
+    # On Windows, SO_REUSEADDR allows another process to hijack an active port; use SO_EXCLUSIVEADDRUSE instead.
+    allow_reuse_address = os.name != "nt"
+
+    def server_bind(self) -> None:
+        exclusive_opt = getattr(socket, "SO_EXCLUSIVEADDRUSE", None)
+        if os.name == "nt" and isinstance(exclusive_opt, int):
+            self.socket.setsockopt(socket.SOL_SOCKET, exclusive_opt, 1)
+        super().server_bind()
 
     def __init__(self, server_address: tuple[str, int], handler_class: type[http.server.BaseHTTPRequestHandler],
                  *, mcp: McpServer, config: McpHttpConfig, token: str) -> None:
@@ -338,6 +356,22 @@ class _McpRequestHandler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         if body:
             self.wfile.write(body)
+        if close:
+            self.wfile.flush()
+            with contextlib.suppress(OSError):
+                self.connection.shutdown(socket.SHUT_WR)
+                # Drain already-buffered unread request bytes (bounded, non-blocking) so
+                # closing on Windows does not emit TCP RST before the client reads the error.
+                self.connection.setblocking(False)
+                drained = 0
+                while drained < 65536:
+                    try:
+                        chunk = self.connection.recv(8192)
+                    except BlockingIOError:
+                        break
+                    if not chunk:
+                        break
+                    drained += len(chunk)
 
     def _send_json_error(self, status: int, message: str, *, extra_headers: dict[str, str] | None = None,
                          close: bool = False) -> None:

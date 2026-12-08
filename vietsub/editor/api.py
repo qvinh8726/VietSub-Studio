@@ -511,6 +511,103 @@ class EditorAPI:
             raise err
         raise TimeoutError("Gợi ý Hook AI quá thời gian chờ (60 giây).")
 
+    def capabilities_snapshot(self):
+        config = self.config()
+        ffmpeg, ffprobe = self.ctx.ffmpeg(), self.ctx.ffprobe()
+        return {
+            "ffmpeg": bool(ffmpeg), "ffprobe": bool(ffprobe),
+            "encoders": renderer.detect_encoders(ffmpeg),
+            "optional": runtime.availability(config.get("editor_runtime_python")),
+            "runtime_python": config.get("editor_runtime_python") or "",
+            "separation_model_dir": config.get("editor_separation_model_dir") or "",
+            "separation_model": config.get("editor_separation_model") or "UVR-MDX-NET-Inst_HQ_3.onnx",
+            "capcut_compat": config.get("editor_capcut_compat", True) is True,
+            "capcut": {
+                "compatibility_enabled": config.get("editor_capcut_compat", True) is True,
+                "available": config.get("editor_capcut_compat", True) is True, "service_verified": False,
+                "detail": "CapCut common-task tương thích nội bộ; đã smoke-test câu mẫu 2026-11-19, không bảo đảm mọi giọng/tài khoản/region. Chỉ gửi text khi bạn yêu cầu; Edge fallback là tùy chọn.",
+            },
+            "presets": list(PRESETS), "fonts": list(FONTS),
+            "subtitle_animations": list(SUBTITLE_ANIMATIONS),
+            "tts_providers": self._tts_providers(config),
+        }
+
+    def get_project_state(self, job_id):
+        with self.ctx.operation_admission_lock, self.ctx.queue_state_lock, manifest.LOCK:
+            job, result, value = self._project(job_id)
+            task = self._restored_task(job_id, result, value)
+            return {
+                "snapshot": self.ctx.project_handoff_payload(job, result, value, "editor"),
+                "options": self._options(value),
+                "last_render": self._last_render(job_id, result, value),
+                "active_task": self._signed(task) if task else None,
+            }
+
+    def update_project_options(self, job_id, submitted_options):
+        with self.ctx.operation_admission_lock, self.ctx.queue_state_lock, manifest.LOCK:
+            job, result, value = self._project(job_id)
+            if self.jobs.active(job_id):
+                raise RuntimeError("Không đổi cấu hình dự án trong khi Auto Edit đang chạy.")
+            value["editor_options"] = self._options(value, submitted_options)
+            manifest.write_atomic(manifest.path_for(result), value)
+            task = self._restored_task(job_id, result, value)
+            return {
+                "snapshot": self.ctx.project_handoff_payload(job, result, value, "editor"),
+                "options": self._options(value),
+                "last_render": self._last_render(job_id, result, value),
+                "active_task": self._signed(task) if task else None,
+            }
+
+    def get_project_srt(self, job_id):
+        with self.ctx.operation_admission_lock, self.ctx.queue_state_lock, manifest.LOCK:
+            _, result, value = self._project(job_id)
+            translated_srt, raw_srt = self._srt_paths(result, value)
+            lock_reason = self._srt_lock_reason(job_id, translated_srt)
+            cues = srt_utils.read_srt_file(translated_srt)
+            enriched, has_raw = self._attach_raw(cues, raw_srt)
+            has_backup = storage.safe_regular(srt_utils.backup_path_for(translated_srt))
+            return {
+                "job_id": job_id,
+                "cues": enriched,
+                "has_raw": has_raw,
+                "has_backup": has_backup,
+                "locked": bool(lock_reason),
+                "lock_reason": lock_reason,
+                "srt_manually_edited": value.get("srt_manually_edited") is True,
+            }
+
+    def update_project_srt(self, job_id, cues):
+        with self.ctx.operation_admission_lock, self.ctx.queue_state_lock, manifest.LOCK:
+            _, result, value = self._project(job_id)
+            translated_srt, raw_srt = self._srt_paths(result, value)
+            lock_reason = self._srt_lock_reason(job_id, translated_srt)
+            if lock_reason:
+                raise RuntimeError(lock_reason)
+            saved = self._write_srt_and_manifest(
+                result, value, translated_srt,
+                lambda: srt_utils.write_srt_atomic(translated_srt, cues, backup=True),
+            )
+            enriched, has_raw = self._attach_raw(saved, raw_srt)
+            has_backup = storage.safe_regular(srt_utils.backup_path_for(translated_srt))
+            self.ctx.log(f"[Auto Edit] Đã lưu phụ đề SRT thủ công ({len(saved)} câu) cho {value['project_name']}.")
+            return {
+                "job_id": job_id,
+                "cues": enriched,
+                "has_raw": has_raw,
+                "has_backup": has_backup,
+                "locked": False,
+                "lock_reason": "",
+                "srt_manually_edited": True,
+                "srt_stale_assets": value.get("srt_stale_assets", {}),
+            }
+
+    def task_snapshot(self, identifier):
+        return self._signed(self.jobs.snapshot(identifier))
+
+    def cancel_task(self, identifier):
+        self.jobs.cancel(identifier)
+        return self._signed(self.jobs.snapshot(identifier))
+
     def _routes(self):
         bp = self.blueprint
 
@@ -529,21 +626,7 @@ class EditorAPI:
 
         @bp.get("/api/editor/capabilities")
         def capabilities():
-            config = self.config()
-            ffmpeg, ffprobe = self.ctx.ffmpeg(), self.ctx.ffprobe()
-            return jsonify({"ffmpeg": bool(ffmpeg), "ffprobe": bool(ffprobe),
-                            "encoders": renderer.detect_encoders(ffmpeg),
-                            "optional": runtime.availability(config.get("editor_runtime_python")),
-                            "runtime_python": config.get("editor_runtime_python") or "",
-                            "separation_model_dir": config.get("editor_separation_model_dir") or "",
-                            "separation_model": config.get("editor_separation_model") or "UVR-MDX-NET-Inst_HQ_3.onnx",
-                            "capcut_compat": config.get("editor_capcut_compat", True) is True,
-                            "capcut": {"compatibility_enabled": config.get("editor_capcut_compat", True) is True,
-                                       "available": config.get("editor_capcut_compat", True) is True, "service_verified": False,
-                                       "detail": "CapCut common-task tương thích nội bộ; đã smoke-test câu mẫu 2026-11-19, không bảo đảm mọi giọng/tài khoản/region. Chỉ gửi text khi bạn yêu cầu; Edge fallback là tùy chọn."},
-                            "presets": list(PRESETS), "fonts": list(FONTS),
-                            "subtitle_animations": list(SUBTITLE_ANIMATIONS),
-                            "tts_providers": self._tts_providers(config)})
+            return jsonify(self.capabilities_snapshot())
 
         @bp.post("/api/editor/runtime")
         def configure_runtime():
@@ -578,60 +661,17 @@ class EditorAPI:
 
         @bp.route("/api/editor/projects/<job_id>", methods=["GET", "POST"])
         def project_options(job_id):
-            with self.ctx.operation_admission_lock, self.ctx.queue_state_lock, manifest.LOCK:
-                job, result, value = self._project(job_id)
-                if request.method == "POST":
-                    if self.jobs.active(job_id):
-                        raise RuntimeError("Không đổi cấu hình dự án trong khi Auto Edit đang chạy.")
-                    data = self._body(("options",), ("options",))
-                    value["editor_options"] = self._options(value, data["options"])
-                    manifest.write_atomic(manifest.path_for(result), value)
-                task = self._restored_task(job_id, result, value)
-                return jsonify({"snapshot": self.ctx.project_handoff_payload(job, result, value, "editor"),
-                                "options": self._options(value),
-                                "last_render": self._last_render(job_id, result, value),
-                                "active_task": self._signed(task) if task else None})
+            if request.method == "POST":
+                data = self._body(("options",), ("options",))
+                return jsonify(self.update_project_options(job_id, data["options"]))
+            return jsonify(self.get_project_state(job_id))
 
         @bp.route("/api/editor/projects/<job_id>/srt", methods=["GET", "PUT"])
         def project_srt(job_id):
             if request.method == "PUT":
                 data = self._body(("cues",), ("cues",))
-            with self.ctx.operation_admission_lock, self.ctx.queue_state_lock, manifest.LOCK:
-                _, result, value = self._project(job_id)
-                translated_srt, raw_srt = self._srt_paths(result, value)
-                lock_reason = self._srt_lock_reason(job_id, translated_srt)
-                if request.method == "GET":
-                    cues = srt_utils.read_srt_file(translated_srt)
-                    enriched, has_raw = self._attach_raw(cues, raw_srt)
-                    has_backup = storage.safe_regular(srt_utils.backup_path_for(translated_srt))
-                    return jsonify({
-                        "job_id": job_id,
-                        "cues": enriched,
-                        "has_raw": has_raw,
-                        "has_backup": has_backup,
-                        "locked": bool(lock_reason),
-                        "lock_reason": lock_reason,
-                        "srt_manually_edited": value.get("srt_manually_edited") is True,
-                    })
-                if lock_reason:
-                    raise RuntimeError(lock_reason)
-                saved = self._write_srt_and_manifest(
-                    result, value, translated_srt,
-                    lambda: srt_utils.write_srt_atomic(translated_srt, data["cues"], backup=True),
-                )
-                enriched, has_raw = self._attach_raw(saved, raw_srt)
-                has_backup = storage.safe_regular(srt_utils.backup_path_for(translated_srt))
-                self.ctx.log(f"[Auto Edit] Đã lưu phụ đề SRT thủ công ({len(saved)} câu) cho {value['project_name']}.")
-                return jsonify({
-                    "job_id": job_id,
-                    "cues": enriched,
-                    "has_raw": has_raw,
-                    "has_backup": has_backup,
-                    "locked": False,
-                    "lock_reason": "",
-                    "srt_manually_edited": True,
-                    "srt_stale_assets": value.get("srt_stale_assets", {}),
-                })
+                return jsonify(self.update_project_srt(job_id, data["cues"]))
+            return jsonify(self.get_project_srt(job_id))
 
         @bp.post("/api/editor/projects/<job_id>/srt/export")
         def export_project_srt(job_id):
@@ -893,13 +933,12 @@ class EditorAPI:
 
         @bp.get("/api/editor/jobs/<identifier>")
         def task_status(identifier):
-            return jsonify(self._signed(self.jobs.snapshot(identifier)))
+            return jsonify(self.task_snapshot(identifier))
 
         @bp.post("/api/editor/jobs/<identifier>/cancel")
         def cancel_task(identifier):
             self._body(())
-            self.jobs.cancel(identifier)
-            return jsonify(self._signed(self.jobs.snapshot(identifier)))
+            return jsonify(self.cancel_task(identifier))
 
         @bp.get("/api/editor/jobs/<identifier>/output")
         def stream_output(identifier):

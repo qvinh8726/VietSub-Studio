@@ -34,6 +34,7 @@ from vietsub.api import routes_audio, routes_settings, routes_system, routes_vie
 from vietsub.core import fsio
 from vietsub.core.cache import TtlCache
 from vietsub.core.providers import ProviderRegistry
+from vietsub.services import mcp_bridge as mcp_bridge_service
 from vietsub.services import providers as builtin_providers
 from vietsub.services.ocr import videocr as ocr_videocr
 from vietsub.services.ocr import runner as ocr_runner
@@ -303,6 +304,7 @@ job_store_lock = Lock()
 # Feature APIs, registered at the end of this module; None until then.
 editor_api = None
 uploader_api = None
+mcp_bridge = None
 operation_admission_lock = Lock()
 shutdown_event = Event()
 pipeline_state_lock = Lock()
@@ -750,6 +752,9 @@ def request_app_shutdown():
     cancel_event.set()
     prefetch_cancel_event.set()
     EVENTS.close()      # ends every open /api/events stream
+    bridge = mcp_bridge
+    if bridge is not None:
+        bridge.stop(config_dir=CONFIG_DIR)
     adapter = editor_api
     if adapter:
         adapter.jobs.shutdown()
@@ -1003,6 +1008,8 @@ def load_app_config(strict=False):
         "source_cookies_protected": {},
         "cookies_file": "",
         "videocr_path": "",
+        "mcp_bridge_enabled": False,
+        "mcp_bridge_port": mcp_bridge_service.DEFAULT_BRIDGE_PORT,
     }
     read_error = None
     with config_write_lock:
@@ -4494,10 +4501,93 @@ def initialize_uploader_state():
             log_to_app(f'Không nạp được Publish Hub; giữ nguyên dữ liệu: {error}', 'error')
 
 
+def initialize_mcp_bridge():
+    """Start the opt-in Local MCP Bridge on startup if enabled, or remove stale state."""
+    bridge = mcp_bridge
+    if bridge is None:
+        return
+    with config_write_lock:
+        config = load_app_config()
+        if config.get("mcp_bridge_enabled") is not True:
+            bridge.stop(config_dir=CONFIG_DIR)
+            return
+        port = mcp_bridge_service.configured_port(config)
+        try:
+            token, mutated = mcp_bridge_service.ensure_bridge_token(
+                config,
+                protect=protect_config_secret,
+                unprotect=unprotect_config_secret,
+            )
+            if mutated:
+                save_app_config(config)
+        except (OSError, ValueError, RuntimeError) as error:
+            log_to_app(f"[MCP Bridge] Chưa khởi tạo được token: {error}", "error")
+            return
+    try:
+        bridge.start(port=port, token=token, config_dir=CONFIG_DIR, app_version=APP_VERSION)
+    except (OSError, ValueError, RuntimeError) as error:
+        log_to_app(f"[MCP Bridge] Không thể khởi động khi mở app: {error}", "error")
+
+
+def get_mcp_bridge_status():
+    config = load_app_config()
+    return mcp_bridge.status(config)
+
+
+def update_mcp_bridge(*, enabled=None, port=None, rotate_token=False):
+    if enabled is not None and type(enabled) is not bool:
+        raise ValueError("Trường enabled phải là true hoặc false.")
+    if rotate_token is not None and type(rotate_token) is not bool:
+        raise ValueError("Trường rotate_token phải là true hoặc false.")
+    validated_port = mcp_bridge_service.validate_bridge_port(port) if port is not None else None
+    with config_write_lock:
+        config = load_app_config(strict=True)
+        next_enabled = (config.get("mcp_bridge_enabled") is True) if enabled is None else enabled
+        next_port = mcp_bridge_service.configured_port(config) if validated_port is None else validated_port
+        config["mcp_bridge_enabled"] = next_enabled
+        config["mcp_bridge_port"] = next_port
+        bridge_secret = None
+        if next_enabled or rotate_token:
+            bridge_secret, _ = mcp_bridge_service.ensure_bridge_token(
+                config,
+                protect=protect_config_secret,
+                unprotect=unprotect_config_secret,
+                rotate=bool(rotate_token),
+            )
+        if next_enabled:
+            mcp_bridge.start(port=next_port, token=bridge_secret, config_dir=CONFIG_DIR, app_version=APP_VERSION)
+            try:
+                save_app_config(config)
+            except BaseException:
+                mcp_bridge.stop(config_dir=CONFIG_DIR)
+                raise
+        else:
+            save_app_config(config)
+            mcp_bridge.stop(config_dir=CONFIG_DIR)
+        return mcp_bridge.status(config)
+
+
+def get_mcp_bridge_client_snippets():
+    with config_write_lock:
+        config = load_app_config(strict=True)
+        if config.get("mcp_bridge_enabled") is not True:
+            raise ValueError("Hãy bật Cầu nối MCP cục bộ trước khi sao chép cấu hình.")
+        token, mutated = mcp_bridge_service.ensure_bridge_token(
+            config,
+            protect=protect_config_secret,
+            unprotect=unprotect_config_secret,
+        )
+        if mutated:
+            save_app_config(config)
+        status = mcp_bridge.status(config)
+    return mcp_bridge_service.build_client_snippets(url=status["url"], token=token)
+
+
 def run_web_server():
     initialize_queue_state()
     initialize_uploader_state()
     initialize_editor_history()
+    initialize_mcp_bridge()
     log_to_app("Mở local web server tại http://127.0.0.1:5000...")
     try:
         app.run(host="127.0.0.1", port=5000, debug=False)
@@ -4510,6 +4600,7 @@ def run_browser_app():
     initialize_queue_state()
     initialize_uploader_state()
     initialize_editor_history()
+    initialize_mcp_bridge()
     server = make_server("127.0.0.1", 0, app, threaded=True)
     port = server.server_port
     url = f"http://127.0.0.1:{port}"
@@ -4627,6 +4718,7 @@ def run_desktop_app():
     initialize_queue_state()
     initialize_uploader_state()
     initialize_editor_history()
+    initialize_mcp_bridge()
     try:
         import webview
     except ImportError as error:
@@ -4768,6 +4860,16 @@ from vietsub.editor.api import register as register_editor_api
 editor_api = register_editor_api(APP_CONTEXT)
 from vietsub.uploader.api import register as register_uploader_api
 uploader_api = register_uploader_api(APP_CONTEXT)
+
+
+def _create_live_mcp_server():
+    from vietsub.mcp.backend import DirectBackend
+    from vietsub.mcp.tools import create_server
+
+    return create_server(DirectBackend(app_module=sys.modules[__name__]), version=APP_VERSION)
+
+
+mcp_bridge = mcp_bridge_service.LocalMcpBridge(_create_live_mcp_server, log=log_to_app)
 
 
 if __name__ == '__main__':

@@ -47,6 +47,12 @@ CHANNEL_PRESET_BODY = Body({
     "activate": Field("boolean"),
 })
 APPLY_PRESET_BODY = Body({"job_id": Field("string", nullable=True), "activate": Field("boolean")})
+MCP_BRIDGE_BODY = Body({
+    "enabled": Field("boolean"),
+    "port": Field("integer"),
+    "rotate_token": Field("boolean"),
+}, closed=True)
+MCP_BRIDGE_SNIPPET_BODY = Body({}, closed=True)
 
 
 def apply_vfx_settings(config, data):
@@ -711,3 +717,39 @@ def test_translation_connection():
         "model": runtime_config["model"],
         "response": content[:100],
     })
+
+
+@bp.route('/api/mcp/bridge', methods=['GET', 'POST'])
+@accepts(MCP_BRIDGE_BODY, methods=("POST",))
+def handle_mcp_bridge():
+    """Inspect or toggle the opt-in loopback Local MCP Bridge."""
+    if request.method == 'GET':
+        return jsonify(host.get_mcp_bridge_status())
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or not data:
+        return host.api_error("Cần truyền ít nhất một trường: enabled, port hoặc rotate_token.", 400)
+    try:
+        status = host.update_mcp_bridge(
+            enabled=data.get("enabled"),
+            port=data.get("port"),
+            rotate_token=data.get("rotate_token", False),
+        )
+        return jsonify(status)
+    except ValueError as error:
+        return host.api_error(error, 400)
+    except RuntimeError as error:
+        return host.api_error(error, 409)
+    except OSError as error:
+        return host.api_error(f"Không thể lưu cấu hình MCP Bridge: {error}", 503)
+
+
+@bp.route('/api/mcp/bridge/config-snippet', methods=['POST'])
+@accepts(MCP_BRIDGE_SNIPPET_BODY)
+def mcp_bridge_config_snippet():
+    """Return copy-pasteable MCP HTTP and stdio client JSON snippets for the active Local MCP Bridge."""
+    try:
+        return jsonify(host.get_mcp_bridge_client_snippets())
+    except ValueError as error:
+        return host.api_error(error, 400)
+    except (OSError, RuntimeError) as error:
+        return host.api_error(f"Chưa tạo được cấu hình MCP: {error}", 503)

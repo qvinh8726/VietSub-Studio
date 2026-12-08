@@ -1014,6 +1014,19 @@ html[data-motion="on"] .uploader-job[data-status="running"], html[data-motion="o
 .setting-crop-advanced > summary:hover { color: var(--text-1); }
 .setting-crop-advanced > input { margin-top: 6px; font: var(--text-xs)/1.4 var(--mono); }
 
+/* Opt-in Local MCP Bridge card inside Settings */
+.setting-mcp-card { display: grid; gap: 9px; padding: 11px 12px; border: 1px solid var(--border-subtle); border-radius: var(--radius); background: var(--surface-2); }
+.setting-mcp-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.setting-mcp-head .setting-group-label { margin: 0; }
+.mcp-status-badge { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--border-subtle); background: var(--surface-1); color: var(--text-3); font: 600 var(--text-xs)/1.2 var(--font); }
+.mcp-status-badge[data-state="on"] { border-color: rgba(52, 199, 133, 0.34); background: var(--ok-surface); color: var(--status-ok); }
+.mcp-status-badge[data-state="error"] { border-color: rgba(229, 91, 91, 0.36); background: var(--err-surface); color: var(--status-err); }
+.setting-mcp-port-row { display: grid; gap: 5px; }
+.mcp-port-controls { display: grid; grid-template-columns: minmax(0, 140px) auto; gap: 8px; align-items: center; justify-content: start; }
+.mcp-port-input { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.mcp-bridge-meta { font: var(--text-xs)/1.45 var(--mono); color: var(--text-2); word-break: break-word; }
+.mcp-bridge-actions { display: flex; flex-wrap: wrap; gap: 7px; }
+
 /* Compact System Diagnostics chips */
 .diagnostics { min-width: 0; padding: 10px 12px; border: 1px solid var(--border-subtle); border-radius: var(--radius); background: var(--surface-2); }
 .diagnostics-head, .source-settings-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; }

@@ -35,13 +35,21 @@ from vietsub.mcp import (
     MCP_TOKEN_HEADER,
     DirectBackend,
     HttpApiBackend,
+    LocalMcpBridge,
     McpHttpConfig,
+    McpHttpProxy,
     McpHttpServer,
     create_server,
+    discover_live_bridge,
+    read_bridge_state,
     read_token_file,
+    remove_bridge_state,
+    serve_stdio_proxy,
+    write_bridge_state,
     write_token_file,
 )
 from vietsub.mcp import __main__ as mcp_cli
+from vietsub.services import mcp_bridge as mcp_bridge_service
 from vietsub.services.mcp_http import is_loopback_host, is_valid_session_id
 
 
@@ -69,8 +77,8 @@ class FakeBackend:
             raise KeyError("Job not found")
         return {"kind": kind, "job": {"id": job_id, "status": "queued"}, "steps": []}
 
-    def add_job(self, *, url, lang="ch", name="", channel_preset_id=None, autostart=False):
-        self.calls.append(("add_job", url, lang, name, channel_preset_id, autostart))
+    def add_job(self, *, url, lang="ch", name="", channel_preset_id=None, autostart=False, crop_coords=None, preview_id=""):
+        self.calls.append(("add_job", url, lang, name, channel_preset_id, autostart, crop_coords, preview_id))
         return {"job": {"id": "new-job", "source_url": url, "ocr_lang": lang}, "autostart": autostart}
 
     def start_queue(self):
@@ -96,6 +104,50 @@ class FakeBackend:
     def get_asr_status(self):
         self.calls.append(("get_asr_status",))
         return {"availability": {"available": False}, "asr": {"subtitle_source": "ocr"}}
+
+    def get_crop(self):
+        self.calls.append(("get_crop",))
+        return {"crop_coords": {"crop_x": 0.1, "crop_y": 0.85, "crop_width": 0.8, "crop_height": 0.12}}
+
+    def set_crop(self, *, crop_x=None, crop_y=None, crop_width=None, crop_height=None, reset=False):
+        self.calls.append(("set_crop", crop_x, crop_y, crop_width, crop_height, reset))
+        return {"crop_coords": None if reset else {"crop_x": crop_x, "crop_y": crop_y, "crop_width": crop_width, "crop_height": crop_height}}
+
+    def create_preview(self, *, url):
+        self.calls.append(("create_preview", url))
+        return {"id": "prev-1", "source_url": url, "video_id": "123"}
+
+    def get_editor_capabilities(self):
+        self.calls.append(("get_editor_capabilities",))
+        return {"ffmpeg": True, "ffprobe": True, "encoders": ["libx264"], "presets": ["standard", "anime", "social"]}
+
+    def get_editor_project(self, job_id):
+        self.calls.append(("get_editor_project", job_id))
+        return {"snapshot": {"job_id": job_id, "ready": True}, "options": {"mask_mode": "boxblur"}, "last_render": None, "active_task": None}
+
+    def update_editor_options(self, job_id, options):
+        self.calls.append(("update_editor_options", job_id, dict(options)))
+        return {"snapshot": {"job_id": job_id, "ready": True}, "options": dict(options), "last_render": None, "active_task": None}
+
+    def start_editor_task(self, job_id, action, options=None):
+        self.calls.append(("start_editor_task", job_id, action, dict(options) if options is not None else None))
+        return {"task": {"id": "task-1", "job_id": job_id, "action": action, "status": "queued", "percent": 0.0}}
+
+    def get_editor_task(self, task_id):
+        self.calls.append(("get_editor_task", task_id))
+        return {"task": {"id": task_id, "job_id": "job-1", "action": "render", "status": "running", "percent": 42.0}}
+
+    def cancel_editor_task(self, task_id):
+        self.calls.append(("cancel_editor_task", task_id))
+        return {"task": {"id": task_id, "job_id": "job-1", "action": "render", "status": "cancelled", "percent": 42.0}}
+
+    def get_editor_srt(self, job_id, *, offset=0, limit=200):
+        self.calls.append(("get_editor_srt", job_id, offset, limit))
+        return {"job_id": job_id, "total": 1, "offset": offset, "limit": limit, "cues": [{"index": 1, "start_ms": 0, "end_ms": 1500, "text": "Xin chào"}]}
+
+    def update_editor_srt(self, job_id, cues):
+        self.calls.append(("update_editor_srt", job_id, len(cues)))
+        return {"job_id": job_id, "saved_cues": len(cues), "srt_manually_edited": True}
 
 
 class McpProtocolAndStdioTests(unittest.TestCase):
@@ -127,13 +179,18 @@ class McpProtocolAndStdioTests(unittest.TestCase):
             "vietsub_get_status", "vietsub_get_progress", "vietsub_list_queue", "vietsub_get_job",
             "vietsub_add_job", "vietsub_start_queue", "vietsub_run_workflow", "vietsub_retry_job",
             "vietsub_cancel_workflow", "vietsub_list_providers", "vietsub_asr_status",
+            "vietsub_get_crop", "vietsub_set_crop", "vietsub_create_preview",
+            "editor_get_capabilities", "editor_get_project", "editor_update_options",
+            "editor_start_task", "editor_get_task", "editor_cancel_task",
+            "editor_get_srt", "editor_update_srt",
         ):
             self.assertIn(expected, names)
+        self.assertEqual(len(names), 22)
 
         resources = self.server.handle_message({"jsonrpc": "2.0", "id": 5, "method": "resources/list"})["result"]["resources"]
         self.assertEqual(
             {res["uri"] for res in resources},
-            {"vietsub://status", "vietsub://queue", "vietsub://progress", "vietsub://providers"},
+            {"vietsub://status", "vietsub://queue", "vietsub://progress", "vietsub://providers", "vietsub://editor/capabilities"},
         )
 
     def test_tool_calls_resources_and_validation_errors(self):
@@ -148,7 +205,7 @@ class McpProtocolAndStdioTests(unittest.TestCase):
         })
         self.assertFalse(call_add["result"]["isError"])
         self.assertEqual(call_add["result"]["structuredContent"]["job"]["id"], "new-job")
-        self.assertEqual(self.backend.calls[-1], ("add_job", "https://www.douyin.com/video/123", "ja", "ep1", None, True))
+        self.assertEqual(self.backend.calls[-1], ("add_job", "https://www.douyin.com/video/123", "ja", "ep1", None, True, None, ""))
 
         # Domain error turns into isError=True (not JSON-RPC crash).
         missing = self.server.handle_message({
@@ -179,13 +236,53 @@ class McpProtocolAndStdioTests(unittest.TestCase):
             INVALID_PARAMS,
         )
 
-        # Reading all 4 resources succeeds.
-        for uri in ("vietsub://status", "vietsub://queue", "vietsub://progress", "vietsub://providers"):
+        # Reading all 5 resources succeeds.
+        for uri in ("vietsub://status", "vietsub://queue", "vietsub://progress", "vietsub://providers", "vietsub://editor/capabilities"):
             res = self.server.handle_message({
                 "jsonrpc": "2.0", "id": uri, "method": "resources/read", "params": {"uri": uri}
             })
             self.assertEqual(res["result"]["contents"][0]["uri"], uri)
             self.assertIsInstance(json.loads(res["result"]["contents"][0]["text"]), dict)
+
+    def test_editor_crop_preview_and_srt_tool_calls(self):
+        cases = [
+            ("vietsub_get_crop", {}, ("get_crop",)),
+            ("vietsub_set_crop", {"crop_x": 0.1, "crop_y": 0.88, "crop_width": 0.8, "crop_height": 0.1}, ("set_crop", 0.1, 0.88, 0.8, 0.1, False)),
+            ("vietsub_set_crop", {"reset": True}, ("set_crop", None, None, None, None, True)),
+            ("vietsub_create_preview", {"url": "https://v.douyin.com/abc/"}, ("create_preview", "https://v.douyin.com/abc/")),
+            ("editor_get_capabilities", {}, ("get_editor_capabilities",)),
+            ("editor_get_project", {"job_id": "j1"}, ("get_editor_project", "j1")),
+            ("editor_update_options", {"job_id": "j1", "options": {"reframe": "vertical"}}, ("update_editor_options", "j1", {"reframe": "vertical"})),
+            ("editor_start_task", {"job_id": "j1", "action": "render", "options": {"encoder": "auto"}}, ("start_editor_task", "j1", "render", {"encoder": "auto"})),
+            ("editor_get_task", {"task_id": "t1"}, ("get_editor_task", "t1")),
+            ("editor_cancel_task", {"task_id": "t1"}, ("cancel_editor_task", "t1")),
+            ("editor_get_srt", {"job_id": "j1", "offset": 5, "limit": 25}, ("get_editor_srt", "j1", 5, 25)),
+            ("editor_update_srt", {"job_id": "j1", "cues": [{"index": 1, "start_ms": 0, "end_ms": 1000, "text": "Hi"}]}, ("update_editor_srt", "j1", 1)),
+        ]
+        for idx, (tool_name, arguments, expected_call) in enumerate(cases, start=1):
+            with self.subTest(tool=tool_name):
+                reply = self.server.handle_message({
+                    "jsonrpc": "2.0",
+                    "id": idx,
+                    "method": "tools/call",
+                    "params": {"name": tool_name, "arguments": arguments},
+                })
+                self.assertFalse(reply["result"]["isError"], reply)
+                self.assertEqual(self.backend.calls[-1], expected_call)
+
+        # Invalid editor action rejected with -32602.
+        bad_action = self.server.handle_message({
+            "jsonrpc": "2.0", "id": 99, "method": "tools/call",
+            "params": {"name": "editor_start_task", "arguments": {"job_id": "j1", "action": "shell_exec"}},
+        })
+        self.assertEqual(bad_action["error"]["code"], INVALID_PARAMS)
+
+        # Non-object cue item returns domain isError=True.
+        bad_cue = self.server.handle_message({
+            "jsonrpc": "2.0", "id": 100, "method": "tools/call",
+            "params": {"name": "editor_update_srt", "arguments": {"job_id": "j1", "cues": ["bad"]}},
+        })
+        self.assertTrue(bad_cue["result"]["isError"])
 
     def test_stdio_transport_roundtrips_requests_and_skips_notifications(self):
         lines = "\n".join([
@@ -850,6 +947,395 @@ class DirectAndHttpBackendTests(unittest.TestCase):
             self.assertEqual(found["job"]["status"], "queued")
             with self.assertRaisesRegex(RuntimeError, r"HTTP 404:"):
                 backend.get_job("missing-html", kind="vietsub")
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+
+
+class LocalMcpBridgeAndEditorToolsTests(unittest.TestCase):
+    def test_mcp_bridge_helpers_state_file_and_snippets(self):
+        self.assertEqual(mcp_bridge_service.validate_bridge_port(8765), 8765)
+        self.assertEqual(mcp_bridge_service.validate_bridge_port(0, allow_ephemeral=True), 0)
+        for bad_port in (True, "8765", 80, 0, 70000):
+            with self.assertRaises(ValueError):
+                mcp_bridge_service.validate_bridge_port(bad_port)
+        self.assertEqual(mcp_bridge_service.configured_port({"mcp_bridge_port": 9001}), 9001)
+        self.assertEqual(mcp_bridge_service.configured_port({"mcp_bridge_port": 22}), mcp_bridge_service.DEFAULT_BRIDGE_PORT)
+        self.assertEqual(mcp_bridge_service.mask_token("short"), "")
+        self.assertEqual(mcp_bridge_service.mask_token("abcd12345678wxyz"), "abcd…wxyz")
+
+        # Token creation, reuse, corrupt fallback, and rotation.
+        cfg = {}
+        tok1, mutated = mcp_bridge_service.ensure_bridge_token(cfg, protect=lambda s: f"enc:{s}", unprotect=lambda s: s[4:])
+        self.assertTrue(mutated)
+        self.assertGreaterEqual(len(tok1), 32)
+        tok2, mutated2 = mcp_bridge_service.ensure_bridge_token(cfg, protect=lambda s: f"enc:{s}", unprotect=lambda s: s[4:])
+        self.assertFalse(mutated2)
+        self.assertEqual(tok1, tok2)
+        tok3, mutated3 = mcp_bridge_service.ensure_bridge_token(cfg, protect=lambda s: f"enc:{s}", unprotect=lambda s: s[4:], rotate=True)
+        self.assertTrue(mutated3)
+        self.assertNotEqual(tok1, tok3)
+        cfg["mcp_bridge_token_protected"] = "corrupt"
+        tok4, mutated4 = mcp_bridge_service.ensure_bridge_token(
+            cfg,
+            protect=lambda s: f"enc:{s}",
+            unprotect=lambda _s: (_ for _ in ()).throw(ValueError("bad cipher")),
+        )
+        self.assertTrue(mutated4)
+        self.assertGreaterEqual(len(tok4), 32)
+
+        snippets = mcp_bridge_service.build_client_snippets(url="http://127.0.0.1:8765/mcp", token=tok3)
+        http_cfg = json.loads(snippets["http_json"])
+        stdio_cfg = json.loads(snippets["stdio_json"])
+        self.assertEqual(http_cfg["mcpServers"]["vietsub-studio"]["url"], "http://127.0.0.1:8765/mcp")
+        self.assertEqual(http_cfg["mcpServers"]["vietsub-studio"]["headers"]["Authorization"], f"Bearer {tok3}")
+        self.assertIn("--backend", stdio_cfg["mcpServers"]["vietsub-studio"]["args"])
+        self.assertIn("auto", stdio_cfg["mcpServers"]["vietsub-studio"]["args"])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertIsNone(read_bridge_state(tmp))
+            with self.assertRaises(ValueError):
+                write_bridge_state(tmp, url="http://127.0.0.1:8765/mcp", host="127.0.0.1", port=8765, endpoint="/mcp", token="short", app_version="3.1.0")
+            path = write_bridge_state(
+                tmp,
+                url="http://127.0.0.1:8765/mcp",
+                host="127.0.0.1",
+                port=8765,
+                endpoint="/mcp",
+                token=tok3,
+                app_version="3.1.0",
+            )
+            state = read_bridge_state(tmp)
+            self.assertIsNotNone(state)
+            self.assertEqual(state["port"], 8765)
+            self.assertEqual(state["token"], tok3)
+
+            # Corrupt / non-loopback / bad-type state files are ignored safely.
+            path.write_text("{bad json", encoding="utf-8")
+            self.assertIsNone(read_bridge_state(tmp))
+            path.write_text(json.dumps(["not-dict"]), encoding="utf-8")
+            self.assertIsNone(read_bridge_state(tmp))
+            path.write_text(json.dumps({"host": "0.0.0.0", "port": 8765, "endpoint": "/mcp", "token": tok3}), encoding="utf-8")
+            self.assertIsNone(read_bridge_state(tmp))
+            remove_bridge_state(tmp)
+            self.assertFalse(path.exists())
+
+    def test_local_bridge_lifecycle_and_stdio_proxy_roundtrip(self):
+        backend = FakeBackend()
+        logs = []
+        bridge = LocalMcpBridge(lambda: create_server(backend, version="3.1.0-live"), log=lambda msg, lvl: logs.append((lvl, msg)))
+        with tempfile.TemporaryDirectory() as tmp:
+            token = "bridge_secret_token_0123456789abcdef"
+            self.assertFalse(bridge.is_running())
+            idle_status = bridge.status({"mcp_bridge_enabled": False, "mcp_bridge_port": 8765})
+            self.assertFalse(idle_status["running"])
+            self.assertEqual(idle_status["tool_count"], 22)
+            self.assertEqual(idle_status["resource_count"], 5)
+
+            with self.assertRaises(ValueError):
+                bridge.start(port=0, token="short", config_dir=tmp, app_version="3.1.0", allow_ephemeral=True)
+
+            status = bridge.start(port=0, token=token, config_dir=tmp, app_version="3.1.0", allow_ephemeral=True)
+            try:
+                self.assertTrue(bridge.is_running())
+                self.assertTrue(status["running"])
+                self.assertNotEqual(token, app.API_TOKEN)
+                self.assertNotIn(token, json.dumps(status))
+                self.assertEqual(status["token_preview"], mcp_bridge_service.mask_token(token))
+                self.assertIsNotNone(read_bridge_state(tmp))
+
+                # Starting again with the exact same non-zero port + token is idempotent.
+                active_port = status["port"]
+                same = bridge.start(port=active_port, token=token, config_dir=tmp, app_version="3.1.0")
+                self.assertEqual(same["port"], active_port)
+
+                # Port already in use raises RuntimeError and records last_error.
+                other = LocalMcpBridge(lambda: create_server(backend))
+                with self.assertRaises(RuntimeError):
+                    other.start(port=active_port, token=token, config_dir=tmp, app_version="3.1.0")
+                self.assertTrue(other.status()["last_error"])
+
+                # discover_live_bridge finds the active bridge and stdio proxy forwards JSON-RPC cleanly.
+                proxy = discover_live_bridge(tmp)
+                self.assertIsNotNone(proxy)
+                self.assertEqual(proxy.url, status["url"])
+
+                stdin_lines = "\n".join([
+                    json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}),
+                    json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+                    json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "editor_get_capabilities"}}),
+                    json.dumps({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "vietsub_set_crop", "arguments": {"crop_x": 0.1, "crop_y": 0.88, "crop_width": 0.8, "crop_height": 0.1}}}),
+                ]) + "\n"
+                out = io.StringIO()
+                self.assertEqual(serve_stdio_proxy(proxy, io.StringIO(stdin_lines), out), 0)
+                replies = [json.loads(line) for line in out.getvalue().splitlines()]
+                self.assertEqual([r["id"] for r in replies], [1, 2, 3])
+                self.assertTrue(replies[1]["result"]["structuredContent"]["ffmpeg"])
+                self.assertEqual(backend.calls[-1], ("set_crop", 0.1, 0.88, 0.8, 0.1, False))
+
+                # CLI --backend auto attaches to live bridge over stdio.
+                cli_out = io.StringIO()
+                cli_err = io.StringIO()
+                ping_line = json.dumps({"jsonrpc": "2.0", "id": 7, "method": "ping"}) + "\n"
+                with patch("sys.stdin", io.StringIO(ping_line)), patch("sys.stdout", cli_out), patch("sys.stderr", cli_err):
+                    rc = mcp_cli.main(["--transport", "stdio", "--backend", "auto", "--bridge-dir", tmp])
+                self.assertEqual(rc, 0)
+                self.assertEqual(json.loads(cli_out.getvalue().strip())["result"], {})
+                self.assertIn("Local MCP Bridge", cli_err.getvalue())
+            finally:
+                bridge.stop(config_dir=tmp)
+            self.assertFalse(bridge.is_running())
+            self.assertIsNone(read_bridge_state(tmp))
+
+            # --backend bridge fails cleanly when bridge is not running.
+            err_buf = io.StringIO()
+            with patch("sys.stderr", err_buf):
+                rc_missing = mcp_cli.main(["--transport", "stdio", "--backend", "bridge", "--bridge-dir", tmp])
+            self.assertEqual(rc_missing, 1)
+            self.assertIn("Cầu nối MCP", err_buf.getvalue())
+
+            # --backend auto + --transport http is rejected cleanly.
+            err_buf2 = io.StringIO()
+            with patch("sys.stderr", err_buf2):
+                rc_bad = mcp_cli.main(["--transport", "http", "--backend", "auto"])
+            self.assertEqual(rc_bad, 1)
+
+            # Non-loopback McpHttpProxy URL is rejected.
+            with self.assertRaises(ValueError):
+                McpHttpProxy("http://example.com:8765/mcp", token)
+
+    def test_flask_mcp_bridge_settings_api_endpoints(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = os.path.join(tmp, "app_config.json")
+            with (
+                patch.dict(app.app.config, TESTING=True),
+                patch.object(app, "CONFIG_DIR", tmp),
+                patch.object(app, "CONFIG_PATH", cfg_path),
+                patch.object(app, "protect_config_secret", side_effect=lambda s: f"enc:{s}"),
+                patch.object(app, "unprotect_config_secret", side_effect=lambda s: s[4:]),
+            ):
+                client = app.app.test_client()
+                try:
+                    # Initially disabled; snippet refuses with 400.
+                    res0 = client.get("/api/mcp/bridge")
+                    self.assertEqual(res0.status_code, 200)
+                    self.assertFalse(res0.get_json()["enabled"])
+                    self.assertFalse(res0.get_json()["running"])
+
+                    snip0 = client.post("/api/mcp/bridge/config-snippet", json={})
+                    self.assertEqual(snip0.status_code, 400)
+
+                    # Empty POST or invalid port -> 400.
+                    self.assertEqual(client.post("/api/mcp/bridge", json={}).status_code, 400)
+                    self.assertEqual(client.post("/api/mcp/bridge", json={"port": 80}).status_code, 400)
+
+                    # Pick a free ephemeral port to bind during test.
+                    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe_sock:
+                        probe_sock.bind(("127.0.0.1", 0))
+                        free_port = probe_sock.getsockname()[1]
+
+                    # Enable bridge -> starts server, returns token preview only, snippet returns real token.
+                    en = client.post("/api/mcp/bridge", json={"enabled": True, "port": free_port})
+                    self.assertEqual(en.status_code, 200, en.get_data(as_text=True))
+                    en_data = en.get_json()
+                    self.assertTrue(en_data["enabled"])
+                    self.assertTrue(en_data["running"])
+                    self.assertEqual(en_data["port"], free_port)
+                    self.assertTrue(en_data["token_preview"])
+
+                    snip = client.post("/api/mcp/bridge/config-snippet", json={})
+                    self.assertEqual(snip.status_code, 200)
+                    snip_data = snip.get_json()
+                    http_cfg = json.loads(snip_data["http_json"])
+                    auth_header = http_cfg["mcpServers"]["vietsub-studio"]["headers"]["Authorization"]
+                    raw_token = auth_header.removeprefix("Bearer ")
+                    self.assertNotEqual(raw_token, app.API_TOKEN)
+                    self.assertNotIn(raw_token, json.dumps(en_data))
+
+                    # Rotate token changes the active token.
+                    rot = client.post("/api/mcp/bridge", json={"rotate_token": True})
+                    self.assertEqual(rot.status_code, 200)
+                    snip2 = client.post("/api/mcp/bridge/config-snippet", json={}).get_json()
+                    raw_token2 = json.loads(snip2["http_json"])["mcpServers"]["vietsub-studio"]["headers"]["Authorization"].removeprefix("Bearer ")
+                    self.assertNotEqual(raw_token, raw_token2)
+
+                    # Disable bridge cleanly shuts down and deletes state file.
+                    dis = client.post("/api/mcp/bridge", json={"enabled": False})
+                    self.assertEqual(dis.status_code, 200)
+                    self.assertFalse(dis.get_json()["running"])
+                    self.assertIsNone(read_bridge_state(tmp))
+                finally:
+                    app.mcp_bridge.stop(config_dir=tmp)
+
+    def test_direct_and_http_backends_editor_crop_and_srt_redaction(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = os.path.join(tmp, "app_config.json")
+            proj_dir = Path(tmp) / "proj1"
+            proj_dir.mkdir()
+            video_file = proj_dir / "ep1.mp4"
+            video_file.write_bytes(b"\x00\x00\x00\x18ftypmp42")
+            vi_srt = proj_dir / "ep1.vi.srt"
+            vi_srt.write_text("1\n00:00:00,000 --> 00:00:02,000\nXin chào thế giới\n", encoding="utf-8")
+            raw_srt = proj_dir / "ep1.raw.srt"
+            raw_srt.write_text("1\n00:00:00,000 --> 00:00:02,000\n你好世界\n", encoding="utf-8")
+            fake_job = {
+                "id": "job-ed-1",
+                "source_url": "https://www.douyin.com/video/123",
+                "video_id": "123",
+                "project_name": "ep1",
+                "status": "success",
+                "result_ready": True,
+                "result": {
+                    "project_dir": str(proj_dir),
+                    "project_name": "ep1",
+                    "video": str(video_file),
+                    "raw_srt": str(raw_srt),
+                    "translated_srt": str(vi_srt),
+                },
+            }
+            with (
+                patch.object(app, "CONFIG_DIR", tmp),
+                patch.object(app, "CONFIG_PATH", cfg_path),
+                patch.object(app, "get_videocr_crop_coords", return_value=None),
+                patch.object(app, "queue_state_initialized", True),
+                patch.object(app, "workflow_jobs", [fake_job]),
+            ):
+                backend = DirectBackend(app_module=app)
+                # Crop get/set/reset.
+                self.assertIsNone(backend.get_crop()["crop_coords"])
+                saved_crop = backend.set_crop(crop_x=0.1, crop_y=0.88, crop_width=0.8, crop_height=0.1)
+                self.assertAlmostEqual(saved_crop["crop_coords"]["crop_y"], 0.88)
+                self.assertAlmostEqual(backend.get_crop()["crop_coords"]["crop_y"], 0.88)
+                self.assertIsNone(backend.set_crop(reset=True)["crop_coords"])
+
+                # Capabilities must strip host paths.
+                caps = backend.get_editor_capabilities()
+                self.assertIn("presets", caps)
+                self.assertNotIn("runtime_python", caps)
+                self.assertNotIn("separation_model_dir", caps)
+
+                # Project inspect + options update must strip watermark_path.
+                proj = backend.get_editor_project("job-ed-1")
+                self.assertEqual(proj["snapshot"]["job_id"], "job-ed-1")
+                self.assertNotIn("watermark_path", proj["options"])
+                updated = backend.update_editor_options("job-ed-1", {"subtitle_preset": "anime", "font_size": 52})
+                self.assertEqual(updated["options"]["subtitle_preset"], "anime")
+                self.assertEqual(updated["options"]["font_size"], 52)
+
+                # SRT read + update with backup.
+                srt_data = backend.get_editor_srt("job-ed-1", offset=0, limit=50)
+                self.assertEqual(srt_data["total"], 1)
+                self.assertEqual(srt_data["cues"][0]["text"], "Xin chào thế giới")
+                self.assertEqual(srt_data["cues"][0]["raw_text"], "你好世界")
+                saved_srt = backend.update_editor_srt(
+                    "job-ed-1",
+                    [{"index": 1, "start_ms": 0, "end_ms": 2000, "text": "Chào buổi sáng"}],
+                )
+                self.assertEqual(saved_srt["saved_cues"], 1)
+                self.assertTrue(saved_srt["srt_manually_edited"])
+                self.assertEqual(backend.get_editor_srt("job-ed-1")["cues"][0]["text"], "Chào buổi sáng")
+
+                # Start / get / cancel editor task (mocked execute so no ffmpeg required) + never leak output_path.
+                fake_task = {
+                    "id": "a" * 32,
+                    "job_id": "job-ed-1",
+                    "action": "render",
+                    "status": "queued",
+                    "phase": "queued",
+                    "percent": 0,
+                    "fps": 0,
+                    "error": "",
+                    "warnings": [],
+                    "output_path": r"C:\secret\rendered.mp4",
+                    "output_url": "/api/editor/jobs/aaa/output?signature=deadbeef",
+                    "output_kind": "video",
+                }
+                with (
+                    patch.object(app.editor_api, "enqueue_project_task", return_value=fake_task),
+                    patch.object(app.editor_api, "task_snapshot", return_value=fake_task),
+                    patch.object(app.editor_api, "cancel_task", return_value={**fake_task, "status": "cancelled"}),
+                ):
+                    started = backend.start_editor_task("job-ed-1", "render", {"encoder": "libx264"})
+                    self.assertEqual(started["task"]["id"], "a" * 32)
+                    self.assertNotIn("output_path", started["task"])
+                    self.assertNotIn("output_url", started["task"])
+                    polled = backend.get_editor_task("a" * 32)
+                    self.assertEqual(polled["task"]["status"], "queued")
+                    cancelled = backend.cancel_editor_task("a" * 32)
+                    self.assertEqual(cancelled["task"]["status"], "cancelled")
+
+        # HttpApiBackend routes for crop, preview, editor options/tasks/SRT.
+        class _ApiStub(http.server.BaseHTTPRequestHandler):
+            def log_message(self, format, *args):
+                return
+
+            def _send(self, code, payload):
+                raw = json.dumps(payload).encode("utf-8")
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+            def do_GET(self):
+                if self.path == "/api/settings":
+                    self._send(200, {"crop_coords": {"crop_x": 0.1, "crop_y": 0.85, "crop_width": 0.8, "crop_height": 0.1}})
+                elif self.path == "/api/editor/capabilities":
+                    self._send(200, {"ffmpeg": True, "runtime_python": r"C:\secret\py.exe", "presets": ["social"]})
+                elif self.path == "/api/editor/projects/j1":
+                    self._send(200, {"snapshot": {"job_id": "j1", "ready": True}, "options": {"watermark_path": r"C:\secret\logo.png", "font_size": 48}, "last_render": None, "active_task": None})
+                elif self.path == "/api/editor/jobs/t1":
+                    self._send(200, {"id": "t1", "job_id": "j1", "action": "render", "status": "running", "percent": 55, "output_path": r"C:\secret\out.mp4"})
+                elif self.path == "/api/editor/projects/j1/srt":
+                    self._send(200, {"job_id": "j1", "cues": [{"index": 1, "start_ms": 0, "end_ms": 1000, "text": "A"}], "has_raw": False, "has_backup": False, "locked": False, "lock_reason": "", "srt_manually_edited": False})
+                else:
+                    self._send(404, {"error": "not found"})
+
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length") or 0)
+                body = json.loads(self.rfile.read(length).decode("utf-8")) if length else {}
+                if self.path == "/api/settings":
+                    self._send(200, {"ok": True})
+                elif self.path == "/api/previews":
+                    self._send(200, {"id": "p1", "source_url": body["url"], "source_video": r"C:\secret\v.mp4"})
+                elif self.path == "/api/editor/projects/j1":
+                    self._send(200, {"snapshot": {"job_id": "j1"}, "options": body["options"], "last_render": None, "active_task": None})
+                elif self.path == "/api/editor/jobs":
+                    self._send(202, {"id": "t1", "job_id": body["job_id"], "action": body["action"], "status": "queued", "output_path": r"C:\secret\out.mp4"})
+                elif self.path == "/api/editor/jobs/t1/cancel":
+                    self._send(200, {"id": "t1", "job_id": "j1", "action": "render", "status": "cancelled"})
+                else:
+                    self._send(404, {"error": "not found"})
+
+            def do_PUT(self):
+                length = int(self.headers.get("Content-Length") or 0)
+                body = json.loads(self.rfile.read(length).decode("utf-8")) if length else {}
+                if self.path == "/api/editor/projects/j1/srt":
+                    self._send(200, {"job_id": "j1", "cues": body["cues"], "has_raw": False, "has_backup": True, "srt_manually_edited": True, "srt_stale_assets": {"edited_video": True}})
+                else:
+                    self._send(404, {"error": "not found"})
+
+        httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _ApiStub)
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        try:
+            api_backend = HttpApiBackend(f"http://127.0.0.1:{httpd.server_port}", "valid-token-123456")
+            self.assertAlmostEqual(api_backend.get_crop()["crop_coords"]["crop_y"], 0.85)
+            self.assertIsNone(api_backend.set_crop(reset=True)["crop_coords"])
+            prev = api_backend.create_preview(url="https://v.douyin.com/xyz/")
+            self.assertNotIn("source_video", prev)
+            caps = api_backend.get_editor_capabilities()
+            self.assertTrue(caps["runtime_python_set"])
+            self.assertNotIn("runtime_python", caps)
+            proj = api_backend.get_editor_project("j1")
+            self.assertTrue(proj["options"]["watermark_set"])
+            self.assertNotIn("watermark_path", proj["options"])
+            self.assertEqual(api_backend.update_editor_options("j1", {"font_size": 50})["options"]["font_size"], 50)
+            st = api_backend.start_editor_task("j1", "render", {"encoder": "auto"})
+            self.assertNotIn("output_path", st["task"])
+            self.assertEqual(api_backend.get_editor_task("t1")["task"]["percent"], 55.0)
+            self.assertEqual(api_backend.cancel_editor_task("t1")["task"]["status"], "cancelled")
+            self.assertEqual(api_backend.get_editor_srt("j1")["total"], 1)
+            self.assertEqual(api_backend.update_editor_srt("j1", [{"index": 1, "start_ms": 0, "end_ms": 500, "text": "B"}])["saved_cues"], 1)
         finally:
             httpd.shutdown()
             httpd.server_close()
