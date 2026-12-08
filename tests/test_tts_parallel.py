@@ -259,7 +259,7 @@ class ParallelTTSTests(unittest.TestCase):
             tts_pipeline.read_track_cues(source)
 
     def test_edge_uses_five_workers_and_repeated_text_coalesces_network(self):
-        edge = ConcurrentProvider("edge_tts", delay=.1)
+        edge = ConcurrentProvider("edge_tts", delay=.25)
         self.service.register("edge_tts", edge)
         self.run_track(provider="edge_tts")
         self.assertEqual(edge.shared["peak"], 5)
