@@ -40,7 +40,7 @@
         return clamp((Math.round(time * fps) + direction) / fps, 0, Math.max(0, duration - 1 / fps));
     }
     let initialized = false, adapter = {}, layout = null, layoutDirty = false, hasStoredLayout = false;
-    let saveChain = Promise.resolve(), saveSequence = 0, saveScheduled = false, pendingLayout = null, fitRaf = 0, resizeObserver = null;
+    let saveChain = Promise.resolve(), saveSequence = 0, saveScheduled = false, pendingLayout = null, fitRaf = 0, resizeObserver = null, pillResizeObserver = null, pillUnlockRaf = 0;
     let sourceMode = 'link', consoleTab = 'log', preview = null, mediaFailed = false;
     let drawerOpen = false, drawerTimer = 0, drawerAnimation = null, restoreFocus = null;
     let splitDrag = null, motionSaved = true, motionSaving = false, vfxIntensitySaved = 'full', vfxIntensitySaving = false, lastResult = '';
@@ -74,30 +74,86 @@
         if (typeof sessionStorage === 'undefined') return;
         try { sessionStorage.setItem(RAIL_STORAGE_KEY, value ? '1' : '0'); } catch (_) {}
     }
+    function fmtPx(value) {
+        const rounded = Math.round(value * 100) / 100;
+        return `${rounded}px`;
+    }
+    function measureRelativeRect(container, tab) {
+        // offsetLeft/Top/Width/Height measure the padding-box layout coordinates immune to
+        // CSS transforms (Rubber Hose spring scale, :active press, drawer slide WAAPI).
+        const x = tab.offsetLeft, y = tab.offsetTop, w = tab.offsetWidth, h = tab.offsetHeight;
+        if ([x, y, w, h].every(Number.isFinite) && w > 0 && h > 0) {
+            return {x, y, w, h};
+        }
+        const cRect = typeof container.getBoundingClientRect === 'function' ? container.getBoundingClientRect() : null;
+        const tRect = typeof tab.getBoundingClientRect === 'function' ? tab.getBoundingClientRect() : null;
+        if (cRect && tRect && cRect.width > 0 && tRect.width > 0 && tRect.height > 0) {
+            const rx = tRect.left - cRect.left - (Number.isFinite(container.clientLeft) ? container.clientLeft : 0);
+            const ry = tRect.top - cRect.top - (Number.isFinite(container.clientTop) ? container.clientTop : 0);
+            if ([rx, ry, tRect.width, tRect.height].every(Number.isFinite)) {
+                return {x: rx, y: ry, w: tRect.width, h: tRect.height};
+            }
+        }
+        return null;
+    }
+    function withInstantPills(fn) {
+        const root = document.documentElement;
+        if (root?.classList) root.classList.add('is-pill-instant');
+        try {
+            fn();
+        } finally {
+            if (root?.classList) {
+                if (typeof requestAnimationFrame === 'function') {
+                    if (pillUnlockRaf && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(pillUnlockRaf);
+                    pillUnlockRaf = requestAnimationFrame(() => {
+                        pillUnlockRaf = 0;
+                        root.classList.remove('is-pill-instant');
+                    });
+                } else {
+                    root.classList.remove('is-pill-instant');
+                }
+            }
+        }
+    }
     function syncRailPill() {
         const tabs = $('workspace-tabs'), active = $(`workspace-${workspace}-tab`);
         if (!tabs || !active) return;
-        const top = Number.isFinite(active.offsetTop) ? active.offsetTop : 0;
-        const height = Number.isFinite(active.offsetHeight) && active.offsetHeight > 0 ? active.offsetHeight : 58;
-        tabs.style?.setProperty?.('--rail-pill-y', `${top}px`);
-        tabs.style?.setProperty?.('--rail-pill-h', `${height}px`);
+        let top = 0, height = 58;
+        if (Number.isFinite(active.offsetTop) && Number.isFinite(active.offsetHeight) && active.offsetHeight > 0) {
+            top = active.offsetTop;
+            height = active.offsetHeight;
+        } else {
+            const measured = measureRelativeRect(tabs, active);
+            if (measured) { top = measured.y; height = measured.h; }
+        }
+        tabs.style?.setProperty?.('--rail-pill-y', fmtPx(top));
+        tabs.style?.setProperty?.('--rail-pill-h', fmtPx(height));
         if (tabs.dataset) tabs.dataset.pillReady = '1';
     }
     function syncTabPill(containerId, activeTabId) {
         const container = $(containerId), tab = $(activeTabId);
         if (!container || !tab) return;
-        const x = tab.offsetLeft, y = tab.offsetTop, w = tab.offsetWidth, h = tab.offsetHeight;
-        if (![x, y, w, h].every(Number.isFinite) || w <= 0 || h <= 0) return;
-        container.style?.setProperty?.('--tab-pill-x', `${x}px`);
-        container.style?.setProperty?.('--tab-pill-y', `${y}px`);
-        container.style?.setProperty?.('--tab-pill-w', `${w}px`);
-        container.style?.setProperty?.('--tab-pill-h', `${h}px`);
+        const measured = measureRelativeRect(container, tab);
+        if (!measured) return;
+        container.style?.setProperty?.('--tab-pill-x', fmtPx(measured.x));
+        container.style?.setProperty?.('--tab-pill-y', fmtPx(measured.y));
+        container.style?.setProperty?.('--tab-pill-w', fmtPx(measured.w));
+        container.style?.setProperty?.('--tab-pill-h', fmtPx(measured.h));
         if (container.dataset) container.dataset.pillReady = '1';
     }
     function syncAllTabPills() {
+        syncTabPill('source-pane', `source-${sourceMode}-tab`);
         syncTabPill('editor-inspector-tabs', `editor-inspector-${inspectorSelection.editor}-tab`);
         syncTabPill('uploader-inspector-tabs', `uploader-inspector-${inspectorSelection.uploader}-tab`);
         syncTabPill('settings-tabs', `settings-${settingsTab}-tab`);
+    }
+    function syncAllPills(instant = false) {
+        const run = () => {
+            syncRailPill();
+            syncAllTabPills();
+        };
+        if (instant) withInstantPills(run);
+        else run();
     }
     function positionFloatingTip(anchorRect, tipWidth, tipHeight, viewW, viewH) {
         const pad = 10, gap = 8;
@@ -246,7 +302,8 @@
         }
         saveRailExpanded(railExpanded);
         applyLayout();
-        syncRailPill();
+        syncAllPills(true);
+        if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => syncAllPills(true));
     }
     function setRunningJobs(name, count) {
         const id = name === 'vietsub' ? 'rail-running-badge' : name === 'uploader' ? 'rail-uploader-badge' : '';
@@ -279,8 +336,7 @@
             el.setAttribute('aria-valuenow', String(Math.round(value)));
             el.setAttribute('aria-valuetext', `${Math.round(value)} pixel`);
         }
-        syncRailPill();
-        syncAllTabPills();
+        syncAllPills(true);
         scheduleFit();
     }
     async function flushSavedLayout() {
@@ -340,6 +396,7 @@
             button.setAttribute('aria-selected', String(selected)); button.tabIndex = selected ? 0 : -1;
             panel.hidden = !selected; panel.inert = !selected;
         }
+        syncTabPill('source-pane', `source-${sourceMode}-tab`);
         if (animate) {
             const tab = $(`source-${sourceMode}-tab`);
             if (typeof window.VietSubVFX?.tabChanged === 'function') window.VietSubVFX.tabChanged(tab);
@@ -436,8 +493,8 @@
             button.setAttribute('aria-selected', String(selected)); button.tabIndex = selected ? 0 : -1;
         }
         syncRailPill();
-        syncAllTabPills();
-        if (typeof requestAnimationFrame === 'function') requestAnimationFrame(syncAllTabPills);
+        withInstantPills(syncAllTabPills);
+        if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => withInstantPills(syncAllTabPills));
         if (moveFocus && !drawerOpen) $(`workspace-${name}-tab`).focus({preventScroll: true});
         scheduleFit();
         if (changed) {
@@ -540,8 +597,10 @@
         if (open) {
             restoreFocus = document.activeElement; drawer.hidden = false;
             $('settings-close-btn').focus();
-            syncTabPill('settings-tabs', `settings-${settingsTab}-tab`);
-            if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => syncTabPill('settings-tabs', `settings-${settingsTab}-tab`));
+            withInstantPills(() => syncTabPill('settings-tabs', `settings-${settingsTab}-tab`));
+            if (typeof requestAnimationFrame === 'function') {
+                requestAnimationFrame(() => withInstantPills(() => syncTabPill('settings-tabs', `settings-${settingsTab}-tab`)));
+            }
         } else {
             hideFloatingTip();
             (canFocus(restoreFocus) ? restoreFocus : $(`workspace-${workspace}-tab`)).focus();
@@ -664,8 +723,7 @@
         if (width && height) details.push(t('workbench.width_height', {width, height}));
         if (positive(fps)) details.push(`${Number(fps.toFixed(2))} fps`);
         $('video-metadata').textContent = details.join(' · ') || 'Video preview';
-        syncRailPill();
-        syncAllTabPills();
+        syncAllPills(true);
         scheduleFit();
     }
     async function togglePlayback() {
@@ -889,8 +947,21 @@
         player.controls = false;
         window.addEventListener('resize', () => { finishSplit(); adapter.endCropDrag(); hideFloatingTip(); applyLayout(); });
         window.addEventListener('blur', () => { finishSplit(); adapter.endCropDrag(); });
+        const shell = $('workbench-shell');
+        shell.addEventListener?.('transitionend', event => {
+            if (event.target !== shell) return;
+            if (event.propertyName === 'grid-template-columns' || event.propertyName === 'grid-template-rows') {
+                syncAllPills(true);
+                scheduleFit();
+            }
+        });
         if (typeof ResizeObserver !== 'undefined') {
             resizeObserver = new ResizeObserver(scheduleFit); resizeObserver.observe($('preview-viewport'));
+            pillResizeObserver = new ResizeObserver(() => syncAllPills(true));
+            for (const id of ['workbench-shell', 'workspace-tabs', 'source-pane', 'editor-inspector-tabs', 'uploader-inspector-tabs', 'settings-tabs']) {
+                const node = $(id);
+                if (node) pillResizeObserver.observe(node);
+            }
         }
         setRailExpanded(readRailExpanded(), false);
         refreshTransport(); refreshMetrics(); motionHelp();

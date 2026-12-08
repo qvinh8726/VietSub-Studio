@@ -1443,6 +1443,165 @@ class Phase3E2EDomPlaywrightTests(unittest.TestCase):
         self.assertEqual(page_errors, [], f"Unexpected pageerror(s): {page_errors}")
         self.assertEqual(console_errors, [], f"Unexpected console.error(s): {console_errors}")
 
+    def _assert_pill_aligned(self, page, pill_sel: str, tab_sel: str, label: str) -> None:
+        metrics = page.evaluate(
+            """([pillSel, tabSel]) => {
+                const pill = document.querySelector(pillSel);
+                const tab = document.querySelector(tabSel);
+                if (!pill || !tab) return {missing: true};
+                const pr = pill.getBoundingClientRect();
+                const tr = tab.getBoundingClientRect();
+                return {
+                    missing: false,
+                    dx: Math.abs(pr.left - tr.left),
+                    dy: Math.abs(pr.top - tr.top),
+                    dw: Math.abs(pr.width - tr.width),
+                    dh: Math.abs(pr.height - tr.height),
+                    overflowX: document.documentElement.scrollWidth - window.innerWidth,
+                    pr: {l: pr.left, t: pr.top, w: pr.width, h: pr.height},
+                    tr: {l: tr.left, t: tr.top, w: tr.width, h: tr.height},
+                };
+            }""",
+            [pill_sel, tab_sel],
+        )
+        self.assertFalse(metrics.get("missing"), f"[{label}] Missing pill/tab: {pill_sel} / {tab_sel}")
+        for axis in ("dx", "dy", "dw", "dh"):
+            self.assertLessEqual(
+                metrics[axis],
+                2.0,
+                f"[{label}] Pill drift {axis}={metrics[axis]:.2f}px > 2px (pill={metrics['pr']}, tab={metrics['tr']})",
+            )
+        self.assertLessEqual(metrics["overflowX"], 1, f"[{label}] Unexpected horizontal overflow: {metrics['overflowX']}px")
+
+    def test_round3_transition_audit_pills_and_alignment(self) -> None:
+        motion_ctx = self.browser.new_context(
+            viewport={"width": 1280, "height": 720},
+            reduced_motion="no-preference",
+        )
+        self.addCleanup(motion_ctx.close)
+        page = motion_ctx.new_page()
+        page_errors: list[str] = []
+        console_errors: list[str] = []
+        page.on("pageerror", lambda err: page_errors.append(str(err)))
+        page.on(
+            "console",
+            lambda msg: console_errors.append(msg.text) if msg.type == "error" else None,
+        )
+
+        fixtures = _default_api_fixtures()
+
+        def route_api(route) -> None:
+            path = urlsplit(route.request.url).path
+            if path == "/api/events":
+                route.fulfill(status=200, content_type="text/event-stream", body=": keep-alive\n\n")
+                return
+            if path in fixtures and route.request.method == "GET":
+                route.fulfill(status=200, content_type="application/json", body=json.dumps(fixtures[path]))
+                return
+            route.continue_()
+
+        page.route("**/api/**", route_api)
+        page.goto(self.base_url, wait_until="load")
+        page.wait_for_selector("html[lang='vi'][data-i18n-pending='false'][data-app-ready='1']", state="attached")
+        page.wait_for_function("() => document.documentElement.dataset.motion === 'on'")
+        page.wait_for_timeout(350)
+
+        # 1. VietSub: source sub-tabs + rail expand/collapse ("Thu gọn") + dock collapse/expand.
+        self._assert_pill_aligned(page, "#workspace-rail-pill", "#workspace-vietsub-tab", "vietsub-init-rail")
+        self._assert_pill_aligned(page, "#source-tab-pill", "#source-link-tab", "vietsub-init-source")
+        page.locator("#source-local-tab").click()
+        page.wait_for_timeout(380)
+        self._assert_pill_aligned(page, "#source-tab-pill", "#source-local-tab", "vietsub-local-source")
+        page.locator("#rail-toggle-btn").click()
+        page.wait_for_timeout(380)
+        self._assert_pill_aligned(page, "#workspace-rail-pill", "#workspace-vietsub-tab", "vietsub-rail-expanded")
+        self._assert_pill_aligned(page, "#source-tab-pill", "#source-local-tab", "vietsub-rail-expanded-source")
+        page.locator("#rail-toggle-btn").click()
+        page.wait_for_timeout(380)
+        self._assert_pill_aligned(page, "#workspace-rail-pill", "#workspace-vietsub-tab", "vietsub-rail-collapsed")
+        self._assert_pill_aligned(page, "#source-tab-pill", "#source-local-tab", "vietsub-rail-collapsed-source")
+        page.locator("#console-toggle-btn").click()
+        page.wait_for_timeout(340)
+        self._assert_pill_aligned(page, "#workspace-rail-pill", "#workspace-vietsub-tab", "vietsub-dock-collapsed")
+        page.locator("#console-toggle-btn").click()
+        page.wait_for_timeout(340)
+
+        # 2. Edit (Auto Edit): all 4 inspector tabs + rail expand/collapse while on non-first tab.
+        page.locator("#workspace-editor-tab").click()
+        page.wait_for_timeout(380)
+        self._assert_pill_aligned(page, "#workspace-rail-pill", "#workspace-editor-tab", "editor-init-rail")
+        for tab_name in ("audio", "subtitle", "export", "frame", "export"):
+            page.locator(f"#editor-inspector-{tab_name}-tab").click()
+            page.wait_for_timeout(380)
+            self._assert_pill_aligned(page, "#editor-inspector-pill", f"#editor-inspector-{tab_name}-tab", f"editor-tab-{tab_name}")
+        for state_label in ("editor-rail-expanded", "editor-rail-collapsed"):
+            page.locator("#rail-toggle-btn").click()
+            page.wait_for_timeout(380)
+            self._assert_pill_aligned(page, "#workspace-rail-pill", "#workspace-editor-tab", f"{state_label}-rail")
+            self._assert_pill_aligned(page, "#editor-inspector-pill", "#editor-inspector-export-tab", f"{state_label}-insp")
+
+        # 3. Uploader (Đăng): both inspector tabs + rail toggle.
+        page.locator("#workspace-uploader-tab").click()
+        page.wait_for_timeout(380)
+        self._assert_pill_aligned(page, "#workspace-rail-pill", "#workspace-uploader-tab", "uploader-init-rail")
+        page.locator("#uploader-inspector-publish-tab").click()
+        page.wait_for_timeout(380)
+        self._assert_pill_aligned(page, "#uploader-inspector-pill", "#uploader-inspector-publish-tab", "uploader-publish")
+        page.locator("#rail-toggle-btn").click()
+        page.wait_for_timeout(380)
+        self._assert_pill_aligned(page, "#uploader-inspector-pill", "#uploader-inspector-publish-tab", "uploader-rail-exp")
+        page.locator("#rail-toggle-btn").click()
+        page.wait_for_timeout(380)
+        self._assert_pill_aligned(page, "#uploader-inspector-pill", "#uploader-inspector-publish-tab", "uploader-rail-col")
+
+        # 4. Settings modal: all 3 tabs pill alignment.
+        page.locator("#settings-open-btn").click()
+        page.wait_for_timeout(340)
+        for stab in ("general", "translation", "presets", "general"):
+            page.locator(f"#settings-{stab}-tab").click()
+            page.wait_for_timeout(360)
+            self._assert_pill_aligned(page, "#settings-tab-pill", f"#settings-{stab}-tab", f"settings-tab-{stab}")
+        page.locator("#settings-close-btn").click()
+        page.wait_for_timeout(240)
+
+        # 5. Resize 1280x720 -> 1920x1080 on Edit/Export: uniform select widths, balanced empty stage, pill lock.
+        page.locator("#workspace-editor-tab").click()
+        page.wait_for_timeout(360)
+        page.set_viewport_size({"width": 1920, "height": 1080})
+        page.wait_for_timeout(420)
+        self._assert_pill_aligned(page, "#workspace-rail-pill", "#workspace-editor-tab", "1920-rail")
+        self._assert_pill_aligned(page, "#editor-inspector-pill", "#editor-inspector-export-tab", "1920-insp")
+        wide_check = page.evaluate(
+            """() => {
+                const h = document.getElementById('editor-output-height').getBoundingClientRect();
+                const e = document.getElementById('editor-encoder').getBoundingClientRect();
+                const col = document.querySelector('.editor-preview-column').getBoundingClientRect();
+                const card = document.querySelector('.editor-preview-column > .handoff-preview').getBoundingClientRect();
+                return {
+                    selectWidthDiff: Math.abs(h.width - e.width),
+                    heightW: h.width,
+                    encoderW: e.width,
+                    cardFillRatio: card.height / Math.max(1, col.height),
+                };
+            }"""
+        )
+        self.assertLessEqual(wide_check["selectWidthDiff"], 1.0, f"Output height & encoder widths differ: {wide_check}")
+        self.assertGreaterEqual(wide_check["cardFillRatio"], 0.92, f"Empty stage left dark void on 1920x1080: {wide_check}")
+
+        # Toggle rail at 1920x1080 and resize back to 1280x720.
+        page.locator("#rail-toggle-btn").click()
+        page.wait_for_timeout(380)
+        self._assert_pill_aligned(page, "#workspace-rail-pill", "#workspace-editor-tab", "1920-rail-expanded")
+        self._assert_pill_aligned(page, "#editor-inspector-pill", "#editor-inspector-export-tab", "1920-rail-expanded-insp")
+        page.locator("#rail-toggle-btn").click()
+        page.set_viewport_size({"width": 1280, "height": 720})
+        page.wait_for_timeout(420)
+        self._assert_pill_aligned(page, "#workspace-rail-pill", "#workspace-editor-tab", "back-1280-rail")
+        self._assert_pill_aligned(page, "#editor-inspector-pill", "#editor-inspector-export-tab", "back-1280-insp")
+
+        self.assertEqual(page_errors, [], f"Unexpected pageerror(s): {page_errors}")
+        self.assertEqual(console_errors, [], f"Unexpected console.error(s): {console_errors}")
+
 
 if __name__ == "__main__":
     unittest.main()

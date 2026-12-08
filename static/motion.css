@@ -65,6 +65,11 @@
     will-change: transform;
 }
 
+/* Lock pills tightly onto active tabs during container geometry resize / rail or dock collapse */
+:root.is-pill-instant :is(.rail-active-pill, .segmented-pill, .inspector-active-pill, .settings-tab-pill) {
+    transition: none !important;
+}
+
 /* Floating fixed tooltip fade + scale pop */
 :root[data-motion="on"] .floating-help-tip {
     transition: opacity 150ms var(--motion-ease),
