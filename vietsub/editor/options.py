@@ -7,14 +7,17 @@ from vietsub.manifest import crop_box
 
 from .providers import tts_names
 
-FONTS = ("Be Vietnam Pro", "Noto Sans SC", "JetBrains Mono")
-PRESETS = ("standard", "anime", "social")
+FONTS = ("Anton", "Be Vietnam Pro", "Noto Sans SC", "JetBrains Mono")
+PRESETS = ("capcut", "standard", "anime", "social")
+CASE_MODES = ("original", "upper", "lower", "sentence", "title")
+BORDER_STYLES = ("auto", "outline", "box")
 SUBTITLE_ANIMATIONS = ("static", "karaoke_highlight", "word_pop")
 DEFAULTS = {
     "mask_mode": "boxblur", "crop_box": None, "blur_strength": 8, "padding_px": 8,
     "solid_color": "#111318", "solid_opacity": .75,
-    "subtitle_enabled": True, "subtitle_preset": "social", "font": "Be Vietnam Pro",
-    "font_size": 48, "text_color": "#ffffff", "outline": 2, "shadow": 1,
+    "subtitle_enabled": True, "subtitle_preset": "capcut", "font": "Anton",
+    "font_size": 48, "text_color": "#ffffff", "outline_color": "#000000",
+    "outline": 3, "shadow": 1, "border_style": "auto", "case_mode": "original",
     "back_color": "#000000", "subtitle_position": "crop",
     "subtitle_animation": "static", "subtitle_highlight_color": "#ffd54a", "subtitle_max_words_per_chunk": 4,
     "banner_text": "", "banner_position": "top", "watermark_enabled": False,
@@ -29,6 +32,7 @@ DEFAULTS = {
 # Presence of this alias selects TTS-only pitch. Old saved/requested options
 # without it retain their global-audio contract; fresh projects use the new mode.
 PITCH_ALIAS = "tts_change_pitch"
+STYLE_ALIASES = {"primary_color": "text_color", "outline_width": "outline"}
 
 
 class Choice:
@@ -109,6 +113,8 @@ SCHEMA = (
     ("mask_mode", Choice("none", "boxblur", "delogo", "solid_bar")),
     ("subtitle_preset", Choice(*PRESETS)),
     ("font", Choice(*FONTS)),
+    ("case_mode", Choice(*CASE_MODES)),
+    ("border_style", Choice(*BORDER_STYLES)),
     ("subtitle_position", Choice("crop", "bottom", "top")),
     ("subtitle_animation", Choice(*SUBTITLE_ANIMATIONS)),
     ("banner_position", Choice("top", "bottom")),
@@ -140,6 +146,7 @@ SCHEMA = (
     ("subtitle_max_words_per_chunk", Whole(range(2, 9), "subtitle_max_words_per_chunk phải là số nguyên từ 2 đến 8.")),
     ("solid_color", Color()),
     ("text_color", Color()),
+    ("outline_color", Color()),
     ("back_color", Color()),
     ("subtitle_highlight_color", Color()),
     ("banner_text", Text(200)),
@@ -179,22 +186,47 @@ def _apply_dependent_rules(result, value):
         raise ValueError("Hãy chọn ảnh PNG trước khi bật watermark.")
 
 
+def _resolve_style_aliases(source):
+    resolved = dict(source)
+    for alias, canonical in STYLE_ALIASES.items():
+        if alias not in resolved:
+            continue
+        alias_val = resolved.pop(alias)
+        if canonical in resolved:
+            existing = resolved[canonical]
+            same = (
+                existing.lower() == alias_val.lower()
+                if isinstance(existing, str) and isinstance(alias_val, str)
+                else existing == alias_val and type(existing) is not bool and type(alias_val) is not bool
+            )
+            if not same:
+                raise ValueError(f"{alias} và {canonical} phải khớp nhau.")
+        else:
+            resolved[canonical] = alias_val
+    return resolved
+
+
 def normalize(value=None, *, inherited_crop=None, base=None):
     """``value`` over the saved ``base`` over the defaults, checked against SCHEMA."""
     if value is None:
         value = {}
-    supported = set(DEFAULTS) | {PITCH_ALIAS}
+    supported = set(DEFAULTS) | {PITCH_ALIAS} | set(STYLE_ALIASES)
     if not isinstance(value, dict) or set(value) - supported:
         raise ValueError("Tuỳ chọn Auto Edit không hợp lệ hoặc chứa trường không hỗ trợ.")
     if base is not None and not isinstance(base, dict):
         raise ValueError("Cấu hình editor đã lưu không phải object; giữ nguyên manifest để khôi phục.")
-    saved = {key: val for key, val in (base or {}).items() if key in supported}
-    for source in (saved, value):
+    raw_saved = {key: val for key, val in (base or {}).items() if key in supported}
+    saved = _resolve_style_aliases(raw_saved)
+    incoming = _resolve_style_aliases(value)
+    for source in (saved, incoming):
         _check_pitch_alias(source)
-    result = {**copy.deepcopy(DEFAULTS), "crop_box": inherited_crop, **saved, **value}
-    _link_pitch_alias(result, saved, value)
+    result = {**copy.deepcopy(DEFAULTS), "crop_box": inherited_crop, **saved, **incoming}
+    # Legacy manifests/callers that set back_color without outline_color keep matching outlines.
+    if "outline_color" not in saved and "outline_color" not in incoming and ("back_color" in saved or "back_color" in incoming):
+        result["outline_color"] = result["back_color"]
+    _link_pitch_alias(result, saved, incoming)
     result["crop_box"] = crop_box(result["crop_box"])
     for key, rule in SCHEMA:
         rule.check(key, result[key])
-    _apply_dependent_rules(result, value)
+    _apply_dependent_rules(result, incoming)
     return result

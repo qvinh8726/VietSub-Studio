@@ -8,8 +8,8 @@ After building the Windows Setup installer (`VietSub-Studio-Setup-v<version>.exe
 
 ```powershell
 python tools/generate_winget_manifest.py `
-  --version 3.1.0 `
-  --installer "release_installer/VietSub-Studio-Setup-v3.1.0.exe" `
+  --version 3.2.0 `
+  --installer "release_installer/VietSub-Studio-Setup-v3.2.0.exe" `
   --release-date 2026-12-08 `
   --output release_winget `
   --clean
@@ -19,8 +19,8 @@ Or pass an already-computed SHA-256 checksum (or `.exe.sha256.txt` file):
 
 ```powershell
 python tools/generate_winget_manifest.py `
-  --version 3.1.0 `
-  --checksum-file "release_installer/VietSub-Studio-Setup-v3.1.0.exe.sha256.txt" `
+  --version 3.2.0 `
+  --checksum-file "release_installer/VietSub-Studio-Setup-v3.2.0.exe.sha256.txt" `
   --output release_winget `
   --clean
 ```

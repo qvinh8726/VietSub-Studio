@@ -9,8 +9,9 @@
     const clone = value => JSON.parse(JSON.stringify(value));
     const defaults = Object.freeze({
         mask_mode: 'boxblur', crop_box: null, blur_strength: 8, padding_px: 8, solid_color: '#111318', solid_opacity: .75,
-        subtitle_enabled: true, subtitle_preset: 'standard', font: 'Be Vietnam Pro', font_size: 48,
-        text_color: '#ffffff', outline: 2, shadow: 1, back_color: '#000000', subtitle_position: 'crop',
+        subtitle_enabled: true, subtitle_preset: 'capcut', font: 'Anton', font_size: 48,
+        text_color: '#ffffff', outline_color: '#000000', outline: 3, shadow: 1, border_style: 'auto',
+        case_mode: 'original', back_color: '#000000', subtitle_position: 'crop',
         subtitle_animation: 'static', subtitle_highlight_color: '#ffd54a', subtitle_max_words_per_chunk: 4,
         banner_text: '', banner_position: 'top', watermark_enabled: false, watermark_path: '', watermark_opacity: .7,
         watermark_corner: 'top_right', reframe: 'original', output_height: 1280, encoder: 'auto',
@@ -19,8 +20,11 @@
         tts_provider: 'capcut_internal', tts_voice: '', tts_speed: 1, tts_pitch: 0, tts_fallback: true,
     });
     const choices = {
-        mask_mode: ['none', 'boxblur', 'delogo', 'solid_bar'], subtitle_preset: ['standard', 'anime', 'social'],
-        font: ['Be Vietnam Pro', 'Noto Sans SC', 'JetBrains Mono'], subtitle_position: ['crop', 'bottom', 'top'],
+        mask_mode: ['none', 'boxblur', 'delogo', 'solid_bar'], subtitle_preset: ['capcut', 'standard', 'anime', 'social'],
+        font: ['Anton', 'Be Vietnam Pro', 'Noto Sans SC', 'JetBrains Mono'],
+        case_mode: ['original', 'upper', 'lower', 'sentence', 'title'],
+        border_style: ['auto', 'outline', 'box'],
+        subtitle_position: ['crop', 'bottom', 'top'],
         subtitle_animation: ['static', 'karaoke_highlight', 'word_pop'],
         banner_position: ['top', 'bottom'], watermark_corner: ['top_right', 'top_left', 'bottom_right', 'bottom_left'],
         reframe: ['original', 'vertical'], output_height: [720, 1280, 1920], encoder: ['auto', 'libx264', 'h264_nvenc'],
@@ -30,7 +34,7 @@
         outline: [0, 10], shadow: [0, 10], subtitle_max_words_per_chunk: [2, 8], watermark_opacity: [0, 1], bgm_volume: [0, 2], tts_speed: [.5, 2], tts_pitch: [-12, 12],
         speed: [.5, 2], pitch_semitones: [-12, 12]};
     const booleans = ['subtitle_enabled', 'watermark_enabled', 'tts_enabled', 'tts_fallback', 'change_audio_pitch', 'ducking_enabled'];
-    const colors = ['solid_color', 'text_color', 'back_color', 'subtitle_highlight_color'];
+    const colors = ['solid_color', 'text_color', 'outline_color', 'back_color', 'subtitle_highlight_color'];
     const cropFields = ['x', 'y', 'width', 'height'];
     const cropDraftError = t('editor.x_rong_va_y_cao');
     const draftStorageKey = 'vietsub.editor.drafts.v1', maxStoredDrafts = 10, maxDraftStorageLength = 262144;
@@ -57,6 +61,9 @@
         const options = {...defaults}, errors = {};
         if (!value || typeof value !== 'object' || Array.isArray(value)) return {options, errors: {_form: t('editor.cau_hinh_phai_la_mot')}};
         for (const key of Object.keys(defaults)) if (Object.hasOwn(value, key)) options[key] = value[key];
+        if (!Object.hasOwn(value, 'text_color') && Object.hasOwn(value, 'primary_color')) options.text_color = value.primary_color;
+        if (!Object.hasOwn(value, 'outline') && Object.hasOwn(value, 'outline_width')) options.outline = value.outline_width;
+        if (!Object.hasOwn(value, 'outline_color') && Object.hasOwn(value, 'back_color')) options.outline_color = value.back_color;
         // Optional alias negotiates TTS-only pitch while old API responses remain readable.
         if (Object.hasOwn(value, 'tts_change_pitch')) {
             options.tts_change_pitch = value.tts_change_pitch;
@@ -374,10 +381,10 @@
         $('editor-action-help').textContent = reason;
         $('editor-render-btn').title = reason || t('editor.render_video_bang_cau_hinh');
         $('editor-options-form').setAttribute('aria-busy', String(current?.busy === 'save' || current?.loading === true));
-        if ($('editor-suggest-hooks-btn')) {
-            $('editor-suggest-hooks-btn').disabled = !editable || busy || Boolean(current?.hooksBusy) || current?.snapshot?.availability?.translated_srt !== true;
-            $('editor-suggest-hooks-btn').textContent = current?.hooksBusy ? t('editor.dang_goi_y_hook') : t('editor.ai_goi_y_hook');
-        }
+        $('editor-suggest-hooks-btn') && ($('editor-suggest-hooks-btn').disabled = !editable || busy || Boolean(current?.hooksBusy) || current?.snapshot?.availability?.translated_srt !== true,
+            $('editor-suggest-hooks-btn').textContent = current?.hooksBusy ? t('editor.dang_goi_y_hook') : t('editor.ai_goi_y_hook'));
+        if ($('editor-subtitle-default-style-btn')) $('editor-subtitle-default-style-btn').disabled = !editable || busy || active;
+        if ($('editor-subtitle-apply-all-btn')) $('editor-subtitle-apply-all-btn').disabled = !editable || busy || active || invalid || Boolean(current?.recoveryRequired);
         paintSrtStaleAlert();
         refreshSrtControls();
     }
@@ -415,7 +422,7 @@
     }
     function syncAudioControls() {
         const options = current?.options || defaults, video = $('editor-video');
-        for (const [id, key] of [['editor-speed-range', 'speed'], ['editor-pitch-range', 'pitch_semitones']]) {
+        for (const [id, key] of [['editor-speed-range', 'speed'], ['editor-pitch-range', 'pitch_semitones'], ['editor-outline-range', 'outline']]) {
             const input = $(id);
             if (input && finite(options[key])) input.value = String(options[key]);
         }
@@ -505,7 +512,7 @@
         overlay.dataset.position = opts.banner_position === 'bottom' ? 'bottom' : 'top';
         const bar = document.createElement('span');
         bar.className = 'editor-live-banner-box';
-        bar.style.fontFamily = `'${opts.font || 'Be Vietnam Pro'}', sans-serif`;
+        bar.style.fontFamily = `'${opts.font || 'Anton'}', sans-serif`;
         bar.style.fontSize = `${scaledSize}px`;
         bar.style.color = opts.subtitle_highlight_color || '#ffd54a';
         bar.textContent = text;
@@ -601,6 +608,81 @@
         writeForm();
         notify(t('editor.da_ap_dung_cau_hinh', {value: detail.preset_name || ''}));
     }
+    function applySubtitleCase(text, mode = 'original') {
+        const raw = typeof text === 'string' ? text : '';
+        if (!raw || mode === 'original') return raw;
+        if (mode === 'upper') return raw.toLocaleUpperCase('vi-VN');
+        if (mode === 'lower') return raw.toLocaleLowerCase('vi-VN');
+        const letterRe = /\p{L}/u;
+        const digitRe = /\p{N}/u;
+        if (mode === 'title') {
+            let inWord = false, out = '';
+            for (const ch of raw) {
+                if (letterRe.test(ch)) {
+                    out += inWord ? ch : ch.toLocaleUpperCase('vi-VN');
+                    inWord = true;
+                } else if (digitRe.test(ch) || ch === '_') {
+                    out += ch;
+                    inWord = true;
+                } else {
+                    out += ch;
+                    inWord = false;
+                }
+            }
+            return out;
+        }
+        if (mode === 'sentence') {
+            const chars = [...raw];
+            let capNext = true;
+            for (let i = 0; i < chars.length; i++) {
+                const ch = chars[i];
+                if (capNext) {
+                    if (letterRe.test(ch)) { chars[i] = ch.toLocaleUpperCase('vi-VN'); capNext = false; }
+                    else if (digitRe.test(ch)) capNext = false;
+                }
+                if ('.!?\u2026'.includes(ch)) capNext = true;
+                else if (ch === '\n') {
+                    const rest = chars.slice(i + 1).join('').replace(/^[ \t]+/, '');
+                    if (/^[-\u2013\u2014]/.test(rest)) capNext = true;
+                }
+            }
+            return chars.join('');
+        }
+        return raw;
+    }
+    function applyDefaultSubtitleStyle() {
+        if (!canEdit() || !current) return;
+        Object.assign(current.options, {
+            subtitle_enabled: true,
+            subtitle_preset: 'capcut',
+            font: 'Anton',
+            font_size: 48,
+            text_color: '#ffffff',
+            outline_color: '#000000',
+            outline: 3,
+            shadow: 1,
+            border_style: 'outline',
+            case_mode: 'original',
+            back_color: '#000000',
+        });
+        delete current.numericDraft.font_size;
+        delete current.numericDraft.outline;
+        delete current.numericDraft.shadow;
+        current.lastLiveSubtitleKey = '';
+        edited(current);
+        writeForm();
+        notify(t('editor.da_dat_kieu_mac_dinh'));
+    }
+    async function applyStyleToAllMainSubtitles() {
+        if (!canEdit() || !current) return;
+        current.options.subtitle_enabled = true;
+        current.lastLiveSubtitleKey = '';
+        edited(current);
+        writeForm();
+        const count = current.srtCues?.length || 0;
+        await save();
+        if (current && !current.dirty) notify(t('editor.da_ap_dung_tat_ca_phu_de', {count}));
+    }
     function renderLiveSubtitle(cachedContent = null) {
         if (!initialized) return;
         const overlay = $('editor-live-subtitle'), video = $('editor-video');
@@ -621,6 +703,7 @@
             return;
         }
         const cue = record.srtCues[idx], opts = record.options;
+        const displayText = applySubtitleCase(cue.text, opts.case_mode || 'original');
         const resolution = record.snapshot.manifest?.source_resolution;
         const sourceH = video.videoHeight || resolution?.height || 1080;
         const scaledSize = Math.max(11, Math.min(44, Math.round((opts.font_size || 48) * (content.height / sourceH))));
@@ -635,7 +718,7 @@
         const mode = opts.subtitle_animation || 'static';
         const duration = Math.max(1, cue.end_ms - cue.start_ms);
         const ratio = clamp((nowMs - cue.start_ms) / duration, 0, 1);
-        const words = cue.text.replace(/\s+/g, ' ').trim().split(' ').filter(Boolean);
+        const words = displayText.replace(/\s+/g, ' ').trim().split(' ').filter(Boolean);
         let activeWord = -1, chunkIndex = 0;
         if (mode !== 'static' && words.length) {
             const weights = words.map(wordWeight), total = weights.reduce((a, b) => a + b, 0) || 1;
@@ -659,20 +742,37 @@
                 seen += chunks[ci].length;
             }
         }
-        const renderKey = `${idx}|${cue.text}|${mode}|${opts.font}|${scaledSize}|${opts.text_color}|${opts.subtitle_highlight_color}|${opts.back_color}|${opts.subtitle_preset}|${opts.outline}|${opts.shadow}|${chunkIndex}|${activeWord}`;
+        const renderKey = `${idx}|${displayText}|${mode}|${opts.font}|${scaledSize}|${opts.text_color}|${opts.outline_color}|${opts.subtitle_highlight_color}|${opts.back_color}|${opts.subtitle_preset}|${opts.border_style}|${opts.outline}|${opts.shadow}|${chunkIndex}|${activeWord}`;
         if (record.lastLiveSubtitleKey === renderKey) return;
         record.lastLiveSubtitleKey = renderKey;
         const box = document.createElement('span');
         box.className = 'editor-live-subtitle-box';
-        box.style.fontFamily = `'${opts.font || 'Be Vietnam Pro'}', sans-serif`;
+        box.style.fontFamily = `'${opts.font || 'Anton'}', sans-serif`;
+        box.style.fontWeight = (opts.font || 'Anton') === 'Anton' ? '400' : '700';
         box.style.fontSize = `${scaledSize}px`;
         box.style.color = opts.text_color || '#ffffff';
-        const stroke = Math.max(1, Math.round(opts.outline || 2));
-        const shadow = Math.max(0, Math.round(opts.shadow || 1));
-        box.style.textShadow = `0 0 ${stroke + 1}px #000, ${shadow}px ${shadow}px ${shadow + 1}px #000`;
-        box.style.backgroundColor = opts.subtitle_preset === 'social' ? `${opts.back_color || '#000000'}cc` : 'rgba(0, 0, 0, 0.35)';
+        const isBox = opts.border_style === 'box' || (opts.border_style !== 'outline' && opts.subtitle_preset === 'social');
+        const stroke = Math.max(0, Number(opts.outline ?? 3));
+        const shadow = Math.max(0, Math.round(opts.shadow ?? 1));
+        const outlineColor = opts.outline_color || opts.back_color || '#000000';
+        const backColor = opts.back_color || '#000000';
+        if (isBox) {
+            box.style.backgroundColor = `${backColor}cc`;
+            box.style.textShadow = shadow > 0 ? `${shadow}px ${shadow}px ${shadow + 1}px #000` : 'none';
+        } else {
+            box.style.backgroundColor = 'transparent';
+            const r = Math.min(4, Math.max(0, Math.round(stroke)));
+            const shadows = [];
+            if (r > 0) {
+                for (const [dx, dy] of [[-r, 0], [r, 0], [0, -r], [0, r], [-r, -r], [r, -r], [-r, r], [r, r]]) {
+                    shadows.push(`${dx}px ${dy}px 0 ${outlineColor}`);
+                }
+            }
+            if (shadow > 0) shadows.push(`${shadow}px ${shadow}px ${shadow + 2}px ${backColor}`);
+            box.style.textShadow = shadows.join(', ') || 'none';
+        }
         if (mode === 'static' || !words.length) {
-            box.textContent = cue.text;
+            box.textContent = displayText;
         } else if (mode === 'karaoke_highlight') {
             words.forEach((word, wi) => {
                 const span = document.createElement('span');
@@ -729,7 +829,7 @@
         $('editor-srt-restore-btn').disabled = !editable || !record.srtHasBackup;
         $('editor-srt-replace-all-btn').disabled = !editable || !($('editor-srt-search')?.value || '').trim();
         $('editor-srt-apply-glossary-btn').disabled = !editable;
-        for (const id of ['editor-srt-check-btn', 'editor-srt-extend-btn', 'editor-srt-shift-btn']) {
+        for (const id of ['editor-srt-check-btn', 'editor-srt-normalize-btn', 'editor-srt-ai-review-btn', 'editor-srt-extend-btn', 'editor-srt-shift-btn']) {
             if ($(id)) $(id).disabled = !editable;
         }
         for (const id of ['editor-srt-export-vtt-btn', 'editor-srt-export-bilingual-btn']) {
@@ -1289,6 +1389,46 @@
         const localError = record.srtInvalidCount > 0 ? t('editor.co_moc_thoi_gian_srt_3') : validateLocalSrt(record.srtCues);
         if (localError) { setSrtStatus(localError, 'error', record); return false; }
         return true;
+    }
+    async function reviewSrt(useAi = false) {
+        const record = current;
+        if (!srtToolReady(record)) return;
+        const revision = record.srtRevision || 0;
+        record.srtSaving = true;
+        refreshSrtControls();
+        setSrtStatus(useAi ? t('editor.dang_ai_ra_soat_srt') : t('editor.dang_ra_soat_srt'), '', record);
+        try {
+            const data = await request(`/api/editor/projects/${encodeURIComponent(record.jobId)}/srt/review`, {
+                method: 'POST',
+                body: JSON.stringify({cues: srtToolPayload(record), use_ai: Boolean(useAi), capitalize_start: true, save: false}),
+                timeoutMs: useAi ? 95000 : 30000,
+            });
+            if ((record.srtRevision || 0) !== revision || !Array.isArray(data.cues)) return;
+            const changed = Array.isArray(data.changes) ? data.changes.length : 0;
+            const appended = Array.isArray(data.appended) ? data.appended.length : 0;
+            const interjections = Array.isArray(data.diagnostics?.interjection_cues) ? data.diagnostics.interjection_cues.length : 0;
+            if (changed > 0 || appended > 0) {
+                record.srtCues = data.cues.map((cue, idx) => ({
+                    index: idx + 1, start_ms: Number(cue.start_ms) || 0, end_ms: Number(cue.end_ms) || 1000,
+                    text: String(cue.text || ''), raw_text: typeof cue.raw_text === 'string' ? cue.raw_text : '',
+                }));
+                record.srtDirty = true;
+                record.srtRevision = revision + 1;
+                record.lastLiveSubtitleKey = '';
+            }
+            const tailRange = data.diagnostics?.missing_tail?.range_label || '';
+            const suffix = tailRange ? t('editor.ket_qua_ra_srt_thieu_duoi', {range: tailRange}) : '';
+            setSrtStatus(`${t('editor.ket_qua_ra_srt', {changed, appended, interjections})}${suffix}`, '', record);
+            if (current === record && (changed > 0 || appended > 0)) {
+                renderSrtList();
+                renderLiveSubtitle();
+            }
+        } catch (error) {
+            setSrtStatus(error.message, 'error', record);
+        } finally {
+            record.srtSaving = false;
+            if (current === record) refreshSrtControls();
+        }
     }
     async function checkSrtReadability() {
         const record = current;
@@ -1999,6 +2139,8 @@
         $('editor-srt-replace-all-btn')?.addEventListener('click', replaceAllInSrt);
         $('editor-srt-apply-glossary-btn')?.addEventListener('click', applyGlossaryToSrt);
         $('editor-srt-check-btn')?.addEventListener('click', checkSrtReadability);
+        $('editor-srt-normalize-btn')?.addEventListener('click', () => reviewSrt(false));
+        $('editor-srt-ai-review-btn')?.addEventListener('click', () => reviewSrt(true));
         $('editor-srt-extend-btn')?.addEventListener('click', extendFastSrtCues);
         $('editor-srt-shift-btn')?.addEventListener('click', shiftAllSrtCues);
         $('editor-srt-export-vtt-btn')?.addEventListener('click', () => exportSrt('vtt'));
@@ -2145,7 +2287,9 @@
         $('editor-cancel-btn').addEventListener('click', cancelTask);
         $('editor-audio-preview')?.addEventListener('click', previewAudio);
         $('editor-draft-btn')?.addEventListener('click', exportDraft);
-        for (const [id, key] of [['editor-speed-range', 'speed'], ['editor-pitch-range', 'pitch_semitones']]) {
+        $('editor-subtitle-default-style-btn')?.addEventListener('click', applyDefaultSubtitleStyle);
+        $('editor-subtitle-apply-all-btn')?.addEventListener('click', applyStyleToAllMainSubtitles);
+        for (const [id, key] of [['editor-speed-range', 'speed'], ['editor-pitch-range', 'pitch_semitones'], ['editor-outline-range', 'outline']]) {
             $(id)?.addEventListener('input', event => setAudioOption(key, Number(event.target.value)));
         }
         $('editor-isolate-vocals')?.addEventListener('change', event => setAudioOption('audio_mode', event.target.checked ? 'instrumental' : 'original'));
@@ -2182,7 +2326,7 @@
             srtDirty: Boolean(current?.srtDirty), srtCount: current?.srtCues?.length || 0, srtInvalidCount: current?.srtInvalidCount || 0,
             activeCueIndex: current ? current.activeCueIndex : -1, srtHasBackup: Boolean(current?.srtHasBackup),
             srtStaleAssets: current?.srtStaleAssets ? {...current.srtStaleAssets} : {edited_video: false, tts_audio: false}}),
-        helpers: {actionableWarnings, estimatedDuration, defaults, validateOptions, validCrop, containRect, adjustCrop, safeOutputUrl, validTask, draftStorageKey, validatedDraft,
+        helpers: {actionableWarnings, applySubtitleCase, estimatedDuration, defaults, validateOptions, validCrop, containRect, adjustCrop, safeOutputUrl, validTask, draftStorageKey, validatedDraft,
             formatSrtTimestamp, parseSrtTimestamp, findActiveCueIndex, sliceWordsBalanced, srtWindow}};
     window.addEventListener('load', init);
 })();

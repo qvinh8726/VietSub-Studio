@@ -18,10 +18,10 @@ from flask import Blueprint, jsonify, request, send_file
 
 from vietsub import glossary as translation_glossary
 from vietsub import manifest, publish, redaction, srt_utils, storage
-from vietsub.core import fsio, subtitle_ops
+from vietsub.core import fsio, srt_review, subtitle_ops
 from vietsub.core.context import AppContext
 from .jobs import EditorJobs, INTERRUPTED_ERROR, TERMINAL
-from .options import DEFAULTS, FONTS, PRESETS, SUBTITLE_ANIMATIONS, normalize
+from .options import BORDER_STYLES, CASE_MODES, DEFAULTS, FONTS, PRESETS, SUBTITLE_ANIMATIONS, normalize
 from .providers import CREDENTIALS, TTS_PROVIDERS, describe, requires_key, tts_names, tts_spec
 from . import renderer, runtime
 
@@ -445,11 +445,21 @@ class EditorAPI:
             checked_runtime_python = runtime_probe_python
         raise RuntimeError("Cấu hình runtime thay đổi liên tục; hãy thử lại.")
 
-    def _run_hook_api_call(self, runtime_config, messages, *, deadline_seconds=60.0):
+    def _run_ai_api_call(
+        self,
+        runtime_config,
+        messages,
+        *,
+        max_tokens=512,
+        deadline_seconds=60.0,
+        label="Gợi ý Hook AI",
+        thread_name="editor-suggest-hooks",
+    ):
         """Bounded synchronous OpenAI-compatible API call isolated from workflow_lock with light retry."""
         import inspect
 
         deadline = time.monotonic() + float(deadline_seconds)
+        timeout_msg = f"{label} quá thời gian chờ ({round(deadline_seconds)} giây)."
         api_fn = self.ctx.call_translation_api
         try:
             sig = inspect.signature(api_fn)
@@ -463,7 +473,7 @@ class EditorAPI:
         for attempt in range(max_attempts):
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                raise TimeoutError("Gợi ý Hook AI quá thời gian chờ (60 giây).")
+                raise TimeoutError(timeout_msg)
             state = {"response": None, "aborted": False}
             outcome = {}
             done = Event()
@@ -473,9 +483,9 @@ class EditorAPI:
                 if state["aborted"]:
                     self.ctx.close_quietly(resp)
 
-            call_kwargs = {"max_tokens": 512, "stream": False, "response_hook": remember_response}
+            call_kwargs = {"max_tokens": int(max_tokens), "stream": False, "response_hook": remember_response}
             if accepts_timeout:
-                call_kwargs["timeout"] = max(5.0, min(60.0, remaining))
+                call_kwargs["timeout"] = max(5.0, min(float(deadline_seconds), remaining))
 
             def worker():
                 try:
@@ -485,31 +495,220 @@ class EditorAPI:
                 finally:
                     done.set()
 
-            Thread(target=worker, name="editor-suggest-hooks", daemon=True).start()
+            Thread(target=worker, name=thread_name, daemon=True).start()
             while not done.wait(0.25):
                 if self.ctx.shutdown_event.is_set() or time.monotonic() >= deadline:
                     state["aborted"] = True
                     self.ctx.close_in_background(state["response"])
                     if self.ctx.shutdown_event.is_set():
-                        raise RuntimeError("Ứng dụng đang đóng; đã huỷ gợi ý Hook AI.")
-                    raise TimeoutError("Gợi ý Hook AI quá thời gian chờ (60 giây).")
+                        raise RuntimeError(f"Ứng dụng đang đóng; đã huỷ {label}.")
+                    raise TimeoutError(timeout_msg)
             if "error" not in outcome:
                 return outcome.get("value")
             err = outcome["error"]
             retryable = isinstance(err, self.ctx.translation_api_error) and (
                 getattr(err, "retryable", False)
                 or getattr(err, "status_code", None) in {429, 500, 502, 503, 504}
+                or getattr(err, "status", None) in {429, 500, 502, 503, 504}
                 or any(code in str(err) for code in ("429", "500", "502", "503", "504", "timed out", "timeout"))
             )
             if attempt + 1 < max_attempts and retryable and (deadline - time.monotonic()) > 6.0:
                 backoff_end = time.monotonic() + 1.2
                 while time.monotonic() < backoff_end:
                     if self.ctx.shutdown_event.is_set():
-                        raise RuntimeError("Ứng dụng đang đóng; đã huỷ gợi ý Hook AI.")
+                        raise RuntimeError(f"Ứng dụng đang đóng; đã huỷ {label}.")
                     time.sleep(0.1)
                 continue
             raise err
-        raise TimeoutError("Gợi ý Hook AI quá thời gian chờ (60 giây).")
+        raise TimeoutError(timeout_msg)
+
+    def _run_hook_api_call(self, runtime_config, messages, *, deadline_seconds=60.0):
+        return self._run_ai_api_call(
+            runtime_config,
+            messages,
+            max_tokens=512,
+            deadline_seconds=deadline_seconds,
+            label="Gợi ý Hook AI",
+            thread_name="editor-suggest-hooks",
+        )
+
+    def _resolve_ai_runtime_config(self, pinned_preset_id, *, feature_label):
+        override_glossary_id = None
+        if pinned_preset_id:
+            try:
+                from vietsub import channel_presets as preset_store
+                preset = preset_store.get_active_preset(self.ctx.config_dir, override_id=pinned_preset_id)
+                if preset is not None:
+                    override_glossary_id = preset_store.resolve_preset(self.ctx.config_dir, preset)["glossary_id"]
+            except (OSError, ValueError, RuntimeError, KeyError):
+                override_glossary_id = None
+        try:
+            runtime_config = (
+                self.ctx.translation_runtime_config(require_ready=True, glossary_id=override_glossary_id)
+                if override_glossary_id else self.ctx.translation_runtime_config(require_ready=True)
+            )
+        except TypeError:
+            runtime_config = self.ctx.translation_runtime_config(require_ready=True)
+        if runtime_config.get("provider") == "notebook":
+            raise ValueError(
+                f"{feature_label} hiện chỉ hỗ trợ bộ dịch API (DeepSeek / OpenRouter / OpenAI-compatible). "
+                "Hãy chọn API dịch trong Thiết lập → Dịch thuật để sử dụng tính năng này."
+            )
+        return runtime_config
+
+    def _validate_review_options(self, data):
+        use_ai = data.get("use_ai", False)
+        capitalize_start = data.get("capitalize_start", True)
+        save = data.get("save", False)
+        if type(use_ai) is not bool or type(capitalize_start) is not bool or type(save) is not bool:
+            raise ValueError("Các tham số use_ai, capitalize_start và save phải là boolean.")
+        context_note = data.get("context_note", "")
+        if not isinstance(context_note, str) or len(context_note) > 1000:
+            raise ValueError("context_note phải là chuỗi tối đa 1000 ký tự.")
+        pronoun_map = data.get("pronoun_map")
+        clean_pronouns = {}
+        if pronoun_map is not None:
+            if not isinstance(pronoun_map, dict) or len(pronoun_map) > 50:
+                raise ValueError("pronoun_map phải là đối tượng tối đa 50 mục.")
+            for raw_k, raw_v in pronoun_map.items():
+                if type(raw_k) is not str or type(raw_v) is not str:
+                    raise ValueError("Mỗi mục trong pronoun_map phải là cặp chuỗi.")
+                key, val = raw_k.strip(), raw_v.strip()
+                if not key or not val or len(key) > 80 or len(val) > 80:
+                    raise ValueError("Từ khóa và từ thay thế trong pronoun_map phải từ 1 đến 80 ký tự.")
+                clean_pronouns[key] = val
+        return {
+            "use_ai": use_ai,
+            "capitalize_start": capitalize_start,
+            "save": save,
+            "context_note": context_note.strip(),
+            "pronoun_map": clean_pronouns or None,
+        }
+
+    def _probe_video_duration_ms(self, video_path):
+        if not video_path or not storage.safe_regular(video_path):
+            return None
+        ffprobe = self.ctx.ffprobe()
+        if not ffprobe:
+            return None
+        try:
+            info = renderer.probe_media(ffprobe, video_path)
+            duration = float(info.get("duration") or 0)
+            return round(duration * 1000) if duration > 0 else None
+        except (OSError, ValueError, RuntimeError, KeyError, TypeError):
+            return None
+
+    def review_project_srt(self, job_id, data):
+        """Normalize, diagnose, and optionally AI-review project SRT (dry-run by default)."""
+        opts = self._validate_review_options(data)
+        with self.ctx.operation_admission_lock, self.ctx.queue_state_lock, manifest.LOCK:
+            self._check_admission_open()
+            job, result, value = self._project(job_id)
+            translated_srt, raw_srt = self._srt_paths(result, value)
+            if "cues" in data and data["cues"] is not None:
+                base_cues = srt_utils.validate_cues(data["cues"])
+            else:
+                base_cues = srt_utils.read_srt_file(translated_srt)
+            raw_cues = []
+            if raw_srt:
+                try:
+                    raw_cues = srt_utils.read_srt_file(raw_srt, allow_empty=True)
+                except (OSError, ValueError):
+                    raw_cues = []
+            video_path = value.get("assets", {}).get("video") or ""
+            pinned_preset_id = job.get("channel_preset_id") if isinstance(job.get("channel_preset_id"), str) else ""
+
+        video_duration_ms = self._probe_video_duration_ms(video_path)
+        provider_label = ""
+        model_name = ""
+        if opts["use_ai"]:
+            runtime_config = self._resolve_ai_runtime_config(pinned_preset_id, feature_label="AI rà soát SRT")
+            provider_label = runtime_config.get("label", "")
+            model_name = runtime_config.get("model", "")
+            active_glossary = runtime_config.get("glossary") if isinstance(runtime_config.get("glossary"), dict) else {}
+
+            def call_api(messages):
+                return self._run_ai_api_call(
+                    runtime_config,
+                    messages,
+                    max_tokens=4096,
+                    deadline_seconds=90.0,
+                    label="AI rà soát SRT",
+                    thread_name="editor-srt-review",
+                )
+
+            try:
+                outcome = srt_review.review_cues_with_ai(
+                    base_cues,
+                    call_api,
+                    raw_cues=raw_cues or None,
+                    video_duration_ms=video_duration_ms,
+                    context_note=opts["context_note"],
+                    style_note=active_glossary.get("style_note", ""),
+                    capitalize_start=opts["capitalize_start"],
+                    pronoun_map=opts["pronoun_map"],
+                )
+            except TimeoutError as error:
+                return {"error": redaction.redact_error(error)}, 504
+            except (self.ctx.translation_api_error, ValueError) as error:
+                return {"error": redaction.redact_error(error)}, 502
+            updated_cues = outcome["cues"]
+            changes = outcome["changes"]
+            appended = outcome["appended"]
+            notes = outcome["notes"]
+            diagnostics = outcome["diagnostics"]
+        else:
+            updated_cues, changes = srt_review.normalize_cues(
+                base_cues,
+                capitalize_start=opts["capitalize_start"],
+                fix_spacing=True,
+                pronoun_map=opts["pronoun_map"],
+            )
+            appended = []
+            notes = []
+            diagnostics = srt_review.analyze_dialogue(
+                updated_cues,
+                video_duration_ms=video_duration_ms,
+                raw_cues=raw_cues or None,
+            )
+
+        with self.ctx.operation_admission_lock, self.ctx.queue_state_lock, manifest.LOCK:
+            _, result, value = self._project(job_id)
+            translated_srt, raw_srt = self._srt_paths(result, value)
+            if opts["save"]:
+                lock_reason = self._srt_lock_reason(job_id, translated_srt)
+                if lock_reason:
+                    raise RuntimeError(lock_reason)
+                updated_cues = self._write_srt_and_manifest(
+                    result,
+                    value,
+                    translated_srt,
+                    lambda: srt_utils.write_srt_atomic(translated_srt, updated_cues, backup=True),
+                )
+                mode_tag = "AI rà soát" if opts["use_ai"] else "chuẩn hóa"
+                self.ctx.log(
+                    f"[Auto Edit] Đã {mode_tag} và lưu phụ đề SRT ({len(changes)} sửa, {len(appended)} bổ sung) cho {value['project_name']}."
+                )
+            enriched, has_raw = self._attach_raw(updated_cues, raw_srt)
+            has_backup = storage.safe_regular(srt_utils.backup_path_for(translated_srt))
+            stale = value.get("srt_stale_assets", {})
+
+        return {
+            "job_id": job_id,
+            "cues": enriched,
+            "has_raw": has_raw,
+            "has_backup": has_backup,
+            "saved": opts["save"],
+            "dry_run": not opts["save"],
+            "used_ai": opts["use_ai"],
+            "changes": changes,
+            "appended": appended,
+            "notes": notes,
+            "diagnostics": diagnostics,
+            "provider": provider_label,
+            "model": model_name,
+            "srt_stale_assets": stale,
+        }, 200
 
     def capabilities_snapshot(self):
         config = self.config()
@@ -528,6 +727,7 @@ class EditorAPI:
                 "detail": "CapCut common-task tương thích nội bộ; đã smoke-test câu mẫu 2026-11-19, không bảo đảm mọi giọng/tài khoản/region. Chỉ gửi text khi bạn yêu cầu; Edge fallback là tùy chọn.",
             },
             "presets": list(PRESETS), "fonts": list(FONTS),
+            "case_modes": list(CASE_MODES), "border_styles": list(BORDER_STYLES),
             "subtitle_animations": list(SUBTITLE_ANIMATIONS),
             "tts_providers": self._tts_providers(config),
         }
@@ -751,6 +951,12 @@ class EditorAPI:
             changed = srt_utils.validate_cues(changed)
             modified = sum(1 for before, after in zip(cues, changed) if before != after) + abs(len(changed) - len(cues))
             return jsonify({"job_id": job_id, "operation": operation, "cues": changed, "changed_cues": modified})
+
+        @bp.post("/api/editor/projects/<job_id>/srt/review")
+        def review_project_srt_route(job_id):
+            data = self._body(("cues", "use_ai", "capitalize_start", "context_note", "pronoun_map", "save"))
+            payload, status = self.review_project_srt(job_id, data)
+            return jsonify(payload), status
 
         @bp.post("/api/editor/projects/<job_id>/srt/apply-glossary")
         def apply_glossary_srt(job_id):

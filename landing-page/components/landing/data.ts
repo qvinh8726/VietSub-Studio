@@ -1,6 +1,6 @@
 // One source of truth for every download surface.
-export const VERSION = "3.1.0";
-export const VERSION_SHORT = "3.1";
+export const VERSION = "3.2.0";
+export const VERSION_SHORT = "3.2";
 export const REPO_URL = "https://github.com/qvinh8726/VietSub-Studio";
 export const BUILD_URL = `${REPO_URL}/actions`;
 export const RELEASES_URL = `${REPO_URL}/releases`;
@@ -115,7 +115,7 @@ export const PIPELINE_STEPS = [
 export const FAQS = [
   {
     q: "Tôi nên chọn bản cài đặt nào cho Windows 10/11?",
-    a: "VietSub Studio v3.1.0 phát hành trên GitHub Releases với ba cách cài đặt cho Windows 10/11 (64-bit): Windows Installer (.exe) tiện lợi với lối tắt Start Menu, bản Portable (.zip) giải nén chạy ngay không cần cài, và lệnh cài nhanh qua winget. Cả bản cài đặt lẫn Portable đều tắt nén UPX để hạn chế báo nhầm diệt virus; bản Windows Installer (.exe) đi kèm tệp kiểm tra SHA256 (cập nhật qua bộ cài mới hoặc winget), còn bản Portable (.zip) đi kèm SHA256 cùng chữ ký số Ed25519 (.sig) và hỗ trợ cập nhật 1-click trong ứng dụng.",
+    a: "VietSub Studio v3.2.0 phát hành trên GitHub Releases với ba cách cài đặt cho Windows 10/11 (64-bit): Windows Installer (.exe) tiện lợi với lối tắt Start Menu, bản Portable (.zip) giải nén chạy ngay không cần cài, và lệnh cài nhanh qua winget. Cả bản cài đặt lẫn Portable đều tắt nén UPX để hạn chế báo nhầm diệt virus; bản Windows Installer (.exe) đi kèm tệp kiểm tra SHA256 (cập nhật qua bộ cài mới hoặc winget), còn bản Portable (.zip) đi kèm SHA256 cùng chữ ký số Ed25519 (.sig) và hỗ trợ cập nhật 1-click trong ứng dụng.",
   },
   {
     q: "ASR cục bộ (faster-whisper) khác và bổ trợ VideOCR thế nào?",

@@ -1,5 +1,6 @@
 """Isolated graph/ASS tests plus synthetic FFmpeg smoke (temporary files only)."""
 import copy
+from itertools import pairwise
 import json
 from pathlib import Path
 import re
@@ -251,7 +252,7 @@ class AssTests(unittest.TestCase):
         self.assertIn("PlayResY: 1920", text)
         # Foreground 1080x606, offset y657. ROI center is at source y864.
         self.assertIn(r"\an5\pos(540,1141.8)", text)
-        self.assertIn("Style: Subtitle,Be Vietnam Pro,26.933333", text)
+        self.assertIn("Style: Subtitle,Anton,26.933333", text)
         graph = build_video_graph(1920, 1080, opts, ass_path="input.ass")
         self.assertIn(f"PlayResY: {graph['height']}", text)
         fallback = self.read_ass({"subtitle_position": "crop"})
@@ -316,6 +317,55 @@ class AssTests(unittest.TestCase):
         self.assertIn("0:00:00.00,0:00:00.01", text)
         self.assertIn("0:00:00.00,0:00:00.02", text)
 
+    def test_sequential_cues_never_overlap_after_centisecond_rounding(self):
+        # Even when ms timestamps are non-overlapping (2004 <= 2005) or share a 10ms bucket
+        # (1001 < 1005), centisecond rounding must enforce prev_end_cs <= next_start_cs.
+        self.srt.write_text(
+            "1\n00:00:01,001 --> 00:00:01,003\nMột hai\n\n"
+            "2\n00:00:01,005 --> 00:00:02,004\nBa bốn năm\n\n"
+            "3\n00:00:02,005 --> 00:00:03,004\nSáu bảy tám\n\n"
+            "4\n00:00:03,004 --> 00:00:04,500\nChín mười\n",
+            encoding="utf-8",
+        )
+
+        def to_cs(ts):
+            h, m, rest = ts.split(":")
+            s, cs = rest.split(".")
+            return ((int(h) * 60 + int(m)) * 60 + int(s)) * 100 + int(cs)
+
+        for anim in ("static", "karaoke_highlight", "word_pop"):
+            for speed in (1.0, 1.15, 1.5):
+                with self.subTest(animation=anim, speed=speed):
+                    text = self.read_ass({"subtitle_animation": anim, "speed": speed})
+                    events = [row for row in text.splitlines() if row.startswith("Dialogue:")]
+                    self.assertGreaterEqual(len(events), 4)
+                    spans = []
+                    for row in events:
+                        fields = row.split(",", 9)
+                        spans.append((to_cs(fields[1]), to_cs(fields[2])))
+                    for (s1, e1), (s2, e2) in pairwise(spans):
+                        self.assertGreater(e1, s1)
+                        self.assertLessEqual(e1, s2, f"1-frame overlap detected: {e1} > {s2} in {anim}@{speed}")
+
+    def test_capcut_anton_case_mode_outline_color_and_border_style(self):
+        self.srt.write_text("1\n00:00:00,000 --> 00:00:02,000\nđường đi về nhà. ngày mai tươi sáng!\n", encoding="utf-8")
+        upper = self.read_ass({
+            "font": "Anton", "subtitle_preset": "capcut", "case_mode": "upper",
+            "primary_color": "#ffdd00", "outline_color": "#112233", "outline_width": 4.5,
+            "border_style": "outline",
+        })
+        self.assertIn("Style: Subtitle,Anton,48,&H0000DDFF,&H0000DDFF,&H00332211,", upper)
+        self.assertIn(",0,0,0,0,100,100,0.2,0,1,4.5,1,5,", upper)
+        self.assertIn("ĐƯỜNG ĐI VỀ NHÀ. NGÀY MAI TƯƠI SÁNG!", upper)
+
+        lower = self.read_ass({"case_mode": "lower"})
+        self.assertIn("đường đi về nhà. ngày mai tươi sáng!", lower)
+        sentence = self.read_ass({"case_mode": "sentence"})
+        self.assertIn("Đường đi về nhà. Ngày mai tươi sáng!", sentence)
+        boxed = self.read_ass({"subtitle_preset": "capcut", "border_style": "box", "back_color": "#123456"})
+        self.assertIn("&H40563412,&H40563412,", boxed)
+        self.assertIn(",3,3,1,5,", boxed)
+
 
 class FfmpegIntegrationTests(unittest.TestCase):
     @classmethod
@@ -332,7 +382,7 @@ class FfmpegIntegrationTests(unittest.TestCase):
         missing = sorted(required - present)
         if missing:
             raise unittest.SkipTest("FFmpeg missing required video filters: " + ", ".join(missing))
-        if not all((FONTS / file).is_file() for file in ("be-vietnam-pro-regular.ttf", "noto-sans-sc.ttf", "jetbrains-mono.ttf")):
+        if not all((FONTS / file).is_file() for file in ("anton.ttf", "be-vietnam-pro-regular.ttf", "noto-sans-sc.ttf", "jetbrains-mono.ttf")):
             raise unittest.SkipTest("Vendored local fonts unavailable; burn-in integration not run")
 
     def setUp(self):
@@ -378,7 +428,7 @@ class FfmpegIntegrationTests(unittest.TestCase):
                         "subtitle_position": "crop", "banner_text": "Bản dịch 中文 {\\p1}",
                         "reframe": reframe, "output_height": 320}, watermark=True)
                     self.assertTrue(data)
-                    self.assertIn("Be Vietnam Pro", stderr)
+                    self.assertIn("Anton", stderr)
                     self.assertIn("fontselect", stderr)
                     self.assertEqual((graph["width"], graph["height"]), (320, 180) if reframe == "original" else (180, 320))
 
@@ -402,9 +452,27 @@ class FfmpegIntegrationTests(unittest.TestCase):
         self.render({"subtitle_enabled": True}, ass_name=str(self.root / name), frames=1, font_dir=font_folder)
 
     def test_local_presets_fonts_and_all_watermark_corners_execute(self):
-        for preset, font in [("standard", "Be Vietnam Pro"), ("anime", "Noto Sans SC"), ("social", "JetBrains Mono")]:
+        for preset, font in [("capcut", "Anton"), ("standard", "Be Vietnam Pro"), ("anime", "Noto Sans SC"), ("social", "JetBrains Mono")]:
             with self.subTest(preset=preset):
                 self.render({"subtitle_enabled": True, "subtitle_preset": preset, "font": font}, frames=1)
+
+    def test_feathered_boxblur_dissolves_interior_edge_seam_while_masking_core(self):
+        crop = {"x": 0.1, "y": 0.6, "width": 0.8, "height": 0.25}
+        graph = build_video_graph(320, 180, _opts(mask_mode="boxblur", crop_box=crop, blur_strength=12, padding_px=0))
+        self.assertIn("alphamerge=eof_action=repeat:repeatlast=1[mask]", graph["filter_complex"])
+        src = "color=c=black:s=320x180:r=5:d=1,geq=lum='255*mod(floor(X/4),2)':cb=128:cr=128"
+        cmd = [self.ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", src,
+               "-filter_complex", graph["filter_complex"], "-map", graph["output_label"],
+               "-frames:v", "3", "-f", "rawvideo", "-pix_fmt", "gray", "-"]
+        raw = subprocess.check_output(cmd, timeout=20)
+        f0, f2 = raw[:320 * 180], raw[2 * 320 * 180:3 * 320 * 180]
+        self.assertEqual(f0, f2)
+        def row_span(row):
+            vals = [f0[row * 320 + x] for x in range(60, 140)]
+            return max(vals) - min(vals)
+        self.assertEqual(row_span(108), row_span(90))
+        self.assertLess(row_span(130), 35)
+        self.assertTrue(row_span(130) < row_span(115) < row_span(108))
         for corner in ("top_left", "top_right", "bottom_left", "bottom_right"):
             with self.subTest(corner=corner):
                 self.render({"watermark_corner": corner, "watermark_opacity": .4}, watermark=True, frames=1)

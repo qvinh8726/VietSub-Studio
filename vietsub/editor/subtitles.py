@@ -28,13 +28,14 @@ from pathlib import Path
 import re
 
 from vietsub import srt_utils
-from vietsub.core import fsio
+from vietsub.core import fsio, srt_review
 
 from .filters import _canvas_crop, _decimal, _dimensions, _layout, _validated_options
 
 __all__ = ["write_ass"]
 
 _PRESETS = {
+    "capcut": {"bold": 0, "border": 1, "spacing": 0.2},
     "standard": {"bold": 0, "border": 1, "spacing": 0},
     "anime": {"bold": -1, "border": 1, "spacing": 0.4},
     "social": {"bold": -1, "border": 3, "spacing": 0},
@@ -129,9 +130,20 @@ def _timestamp(milliseconds, *, ceil=False):
 
 def _style(name, opts, font_size, scale, *, banner=False):
     preset = _PRESETS[opts["subtitle_preset"]]
-    # Social's backplate uses the configured back_color at 75% opacity. With
-    # normal/anime borders that same color supplies outline and drop shadow.
-    back = _ass_color(opts["back_color"], 64 if preset["border"] == 3 or banner else 0)
+    if banner or opts["border_style"] == "box":
+        border_style = 3
+    elif opts["border_style"] == "outline":
+        border_style = 1
+    else:
+        border_style = preset["border"]
+    # Opaque box (BorderStyle=3 or banner) draws BackColour at 75% opacity;
+    # outline mode (BorderStyle=1) uses dedicated outline_color for stroke and back_color for shadow.
+    if border_style == 3:
+        outline_colour = _ass_color(opts["back_color"], 64)
+        back_colour = _ass_color(opts["back_color"], 64)
+    else:
+        outline_colour = _ass_color(opts["outline_color"], 0)
+        back_colour = _ass_color(opts["back_color"], 0)
     if not banner and opts["subtitle_animation"] == "karaoke_highlight":
         # In ASS \kf karaoke, libass sweeps from SecondaryColour (base text_color)
         # to PrimaryColour (subtitle_highlight_color).
@@ -140,9 +152,11 @@ def _style(name, opts, font_size, scale, *, banner=False):
     else:
         primary = _ass_color(opts["text_color"])
         secondary = _ass_color(opts["text_color"])
-    values = [name, opts["font"], _decimal(font_size), primary, secondary, back, back,
-              -1 if banner else preset["bold"], 0, 0, 0, 100, 100,
-              _decimal(preset["spacing"] * scale), 0, 3 if banner else preset["border"],
+    # Anton is already an ultra-bold display face; faux-bold (-1) blurs Vietnamese diacritics.
+    bold = -1 if banner else (0 if opts["font"] == "Anton" else preset["bold"])
+    values = [name, opts["font"], _decimal(font_size), primary, secondary, outline_colour, back_colour,
+              bold, 0, 0, 0, 100, 100,
+              _decimal(preset["spacing"] * scale), 0, border_style,
               _decimal(opts["outline"] * scale), _decimal(opts["shadow"] * scale),
               5, 0, 0, 0, 1]
     return "Style: " + ",".join(map(str, values))
@@ -265,11 +279,12 @@ def _chunk_tokens(tokens, max_words):
     return chunks
 
 
-def _speech_end_cs(vis_start, vis_end, speed, tts_duration_ms, *, max_end_cs=None):
-    vis_start_cs = vis_start // 10
-    vis_end_cs = max(vis_start_cs + 1, (vis_end + 9) // 10)
+def _speech_end_cs(vis_start, vis_end, speed, tts_duration_ms, *, max_end_cs=None, start_cs=None, end_cs=None):
+    vis_start_cs = int(start_cs) if start_cs is not None else (vis_start // 10)
+    vis_end_cs = int(end_cs) if end_cs is not None else max(vis_start_cs + 1, (vis_end + 9) // 10)
     if max_end_cs is not None:
         vis_end_cs = min(vis_end_cs, max(vis_start_cs + 1, int(max_end_cs)))
+    vis_end_cs = max(vis_start_cs + 1, vis_end_cs)
     if tts_duration_ms is not None and not isinstance(tts_duration_ms, bool):
         try:
             dur = float(tts_duration_ms)
@@ -282,10 +297,47 @@ def _speech_end_cs(vis_start, vis_end, speed, tts_duration_ms, *, max_end_cs=Non
     return vis_start_cs, vis_end_cs, vis_end_cs
 
 
-def _karaoke_events(start_ms, end_ms, text, tags, margins, speed, tts_duration_ms, *, max_end_cs=None):
+def _resolve_cue_centiseconds(cues, speed):
+    """Compute (start_cs, end_cs) for every cue with strict non-overlap on sequential cues.
+
+    Enforces ``prev_end_cs <= next_start_cs`` AFTER centisecond rounding for every
+    consecutive pair where ``cues[i+1].start > cues[i].start`` (including ms-non-overlapping
+    cues that would otherwise collide after rounding into the same centisecond boundary).
+    Simultaneous cues sharing identical ``start`` timestamps are preserved.
+    """
+    if not cues:
+        return []
+    spans = []
+    for _cue_id, start, end, _text in cues:
+        s_cs = math.floor(start / speed) // 10
+        e_cs = max(s_cs + 1, (math.ceil(end / speed) + 9) // 10)
+        spans.append([s_cs, e_cs])
+
+    for idx in range(len(cues) - 1):
+        curr_start_ms = cues[idx][1]
+        next_start_ms = cues[idx + 1][1]
+        if next_start_ms <= curr_start_ms:
+            continue
+        curr_s, curr_e = spans[idx]
+        next_s, next_e = spans[idx + 1]
+        if curr_e <= next_s:
+            continue
+        if next_s > curr_s:
+            spans[idx][1] = next_s
+        else:
+            spans[idx][1] = curr_s + 1
+            spans[idx + 1][0] = curr_s + 1
+            if next_e <= spans[idx + 1][0]:
+                spans[idx + 1][1] = spans[idx + 1][0] + 1
+    return [(s, e) for s, e in spans]
+
+
+def _karaoke_events(start_ms, end_ms, text, tags, margins, speed, tts_duration_ms, *, max_end_cs=None, start_cs=None, end_cs=None):
     vis_start = math.floor(start_ms / speed)
     vis_end = math.ceil(end_ms / speed)
-    vis_start_cs, vis_end_cs, speech_cs = _speech_end_cs(vis_start, vis_end, speed, tts_duration_ms, max_end_cs=max_end_cs)
+    vis_start_cs, vis_end_cs, speech_cs = _speech_end_cs(
+        vis_start, vis_end, speed, tts_duration_ms, max_end_cs=max_end_cs, start_cs=start_cs, end_cs=end_cs,
+    )
     tokens = _tokenize_cue(text)
     if not tokens:
         return [_event(1, _timestamp_cs(vis_start_cs), _timestamp_cs(vis_end_cs), "Subtitle", tags, text, margins=margins)]
@@ -310,11 +362,13 @@ def _join_chunk_tokens(chunk):
     return "".join(parts)
 
 
-def _word_pop_events(start_ms, end_ms, text, tags, margins, opts, tts_duration_ms, *, max_end_cs=None):
+def _word_pop_events(start_ms, end_ms, text, tags, margins, opts, tts_duration_ms, *, max_end_cs=None, start_cs=None, end_cs=None):
     speed = opts["speed"]
     vis_start = math.floor(start_ms / speed)
     vis_end = math.ceil(end_ms / speed)
-    vis_start_cs, vis_end_cs, speech_cs = _speech_end_cs(vis_start, vis_end, speed, tts_duration_ms, max_end_cs=max_end_cs)
+    vis_start_cs, vis_end_cs, speech_cs = _speech_end_cs(
+        vis_start, vis_end, speed, tts_duration_ms, max_end_cs=max_end_cs, start_cs=start_cs, end_cs=end_cs,
+    )
     tokens = _tokenize_cue(text)
     if not tokens:
         return [_event(1, _timestamp_cs(vis_start_cs), _timestamp_cs(vis_end_cs), "Subtitle", tags, text, margins=margins)]
@@ -457,25 +511,20 @@ def write_ass(srt_path, output_path, width, height, options, *, cue_timings=None
     if opts["subtitle_enabled"]:
         animation = opts["subtitle_animation"]
         speed = opts["speed"]
-        for cue_idx, (cue_id, start, end, text) in enumerate(cues):
+        case_mode = opts["case_mode"]
+        resolved_spans = _resolve_cue_centiseconds(cues, speed)
+        for (cue_id, start, end, raw_text), (start_cs, end_cs) in zip(cues, resolved_spans):
+            text = srt_review.apply_case_mode(raw_text, case_mode)
             tts_dur = timings.get(cue_id)
-            next_start = cues[cue_idx + 1][1] if cue_idx + 1 < len(cues) else None
-            effective_end = end
-            max_end_cs = None
-            if next_start is not None and next_start > start and end > next_start:
-                effective_end = next_start
-                max_end_cs = math.floor(next_start / speed) // 10
             if animation == "karaoke_highlight":
-                rows.extend(_karaoke_events(start, effective_end, text, tags, margins, speed, tts_dur, max_end_cs=max_end_cs))
+                rows.extend(_karaoke_events(
+                    start, end, text, tags, margins, speed, tts_dur, start_cs=start_cs, end_cs=end_cs,
+                ))
             elif animation == "word_pop":
-                rows.extend(_word_pop_events(start, effective_end, text, tags, margins, opts, tts_dur, max_end_cs=max_end_cs))
+                rows.extend(_word_pop_events(
+                    start, end, text, tags, margins, opts, tts_dur, start_cs=start_cs, end_cs=end_cs,
+                ))
             else:
-                scaled_start = math.floor(start / speed)
-                scaled_end = math.ceil(effective_end / speed)
-                start_cs = scaled_start // 10
-                end_cs = max(start_cs + 1, (scaled_end + 9) // 10)
-                if max_end_cs is not None:
-                    end_cs = min(end_cs, max(start_cs + 1, max_end_cs))
                 rows.append(_event(1, _timestamp_cs(start_cs), _timestamp_cs(end_cs),
                                    "Subtitle", tags, text, margins=margins))
     if opts["banner_text"].strip():

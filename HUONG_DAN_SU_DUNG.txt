@@ -1,7 +1,12 @@
-﻿VIETSUB STUDIO v3.1.0 - 3-IN-1 CREATOR WORKBENCH
+﻿VIETSUB STUDIO v3.2.0 - 3-IN-1 CREATOR WORKBENCH
 ================================================
 
-0. BA WORKSPACE & NÂNG CẤP v3.1.0
+0. BA WORKSPACE & NÂNG CẤP v3.2.0
+- Nâng cấp chất lượng xuất bản v3.2.0: font mặc định Anton (đầy đủ dấu tiếng Việt) cùng bộ tùy chỉnh phụ đề
+  kiểu CapCut (Gốc/TT/tt/Tt, màu chữ, màu viền, thanh kéo độ dày viền, kiểu viền nổi/hộp nền, Kiểu mặc định &
+  Áp dụng cho tất cả phụ đề chính); chống đè sub 1 frame sau làm tròn centisecond; làm mềm biên dải blur che
+  sub gốc; giọng TTS giữ formant tự nhiên (pitch mặc định 0, chống cắt cụt đuôi audio, tự lọc tiếng cười/thán
+  từ thuần túy); công cụ chuẩn hóa & AI rà soát SRT (xem trước trước khi lưu) và Local MCP Bridge.
 - Giao diện Neutral Studio Dark chuẩn tương phản WCAG AA, đại trùng tu bố cục desktop (Activity Rail 92px/200px,
   sliding spring pill đồng bộ 0 lệch trên mọi tab, tooltip nổi không cắt mép, ngăn Thiết lập 680px gọn mắt),
   hệ thống hiệu ứng Sakuga VFX / Aura Clash / Rubber Hose 100% offline (3 mức Full Sakuga / Balanced / Minimal

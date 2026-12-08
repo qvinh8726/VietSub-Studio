@@ -53,6 +53,32 @@ class OptionsSchemaTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "^Hãy chọn giọng đọc"):
             normalize(several, inherited_crop=CROP)
 
+    def test_capcut_subtitle_defaults_aliases_and_legacy_compatibility(self):
+        fresh = normalize({}, inherited_crop=CROP)
+        self.assertEqual(fresh["font"], "Anton")
+        self.assertEqual(fresh["subtitle_preset"], "capcut")
+        self.assertEqual(fresh["case_mode"], "original")
+        self.assertEqual(fresh["border_style"], "auto")
+        self.assertEqual(fresh["outline_color"], "#000000")
+        self.assertEqual(fresh["outline"], 3)
+
+        aliased = normalize({"primary_color": "#ffee00", "outline_width": 4.5, "case_mode": "upper", "border_style": "outline"}, inherited_crop=CROP)
+        self.assertEqual(aliased["text_color"], "#ffee00")
+        self.assertEqual(aliased["outline"], 4.5)
+        self.assertNotIn("primary_color", aliased)
+        self.assertNotIn("outline_width", aliased)
+        with self.assertRaisesRegex(ValueError, "primary_color và text_color"):
+            normalize({"primary_color": "#ffffff", "text_color": "#000000"}, inherited_crop=CROP)
+        with self.assertRaisesRegex(ValueError, "outline_width và outline"):
+            normalize({"outline_width": 4, "outline": 2}, inherited_crop=CROP)
+
+        # Old saved project manifests keep their font, preset, outline, and back_color-matched outline_color.
+        legacy = normalize({}, base={"font": "Be Vietnam Pro", "subtitle_preset": "social", "outline": 2, "back_color": "#112233"}, inherited_crop=CROP)
+        self.assertEqual(legacy["font"], "Be Vietnam Pro")
+        self.assertEqual(legacy["subtitle_preset"], "social")
+        self.assertEqual(legacy["outline"], 2)
+        self.assertEqual(legacy["outline_color"], "#112233")
+
 
 if __name__ == "__main__":
     unittest.main()

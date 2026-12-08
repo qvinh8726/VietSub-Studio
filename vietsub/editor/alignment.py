@@ -2,8 +2,14 @@
 
 All cue times are integer milliseconds. ``parse_srt`` takes *contents*, not a
 filename, and returns JSON-friendly records. Overlapping subtitles are accepted;
-``cue_windows`` clips each speech window at the next cue's start. Speech fitting
-never slows a cue down or speeds it up beyond ``max_speed`` (default 1.35x).
+``cue_windows`` records both each cue's clipped subtitle window (``window_ms``)
+and the full available acoustic slot before the next cue (``available_ms``).
+
+Speech fitting prioritizes completing every utterance without hard mid-sentence
+truncation: it borrows silence gaps, applies pitch-preserving ``atempo``
+acceleration (up to ``max_speed``, default 1.85x), and allows bounded ripple
+pacing (``plan_cue_schedule``). Only unavoidable direct collisions with the
+next cue apply a short tail fade-out (15–25ms).
 """
 from __future__ import annotations
 
@@ -19,6 +25,11 @@ class AlignmentError(ValueError):
 
 
 _LABEL = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,47}$")
+DEFAULT_MAX_FIT_SPEED = 1.85
+DEFAULT_COMFORT_SPEED = 1.25
+DEFAULT_MAX_SHIFT_MS = 350
+DEFAULT_MIN_CUE_GAP_MS = 20
+DEFAULT_FADE_OUT_MS = 20
 
 
 def _positive_number(value, name: str) -> float:
@@ -112,49 +123,250 @@ def atempo_chain(speed: float) -> str:
 
 
 def cue_windows(cues: Sequence[Mapping]) -> list[dict]:
-    """Copy cues with ``window_ms``/``window_end_ms``, avoiding the next start."""
+    """Copy cues with ``window_ms``/``window_end_ms`` and acoustic ``available_ms`` before next start."""
     result, previous = [], -1
     for position, cue in enumerate(cues):
         start = _milliseconds(cue["start_ms"], "start_ms")
         end = _milliseconds(cue["end_ms"], "end_ms", zero=False)
         if end <= start or start < previous:
             raise AlignmentError("Cue times must be ordered with end > start")
+        next_start = None
         if position + 1 < len(cues):
             next_start = _milliseconds(cues[position + 1]["start_ms"], "next start")
             if next_start < start:
                 raise AlignmentError("Cue starts must be ordered")
             end = min(end, next_start)
-        result.append({**cue, "window_end_ms": end, "window_ms": max(0, end - start)})
+        available_ms = max(0, next_start - start) if next_start is not None else None
+        result.append({
+            **cue,
+            "window_end_ms": end,
+            "window_ms": max(0, end - start),
+            "next_start_ms": next_start,
+            "available_ms": available_ms,
+        })
         previous = start
     return result
 
 
-def fit_cue(duration_ms: float, window_ms: int, *, max_speed: float = 1.35) -> dict:
-    """Plan modest acceleration and, if still too long, explicit truncation."""
+def fit_cue(
+    duration_ms: float,
+    window_ms: int,
+    *,
+    max_speed: float = DEFAULT_MAX_FIT_SPEED,
+    available_ms: int | None = None,
+    has_next: bool = True,
+    comfort_speed: float = DEFAULT_COMFORT_SPEED,
+    fade_out_ms: int = DEFAULT_FADE_OUT_MS,
+) -> dict:
+    """Plan pitch-preserving acceleration to read the full sentence without mid-word cutoff.
+
+    - Fits within ``window_ms`` at 1.0x when already short enough.
+    - When ``available_ms`` provides silence before the next cue, gently speeds up
+      (up to ``comfort_speed``) and flows into the gap rather than truncating.
+    - When there is no following cue (``has_next=False`` and ``available_ms is None``),
+      never truncates the trailing sentence; applies at most a gentle speedup.
+    - When tightly followed by the next cue, accelerates up to ``max_speed`` (default 1.85x)
+      so the full utterance finishes cleanly; only unavoidable collisions trim with a
+      short tail fade-out (default 20ms).
+    """
     duration = _positive_number(duration_ms, "duration_ms")
     window = _milliseconds(window_ms, "window_ms")
     limit = _positive_number(max_speed, "max_speed")
-    if not 1 <= limit <= 2:
-        raise AlignmentError("max_speed must lie between 1 and 2")
-    if window == 0:
-        return {"speed": 1.0, "trimmed": True, "skip": True, "duration_ms": 0,
-                "warnings": ["No speech window before the next cue; cue omitted."]}
-    speed = min(limit, max(1.0, duration / window))
-    trimmed = duration / speed > window + 0.5
-    return {"speed": speed, "trimmed": trimmed, "skip": False,
-            "duration_ms": min(float(window), duration / speed),
-            "warnings": ([f"Speech exceeds its window at {limit:g}x; tail trimmed to avoid overlap."]
-                         if trimmed else [])}
+    if not 1 <= limit <= 2.5:
+        raise AlignmentError("max_speed must lie between 1 and 2.5")
+    comfort = min(limit, _positive_number(comfort_speed, "comfort_speed"))
+    if isinstance(fade_out_ms, bool) or not isinstance(fade_out_ms, int) or not 0 <= fade_out_ms <= 200:
+        raise AlignmentError("fade_out_ms must be an integer between 0 and 200")
+    slot = _milliseconds(available_ms, "available_ms") if available_ms is not None else (window if has_next else None)
+    if slot == 0 or (window == 0 and slot is None):
+        return {
+            "speed": 1.0,
+            "trimmed": True,
+            "skip": True,
+            "duration_ms": 0.0,
+            "fade_out_ms": 0,
+            "warnings": ["No speech window before the next cue; cue omitted."],
+        }
+    if window > 0 and duration <= window:
+        return {
+            "speed": 1.0,
+            "trimmed": False,
+            "skip": False,
+            "duration_ms": duration,
+            "fade_out_ms": 0,
+            "warnings": [],
+        }
+    if slot is None:
+        # Final cue of the track: never truncate its tail; gently accelerate if notably longer than its subtitle box.
+        target = max(1, window)
+        natural_cap = min(limit, max(comfort, 1.35))
+        speed = min(natural_cap, max(1.0, duration / target))
+        return {
+            "speed": speed,
+            "trimmed": False,
+            "skip": False,
+            "duration_ms": duration / speed,
+            "fade_out_ms": 0,
+            "warnings": [],
+        }
+    if duration <= slot:
+        # Exceeds subtitle end_ms slightly, but fits completely inside the silence gap before the next cue.
+        target = max(1, window) if window > 0 else slot
+        speed = min(comfort, max(1.0, duration / target))
+        return {
+            "speed": speed,
+            "trimmed": False,
+            "skip": False,
+            "duration_ms": duration / speed,
+            "fade_out_ms": 0,
+            "warnings": [],
+        }
+    needed_speed = duration / slot
+    if needed_speed <= limit:
+        return {
+            "speed": needed_speed,
+            "trimmed": False,
+            "skip": False,
+            "duration_ms": duration / needed_speed,
+            "fade_out_ms": 0,
+            "warnings": [],
+        }
+    effective_fade = min(fade_out_ms, max(0, slot // 4))
+    return {
+        "speed": limit,
+        "trimmed": True,
+        "skip": False,
+        "duration_ms": float(slot),
+        "fade_out_ms": effective_fade,
+        "warnings": [
+            f"Speech exceeds its available slot at {limit:g}x; applied {effective_fade}ms tail fade-out to avoid overlap."
+            if effective_fade
+            else f"Speech exceeds its window at {limit:g}x; tail trimmed to avoid overlap."
+        ],
+    }
 
 
-def cue_audio_filter(window_ms: int, *, speed: float = 1.0, start_ms: int = 0) -> str:
-    """Fit/pad one cue and align it via adelay (all channels, millisecond time)."""
+def plan_cue_schedule(
+    cues: Sequence[Mapping],
+    durations_ms: Sequence[float],
+    *,
+    cursor_ms: int = 0,
+    next_batch_start_ms: int | None = None,
+    max_speed: float = DEFAULT_MAX_FIT_SPEED,
+    max_shift_ms: int = DEFAULT_MAX_SHIFT_MS,
+    min_gap_ms: int = DEFAULT_MIN_CUE_GAP_MS,
+    comfort_speed: float = DEFAULT_COMFORT_SPEED,
+    fade_out_ms: int = DEFAULT_FADE_OUT_MS,
+) -> list[dict]:
+    """Schedule a sequence of speakable cues with bounded ripple pacing to avoid mid-sentence truncation.
+
+    Each returned item contains ``play_start_ms``, ``play_end_ms``, ``shifted_ms``,
+    ``speed``, ``trimmed``, ``skip``, ``duration_ms``, ``fade_out_ms`` and ``warnings``.
+    """
+    if len(cues) != len(durations_ms):
+        raise AlignmentError("cues and durations_ms must have equal length")
+    if isinstance(cursor_ms, bool) or not isinstance(cursor_ms, int) or cursor_ms < 0:
+        raise AlignmentError("cursor_ms must be a non-negative integer")
+    if isinstance(max_shift_ms, bool) or not isinstance(max_shift_ms, int) or not 0 <= max_shift_ms <= 2000:
+        raise AlignmentError("max_shift_ms must be an integer between 0 and 2000")
+    if isinstance(min_gap_ms, bool) or not isinstance(min_gap_ms, int) or not 0 <= min_gap_ms <= 500:
+        raise AlignmentError("min_gap_ms must be an integer between 0 and 500")
+
+    schedule: list[dict] = []
+    running_cursor = cursor_ms
+    total = len(cues)
+    for idx, (cue, duration_ms) in enumerate(zip(cues, durations_ms)):
+        start_ms = _milliseconds(cue["start_ms"], "start_ms")
+        end_ms = _milliseconds(cue["end_ms"], "end_ms", zero=False)
+        next_start = _milliseconds(cues[idx + 1]["start_ms"], "next_start_ms") if idx + 1 < total else (
+            _milliseconds(next_batch_start_ms, "next_batch_start_ms") if next_batch_start_ms is not None else None
+        )
+        # Never push a cue further than max_shift_ms past its nominal start unless cursor forces non-overlap.
+        play_start = max(start_ms, running_cursor)
+        sub_window = max(0, end_ms - start_ms)
+
+        if next_start is None:
+            fit = fit_cue(
+                duration_ms,
+                sub_window,
+                max_speed=max_speed,
+                available_ms=None,
+                has_next=False,
+                comfort_speed=comfort_speed,
+                fade_out_ms=fade_out_ms,
+            )
+            play_dur_ms = max(1, math.ceil(fit["duration_ms"])) if not fit["skip"] else 0
+            play_end = play_start + play_dur_ms
+            running_cursor = play_end
+        else:
+            gap = min_gap_ms if next_start - play_start > min_gap_ms else 0
+            base_slot = max(0, next_start - play_start - gap)
+            # Only borrow ripple shift when accelerating to max_speed still would truncate the sentence.
+            needed_at_max = math.ceil(_positive_number(duration_ms, "duration_ms") / max_speed)
+            max_allowed_end = next_start + max_shift_ms - min_gap_ms
+            extended_slot = base_slot
+            if needed_at_max > base_slot and max_allowed_end > play_start + base_slot:
+                extended_slot = min(needed_at_max, max(base_slot, max_allowed_end - play_start))
+            fit = fit_cue(
+                duration_ms,
+                min(sub_window, extended_slot) if extended_slot > 0 else 0,
+                max_speed=max_speed,
+                available_ms=extended_slot,
+                has_next=True,
+                comfort_speed=comfort_speed,
+                fade_out_ms=fade_out_ms,
+            )
+            play_dur_ms = max(1, math.ceil(fit["duration_ms"])) if not fit["skip"] else 0
+            if fit["trimmed"] and extended_slot > 0:
+                play_dur_ms = min(play_dur_ms, extended_slot)
+            play_end = play_start + play_dur_ms
+            # Leave a tiny breathing gap when pushing into the next cue; if we finished early, next cue stays on time.
+            running_cursor = play_end + (min_gap_ms if play_end + min_gap_ms > next_start else 0)
+
+        schedule.append({
+            **fit,
+            "play_start_ms": play_start,
+            "play_end_ms": play_end,
+            "shifted_ms": play_start - start_ms,
+        })
+    return schedule
+
+
+def cue_audio_filter(
+    window_ms: int,
+    *,
+    speed: float = 1.0,
+    start_ms: int = 0,
+    trim: bool = True,
+    fade_out_ms: int = 0,
+) -> str:
+    """Fit/pad one cue and align it via adelay (all channels, millisecond time).
+
+    When ``trim=False``, avoids hard mid-sentence ``atrim`` so TTS reads the full
+    utterance cleanly at pitch-preserving ``atempo``. When ``trim=True`` and
+    ``fade_out_ms > 0``, applies a short smooth tail fade-out before padding.
+    """
     window = _milliseconds(window_ms, "window_ms", zero=False)
     start = _milliseconds(start_ms, "start_ms")
+    if isinstance(fade_out_ms, bool) or not isinstance(fade_out_ms, int) or not 0 <= fade_out_ms <= 200:
+        raise AlignmentError("fade_out_ms must be an integer between 0 and 200")
     seconds = window / 1000
-    return (f"{atempo_chain(speed)},atrim=duration={seconds:.6f},asetpts=PTS-STARTPTS,"
-            f"apad=whole_dur={seconds:.6f},atrim=duration={seconds:.6f},"
-            f"adelay={start}:all=1")
+    parts = [atempo_chain(speed)]
+    if trim:
+        parts.append(f"atrim=duration={seconds:.6f}")
+        parts.append("asetpts=PTS-STARTPTS")
+        eff_fade = min(fade_out_ms, max(0, window // 4))
+        if eff_fade >= 5:
+            fade_sec = eff_fade / 1000
+            fade_start = max(0.0, seconds - fade_sec)
+            parts.append(f"afade=t=out:st={fade_start:.6f}:d={fade_sec:.6f}")
+        parts.append(f"apad=whole_dur={seconds:.6f}")
+        parts.append(f"atrim=duration={seconds:.6f}")
+    else:
+        parts.append("asetpts=PTS-STARTPTS")
+    if start > 0 or trim:
+        parts.append(f"adelay={start}:all=1")
+    return ",".join(parts)
 
 
 def build_alignment_filter(cues: Sequence[Mapping], *, output_label: str = "tts",

@@ -7,7 +7,6 @@ unless they explicitly advertise concurrent_safe; unsafe fallbacks are serialize
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 import copy
 import json
-import math
 import os
 from pathlib import Path
 from queue import Empty, Queue
@@ -16,7 +15,15 @@ import threading
 import time
 import wave
 
-from .alignment import atempo_chain, cue_audio_filter, cue_windows, fit_cue, parse_srt
+from vietsub.core.srt_review import is_interjection_only
+
+from .alignment import (
+    cue_audio_filter,
+    cue_windows,
+    parse_srt,
+    plan_cue_schedule,
+)
+from .audio import detect_rubberband, speech_effects
 from .capcut_tts import TTSCancelled, TTSError, TTSTimeout, check_cancel
 
 CHUNK_CUES = 200
@@ -200,14 +207,12 @@ def canonical_batch(service, items, directory, speed, pitch):
     from vietsub.manifest import _safe_path
     inputs, outputs, filters, pending, results = [], [], [], [], []
     cached_info, pending_positions = {}, {}
-    factor = 2 ** (pitch / 12)
-    effects = f"aresample={SAMPLE_RATE},aformat=sample_fmts=s16:channel_layouts=mono"
-    if pitch:
-        effects += f",asetrate={SAMPLE_RATE}*{factor:.12g},aresample={SAMPLE_RATE}"
-    effects += "," + atempo_chain(speed / factor)
+    use_formant = bool(pitch) and detect_rubberband(service.ffmpeg)
+    effects = speech_effects(speed, pitch, sample_rate=SAMPLE_RATE, mono_s16=True, preserve_formant=use_formant)
     for position, (cue, raw) in enumerate(items):
         check_cancel(service.cancel)
-        key = cache_key(cue["text"], raw["provider"], raw.get("cache_voice", raw["voice"]), speed, pitch)
+        key = cache_key(cue["text"], raw["provider"], raw.get("cache_voice", raw["voice"]), speed, pitch,
+                        preserve_formant=use_formant)
         cached, metadata = service.cache_dir / (key + ".wav"), service.cache_dir / (key + ".json")
         _safe_path(str(cached)); _safe_path(str(metadata))
         info = cached_info.get(key)
@@ -256,24 +261,49 @@ def canonical_batch(service, items, directory, speed, pitch):
     return results
 
 
-def align_batch(service, items, canonical, directory):
+def align_batch(service, items, canonical, directory, *, cursor_ms=0, next_batch_start_ms=None):
     from .tts import SAMPLE_RATE
-    inputs, filters, fits = [], [], []
-    start = items[0][0]["start_ms"]
-    end = max(cue["start_ms"] + cue["window_ms"] for cue, _ in items)
-    for index, ((cue, _), result) in enumerate(zip(items, canonical)):
-        fit = fit_cue(result["duration_ms"], cue["window_ms"], max_speed=service.max_fit_speed)
-        fits.append(fit)
+    cues = [cue for cue, _ in items]
+    durations = [result["duration_ms"] for result in canonical]
+    schedule = plan_cue_schedule(
+        cues,
+        durations,
+        cursor_ms=cursor_ms,
+        next_batch_start_ms=next_batch_start_ms,
+        max_speed=service.max_fit_speed,
+        max_shift_ms=getattr(service, "max_shift_ms", 350),
+        min_gap_ms=getattr(service, "min_cue_gap_ms", 20),
+        fade_out_ms=getattr(service, "fade_out_ms", 20),
+    )
+    active_entries = [
+        (cue, result, entry)
+        for (cue, _), result, entry in zip(items, canonical, schedule)
+        if not entry["skip"] and entry["play_end_ms"] > entry["play_start_ms"]
+    ]
+    if not active_entries:
+        return None, schedule, cursor_ms, cursor_ms
+    start = min(entry["play_start_ms"] for _, _, entry in active_entries)
+    end = max(entry["play_end_ms"] for _, _, entry in active_entries)
+    inputs, filters = [], []
+    for index, (_cue, result, entry) in enumerate(active_entries):
+        play_ms = max(1, entry["play_end_ms"] - entry["play_start_ms"])
+        delay_ms = max(0, entry["play_start_ms"] - start)
         inputs += ["-protocol_whitelist", "file,pipe", "-f", "wav", "-i", result["path"]]
-        filters.append(f"[{index}:a:0]{cue_audio_filter(cue['window_ms'], speed=fit['speed'])},"
-                       f"adelay={cue['start_ms'] - start}:all=1[cue{index}]")
-    labels = "".join(f"[cue{index}]" for index in range(len(items)))
-    filters.append(f"{labels}amix=inputs={len(items)}:duration=longest:normalize=0,"
+        cue_filter = cue_audio_filter(
+            play_ms,
+            speed=entry["speed"],
+            start_ms=delay_ms,
+            trim=entry["trimmed"],
+            fade_out_ms=entry["fade_out_ms"],
+        )
+        filters.append(f"[{index}:a:0]{cue_filter}[cue{index}]")
+    labels = "".join(f"[cue{index}]" for index in range(len(active_entries)))
+    filters.append(f"{labels}amix=inputs={len(active_entries)}:duration=longest:normalize=0,"
                    f"apad,atrim=end_sample={(end - start) * SAMPLE_RATE // 1000}[batch]")
     target = directory / "aligned.wav"
     service._ffmpeg(["-filter_complex_threads", "1", *inputs, "-filter_complex", ";".join(filters), "-map", "[batch]",
                      "-ar", str(SAMPLE_RATE), "-ac", "1", "-c:a", "pcm_s16le", "-f", "wav", str(target)])
-    return target, fits, start, end
+    return target, schedule, start, end
 
 
 def read_track_cues(source):
@@ -298,8 +328,15 @@ def synthesize_srt(service, srt_path, output_path, *, voice, provider, speed, pi
     if output.suffix.lower() != ".wav":
         raise ValueError("Aligned SRT output must use .wav")
     cues = read_track_cues(source)
+    skip_interjections = getattr(service, "skip_interjections", True)
+    interjection_indices = set()
     for cue in cues:
-        cue["text"] = speech_text(cue["text"])
+        raw_text = cue["text"]
+        if skip_interjections and is_interjection_only(raw_text):
+            interjection_indices.add(cue["index"])
+            cue["text"] = ""
+        else:
+            cue["text"] = speech_text(raw_text)
     speakable = [cue for cue in cues if cue["text"] and cue["window_ms"]]
     if not speakable:
         raise AlignmentError("Phụ đề không có câu chứa chữ hoặc số để tạo giọng.")
@@ -355,46 +392,86 @@ def synthesize_srt(service, srt_path, output_path, *, voice, provider, speed, pi
             directory = Path(temp)
             track.setparams((1, 2, SAMPLE_RATE, 0, "NONE", "not compressed"))
             written = 0
+            cursor_ms = 0
             recovered = {}
+            min_gap_ms = getattr(service, "min_cue_gap_ms", 20)
             for offset, items in batches():
                 checkpoint()
                 service._emit(stage="tts_align", provider=provider,
                               message=f"Đang căn giọng theo lô: {offset + 1}–{offset + len(items)}/{len(speakable)} câu.")
                 normalized = recover_batch(service, items, directory, speed, pitch, allow_fallback, recovered)
-                aligned, fits, start, end = align_batch(service, items, normalized, directory)
-                start_frame, end_frame = start * SAMPLE_RATE // 1000, end * SAMPLE_RATE // 1000
-                silence(track, max(0, start_frame - written))
-                copied = 0
-                with wave.open(str(aligned), "rb") as segment:
-                    while copied < end_frame - start_frame:
-                        checkpoint()
-                        data = segment.readframes(min(SAMPLE_RATE, end_frame - start_frame - copied))
-                        if not data:
-                            break
-                        track.writeframesraw(data)
-                        copied += len(data) // 2
-                silence(track, end_frame - start_frame - copied)
-                written = end_frame
+                next_pos = offset + len(items)
+                next_batch_start = speakable[next_pos]["start_ms"] if next_pos < len(speakable) else None
+                aligned, fits, start, end = align_batch(
+                    service,
+                    items,
+                    normalized,
+                    directory,
+                    cursor_ms=cursor_ms,
+                    next_batch_start_ms=next_batch_start,
+                )
+                if aligned is not None and end > start:
+                    start_frame, end_frame = start * SAMPLE_RATE // 1000, end * SAMPLE_RATE // 1000
+                    silence(track, max(0, start_frame - written))
+                    copied = 0
+                    with wave.open(str(aligned), "rb") as segment:
+                        while copied < end_frame - start_frame:
+                            checkpoint()
+                            data = segment.readframes(min(SAMPLE_RATE, end_frame - start_frame - copied))
+                            if not data:
+                                break
+                            track.writeframesraw(data)
+                            copied += len(data) // 2
+                    silence(track, end_frame - start_frame - copied)
+                    written = max(written, end_frame)
+                    cursor_ms = end + (min_gap_ms if next_batch_start is not None and end + min_gap_ms > next_batch_start else 0)
                 for (cue, _), result, fit in zip(items, normalized, fits):
                     providers.add(result["provider"])
                     cue_warnings = [*result["warnings"], *fit["warnings"]]
                     warnings.extend(f"Cue {cue['index']}: {warning}" for warning in cue_warnings)
                     records[cue["index"]] = {key: cue[key] for key in ("index", "start_ms", "end_ms", "window_ms")}
-                    records[cue["index"]].update(provider=result["provider"], voice=result["voice"], fit_speed=fit["speed"],
-                                                trimmed=fit["trimmed"], skipped=False, duration_ms=fit["duration_ms"], warnings=cue_warnings)
-            silence(track, max(0, max(cue["end_ms"] for cue in cues) * SAMPLE_RATE // 1000 - written))
+                    records[cue["index"]].update(
+                        provider=result["provider"],
+                        voice=result["voice"],
+                        fit_speed=fit["speed"],
+                        trimmed=fit["trimmed"],
+                        skipped=fit["skip"],
+                        duration_ms=fit["duration_ms"],
+                        play_start_ms=fit["play_start_ms"],
+                        play_end_ms=fit["play_end_ms"],
+                        shifted_ms=fit["shifted_ms"],
+                        warnings=cue_warnings,
+                    )
+            final_end_ms = max(max(cue["end_ms"] for cue in cues), cursor_ms)
+            silence(track, max(0, final_end_ms * SAMPLE_RATE // 1000 - written))
         for cue in cues:
             if cue["index"] not in records:
-                warning = f"Câu SRT {cue['index']}: bỏ qua nội dung rỗng/ký tự đặc biệt hoặc không còn cửa sổ đọc."
+                is_interj = cue["index"] in interjection_indices
+                warning = (
+                    f"Câu SRT {cue['index']}: bỏ qua tiếng cười/thán từ thuần túy để giữ âm thanh gốc."
+                    if is_interj
+                    else f"Câu SRT {cue['index']}: bỏ qua nội dung rỗng/ký tự đặc biệt hoặc không còn cửa sổ đọc."
+                )
                 warnings.append(warning)
                 records[cue["index"]] = {key: cue[key] for key in ("index", "start_ms", "end_ms", "window_ms")}
-                records[cue["index"]].update(provider=None, voice=None, skipped=True, warnings=[warning])
+                records[cue["index"]].update(
+                    provider=None,
+                    voice=None,
+                    skipped=True,
+                    skip_reason="interjection" if is_interj else "empty_or_no_window",
+                    warnings=[warning],
+                )
                 service._emit(stage="tts_skip", provider=provider, message=warning)
         checkpoint()
         os.replace(temporary, output)
         published = True
-        return {"path": str(output), "provider": next(iter(providers)) if len(providers) == 1 else "mixed",
-                "warnings": list(dict.fromkeys(warnings)), "cues": [records[cue["index"]] for cue in cues]}
+        return {
+            "path": str(output),
+            "provider": next(iter(providers)) if len(providers) == 1 else "mixed",
+            "warnings": list(dict.fromkeys(warnings)),
+            "cues": [records[cue["index"]] for cue in cues],
+            "skipped_interjections": len(interjection_indices),
+        }
     finally:
         service._deadline, service._cue_progress = previous_deadline, previous_progress
         if temporary is not None:

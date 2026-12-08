@@ -1437,3 +1437,93 @@ test('Auto Edit ASR action submits action=asr, shows ASR phases and exposes down
     assert.equal(h.elements['editor-output-link'].href, '/api/editor/jobs/asr-1/output?signature=abc');
     assert.match(h.elements['editor-output-path'].textContent, /clip\.asr\.1234567890\.srt.*12 câu · zh/);
 });
+
+test('CapCut subtitle controls: Anton default, TT/tt/Tt case switcher, outline color/width, default reset, apply-all and SRT review preview', async () => {
+    const savedPayloads = [];
+    const reviewRequests = [];
+    const h = harness({handler: (url, options) => {
+        if (url === '/api/editor/projects/job-a' && options.method === 'POST') {
+            const parsed = JSON.parse(options.body).options;
+            savedPayloads.push(parsed);
+            return {snapshot: snapshot(), options: parsed, last_render: null, active_task: null};
+        }
+        if (url === '/api/editor/projects/job-a/srt' && (!options.method || options.method === 'GET')) {
+            return {
+                job_id: 'job-a', has_raw: true, has_backup: false, locked: false, lock_reason: '',
+                cues: [
+                    {index: 1, start_ms: 0, end_ms: 2000, text: 'đường về nhà hôm nay. ngày mai nắng đẹp!', raw_text: '回家的路'},
+                    {index: 2, start_ms: 2100, end_ms: 4000, text: 'haha!', raw_text: '哈哈'},
+                ],
+            };
+        }
+        if (url === '/api/editor/projects/job-a/srt/review' && options.method === 'POST') {
+            const body = JSON.parse(options.body);
+            reviewRequests.push(body);
+            return {
+                job_id: 'job-a', saved: false, dry_run: true, used_ai: Boolean(body.use_ai),
+                cues: [
+                    {index: 1, start_ms: 0, end_ms: 2000, text: 'Đường về nhà hôm nay. Ngày mai nắng đẹp!', raw_text: '回家的路'},
+                    {index: 2, start_ms: 2100, end_ms: 4000, text: 'Haha!', raw_text: '哈哈'},
+                ],
+                changes: [{index: 1, before: 'đường về nhà hôm nay. ngày mai nắng đẹp!', after: 'Đường về nhà hôm nay. Ngày mai nắng đẹp!', reasons: ['capitalize_start']}],
+                appended: [],
+                notes: [],
+                diagnostics: {interjection_cues: [{index: 2, text: 'Haha!'}], missing_tail: {range_label: '05:00–05:12'}},
+            };
+        }
+    }});
+    await h.init();
+    const {applySubtitleCase, defaults, validateOptions} = h.editor.helpers;
+    assert.equal(defaults.font, 'Anton');
+    assert.equal(defaults.subtitle_preset, 'capcut');
+    assert.equal(defaults.outline, 3);
+    assert.equal(defaults.outline_color, '#000000');
+    assert.equal(defaults.case_mode, 'original');
+    assert.equal(applySubtitleCase('đường về nhà. ngày mai!', 'upper'), 'ĐƯỜNG VỀ NHÀ. NGÀY MAI!');
+    assert.equal(applySubtitleCase('ĐƯỜNG VỀ NHÀ', 'lower'), 'đường về nhà');
+    assert.equal(applySubtitleCase('đường về nhà. ngày mai!', 'sentence'), 'Đường về nhà. Ngày mai!');
+    assert.equal(applySubtitleCase('đường về nhà', 'title'), 'Đường Về Nhà');
+    const aliased = validateOptions({primary_color: '#ffee00', outline_width: 4.5, back_color: '#112233', case_mode: 'upper', border_style: 'outline'});
+    assert.deepEqual(plain(aliased.errors), {});
+    assert.equal(aliased.options.text_color, '#ffee00');
+    assert.equal(aliased.options.outline, 4.5);
+    assert.equal(aliased.options.outline_color, '#112233', 'legacy back_color propagates to outline_color when omitted');
+
+    await h.receive();
+    // Customize subtitle options via form controls + outline slider.
+    h.change('editor-case-mode', 'upper', 'change');
+    h.change('editor-text-color', '#ffe600', 'input');
+    h.change('editor-outline-color', '#101820', 'input');
+    h.change('editor-border-style', 'outline', 'change');
+    h.change('editor-outline-range', '5.5', 'input');
+    assert.equal(h.editor.state().options.case_mode, 'upper');
+    assert.equal(h.editor.state().options.text_color, '#ffe600');
+    assert.equal(h.editor.state().options.outline_color, '#101820');
+    assert.equal(h.editor.state().options.outline, 5.5);
+    assert.equal(h.elements['editor-outline'].value, '5.5');
+
+    // Apply to all main subtitles saves current unified style immediately.
+    await h.elements['editor-subtitle-apply-all-btn'].emit('click').done;
+    assert.equal(savedPayloads.length, 1);
+    assert.equal(savedPayloads[0].font, 'Anton');
+    assert.equal(savedPayloads[0].case_mode, 'upper');
+    assert.equal(savedPayloads[0].outline_color, '#101820');
+    assert.equal(savedPayloads[0].outline, 5.5);
+
+    // Default style button resets cleanly back to Anton + capcut outline style.
+    await h.elements['editor-subtitle-default-style-btn'].emit('click').done;
+    assert.equal(h.editor.state().options.font, 'Anton');
+    assert.equal(h.editor.state().options.subtitle_preset, 'capcut');
+    assert.equal(h.editor.state().options.case_mode, 'original');
+    assert.equal(h.editor.state().options.text_color, '#ffffff');
+    assert.equal(h.editor.state().options.outline_color, '#000000');
+    assert.equal(h.editor.state().options.outline, 3);
+
+    // Normalize & audit SRT runs dry-run preview without overwriting on disk.
+    await h.elements['editor-srt-normalize-btn'].emit('click').done;
+    assert.equal(reviewRequests.length, 1);
+    assert.equal(reviewRequests[0].use_ai, false);
+    assert.equal(reviewRequests[0].save, false);
+    assert.equal(h.editor.state().srtDirty, true);
+    assert.match(h.elements['editor-srt-status'].textContent, /1 câu chỉnh.*05:00–05:12/);
+});

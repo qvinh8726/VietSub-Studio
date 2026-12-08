@@ -6,6 +6,31 @@ Mọi thay đổi đáng chú ý của **VietSub Studio** được ghi nhận t�
 
 ## [Unreleased]
 
+## [3.2.0] - 2026-12-08
+
+### Added
+
+- **Bộ tùy chỉnh phụ đề kiểu CapCut & Font mặc định Anton (đầy đủ tiếng Việt NFC/NFD):**
+  - Đóng gói cục bộ font **Anton** (`static/fonts/anton.ttf`, `static/fonts/anton-OFL.txt`, khai báo trong `static/fonts.css` và allowlist `vietsub/api/routes_system.py`, tự động cắt gọn `-49,5%` qua `tools/subset_fonts.py` mà vẫn giữ 100% ký tự & 8 dấu tổ hợp tiếng Việt) làm font mặc định mới cho phụ đề chính (preset `capcut`), đồng thời bảo toàn tương thích ngược với các dự án/manifest cũ.
+  - Bổ sung bộ chuyển đổi kiểu chữ `case_mode` (`Gốc` / `TT` viết hoa toàn bộ / `tt` viết thường toàn bộ / `Tt` viết hoa đầu câu / `Tiêu đề`), chọn **Màu chữ** (`text_color` / alias `primary_color`), **Màu viền** riêng (`outline_color`), thanh kéo độ dày **Viền chữ** (`outline` / alias `outline_width`), **Kiểu viền / nền** (`border_style`: `auto`, `outline`, `box`), nút khôi phục nhanh **Kiểu mặc định** và nút **Áp dụng cho tất cả phụ đề chính**.
+  - Đồng bộ schema/manifest, bộ render ASS/FFmpeg, live preview trực tiếp trên video và giao diện song ngữ `vi`/`en` trong Inspector phụ đề mà không làm tràn khung hay lệch sliding pill.
+- **Chuẩn hóa SRT, lọc thán từ & AI rà soát ngữ cảnh (Dry-run / Preview):**
+  - Thêm module lõi `vietsub/core/srt_review.py`, công cụ CLI `tools/review_srt.py`, API `POST /api/editor/projects/<job_id>/srt/review` (mặc định `save: false` — xem trước an toàn trước khi ghi đè) và 2 thao tác **Chuẩn hóa & rà SRT** / **AI rà xưng hô & thoại** ngay trong menu **Công cụ** của Trình sửa SRT.
+  - Hỗ trợ đồng bộ viết hoa chữ cái đầu mỗi cue, rà sửa đại từ nhân xưng lệch giới tính/ngữ cảnh (`Anh` → `Cô`/`Chị`/`Em`), phát hiện câu quá dày/đứt ý/thán từ thuần túy và chẩn đoán/bổ sung đoạn thoại cuối bị thiếu (như đoạn `05:00–05:12`) bằng cấu hình API dịch sẵn có của ứng dụng.
+- **Local MCP Bridge & công cụ MCP Auto Edit / Crop / SRT:**
+  - Bổ sung `vietsub/services/mcp_bridge.py`, `vietsub/mcp/proxy.py` cùng các tool MCP cho Auto Edit, vùng che Crop và quản lý SRT trực tiếp qua cầu nối loopback cục bộ tích hợp sẵn trong ứng dụng.
+
+### Changed
+
+- **Làm mềm biên dải blur che phụ đề gốc (`vietsub/editor/filters.py`):** Chuyển chế độ che `boxblur` sang mặt nạ alpha cubic-smoothstep 1-frame (`alphamerge=eof_action=repeat:repeatlast=1`) trên các biên trong của vùng che, xóa đường ranh mờ ngang quá gắt trên nền sáng/mặt sàn trong khi vẫn che kín phụ đề gốc ở phần lõi và giữ phụ đề Việt nổi bật rõ nét.
+- **Đồng bộ đặc tả OpenAPI 3.1 (`docs/openapi.json`):** Cập nhật lên 91 đường dẫn (bao gồm `/api/editor/projects/<job_id>/srt/review` và cầu nối MCP) cùng phiên bản `3.2.0`.
+
+### Fixed
+
+- **Giọng TTS tự nhiên & giữ formant khi chỉnh tốc độ/cao độ (`vietsub/editor/audio.py`, `tts.py`, `tts_pipeline.py`, `renderer.py`):** Đảm bảo pitch mặc định ở mức trung tính (`0`) cho thoại thường và không cộng dồn pitch dương khi thay đổi tốc độ (`atempo`) hoặc ghép audio; tự phát hiện và ưu tiên FFmpeg `rubberband` (`formant=preserved:pitchq=quality`) khi chỉnh cao độ khác `0` để tránh giọng méo/Chipmunk, bỏ qua pass pitch dư thừa khi hệ số bằng `1.0`.
+- **Chống cắt cụt đuôi audio TTS & tự động bỏ qua tiếng cười/thán từ thuần túy (`vietsub/editor/alignment.py`, `tts.py`, `tts_pipeline.py`):** Loại bỏ cắt `atrim` cứng giữa câu khi lời đọc dài hơn cửa sổ cue; ưu tiên đọc trọn vẹn câu thoại bằng mượn khoảng lặng trước câu sau kết hợp tăng tốc `atempo` (tối đa `1.85×`) và giãn nhịp giới hạn (`max_shift_ms=350`), không bao giờ cắt cụt câu cuối cùng, và chỉ áp dụng fade-out siêu ngắn (`20ms`) khi thật sự cần tránh chồng âm trực tiếp với câu kế tiếp. Lọc bỏ các dòng chỉ có tiếng cười/thán từ thuần túy (`Haha`, `Hi hi`, `Hú`, `hahaha`, `Hừ`, `Oa`, `[cười]`...) trước khi đọc TTS để giữ âm thanh tự nhiên của bản gốc.
+- **Triệt tiêu triệt để lỗi đè phụ đề 1 frame (`vietsub/editor/subtitles.py`):** Ép chặt bất đẳng thức `prev_end_cs <= next_start_cs` sau bước quy đổi/làm tròn centisecond cho mọi cặp cue kế tiếp (kể cả khi `end <= next_start` ở mức mili-giây hoặc rơi vào cùng khung `10ms`) trên cả 3 chế độ `static`, `karaoke_highlight` và `word_pop`, vẫn bảo toàn các cue song song trùng `start_ms`.
+
 ## [3.1.0] - 2026-12-08
 
 ### Added

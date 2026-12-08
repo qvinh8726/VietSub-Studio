@@ -38,9 +38,20 @@ import unicodedata
 import wave
 
 from vietsub.core import fsio
+from vietsub.core.srt_review import is_interjection_only
 
-from .alignment import AlignmentError, atempo_chain, cue_audio_filter, cue_windows, fit_cue, parse_srt
-from .audio import aac_args
+from .alignment import (
+    DEFAULT_FADE_OUT_MS,
+    DEFAULT_MAX_FIT_SPEED,
+    DEFAULT_MAX_SHIFT_MS,
+    DEFAULT_MIN_CUE_GAP_MS,
+    AlignmentError,
+    cue_audio_filter,
+    cue_windows,
+    parse_srt,
+    plan_cue_schedule,
+)
+from .audio import aac_args, detect_rubberband, speech_effects
 from .capcut_tts import (CapCutClient, ProviderUnavailable, TTSCancelled, TTSError,
                          TTSTimeout, catalog_voices, check_cancel, validate_text)
 
@@ -228,10 +239,13 @@ def _number(value, name: str, low: float, high: float) -> float:
     return 0.0 if number == 0 else number
 
 
-def cache_key(text: str, provider: str, voice, speed=1.0, pitch=0.0) -> str:
+def cache_key(text: str, provider: str, voice, speed=1.0, pitch=0.0, *, preserve_formant: bool = False) -> str:
     """Stable identity; provider-specific fallback never poisons the requested key."""
+    norm_pitch = _number(pitch, "pitch", -12, 12)
     payload = {"version": _CACHE_VERSION, "text": validate_text(text), "provider": provider,
-               "voice": voice, "speed": _number(speed, "speed", .5, 2), "pitch": _number(pitch, "pitch", -12, 12)}
+               "voice": voice, "speed": _number(speed, "speed", .5, 2), "pitch": norm_pitch}
+    if preserve_formant and norm_pitch != 0.0:
+        payload["formant"] = True
     return hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True,
                                      separators=(",", ":")).encode("utf-8")).hexdigest()
 
@@ -291,7 +305,11 @@ class TTSService:
         self.runtime_python, self.cancel, self.progress = runtime_python, cancel, progress
         self.process_timeout = 120.0
         self.track_timeout = 1800.0
-        self.max_fit_speed = 1.35
+        self.max_fit_speed = DEFAULT_MAX_FIT_SPEED
+        self.max_shift_ms = DEFAULT_MAX_SHIFT_MS
+        self.min_cue_gap_ms = DEFAULT_MIN_CUE_GAP_MS
+        self.fade_out_ms = DEFAULT_FADE_OUT_MS
+        self.skip_interjections = True
         self._deadline = None
         self._cue_progress = {}
         self._track_active = False
@@ -388,11 +406,8 @@ class TTSService:
                 raise TTSError("Could not determine provider audio duration") from None
             if not math.isfinite(duration) or duration <= 0 or duration / speed > 600:
                 raise TTSError("Cue audio is empty or exceeds the 10-minute processed duration limit")
-        factor = 2 ** (pitch / 12)
-        effects = f"aresample={SAMPLE_RATE},aformat=sample_fmts=s16:channel_layouts=mono"
-        if pitch:
-            effects += f",asetrate={SAMPLE_RATE}*{factor:.12g},aresample={SAMPLE_RATE}"
-        effects += "," + atempo_chain(speed / factor)
+        use_formant = bool(pitch) and detect_rubberband(self.ffmpeg)
+        effects = speech_effects(speed, pitch, sample_rate=SAMPLE_RATE, mono_s16=True, preserve_formant=use_formant)
         if fit_filter:
             effects += "," + fit_filter
         arguments = ["-protocol_whitelist", "file,pipe", "-f", demuxer, "-i", str(source), "-vn", "-af", effects,
@@ -608,7 +623,9 @@ class TTSService:
             return self._raw_cache(text, voice, provider)
         from vietsub.manifest import _safe_path
         _safe_path(str(self.cache_dir))
-        key = cache_key(text, provider, self._cache_voice(provider, voice), speed, pitch)
+        use_formant = bool(pitch) and detect_rubberband(self.ffmpeg)
+        key = cache_key(text, provider, self._cache_voice(provider, voice), speed, pitch,
+                        preserve_formant=use_formant)
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         cached = self.cache_dir / (key + ".wav")
         metadata = self.cache_dir / (key + ".json")
@@ -787,11 +804,21 @@ class TTSService:
         with path.open("r", encoding="utf-8-sig") as stream:
             contents = stream.read(4 * 1024 * 1024 + 1)
         cues = cue_windows(parse_srt(contents, allow_empty=True))
+        interjection_indices = set()
         for cue in cues:
-            cue["text"] = speech_text(cue["text"])
-        total = sum(bool(cue["text"] and cue["window_ms"]) for cue in cues)
+            raw_text = cue["text"]
+            if self.skip_interjections and is_interjection_only(raw_text):
+                interjection_indices.add(cue["index"])
+                cue["text"] = ""
+            else:
+                cue["text"] = speech_text(raw_text)
+        speakable_positions = [pos for pos, cue in enumerate(cues) if cue["text"] and cue["window_ms"]]
+        total = len(speakable_positions)
         if not total:
             raise AlignmentError("Phụ đề không có câu chứa chữ hoặc số để tạo giọng; đã bỏ qua các câu rỗng/ký tự đặc biệt.")
+        next_speakable_start = {}
+        for idx, pos in enumerate(speakable_positions):
+            next_speakable_start[pos] = cues[speakable_positions[idx + 1]]["start_ms"] if idx + 1 < total else None
         speed, pitch = _number(speed, "speed", .5, 2), _number(pitch, "pitch", -12, 12)
         self._provider(provider)
         output.parent.mkdir(parents=True, exist_ok=True)
@@ -828,19 +855,28 @@ class TTSService:
                 track.setsampwidth(2)
                 track.setframerate(SAMPLE_RATE)
                 written = 0
-                for cue in cues:
+                cursor_ms = 0
+                for pos, cue in enumerate(cues):
                     checkpoint()
-                    start_frame = cue["start_ms"] * SAMPLE_RATE // 1000
-                    if start_frame > written:
-                        write_silence(track, start_frame - written)
-                        written = start_frame
                     base = {"index": cue["index"], "start_ms": cue["start_ms"], "end_ms": cue["end_ms"],
                             "window_ms": cue["window_ms"]}
                     if not cue["window_ms"] or not cue["text"]:
-                        warning = (f"Cue {cue['index']}: no window before next cue; omitted." if not cue["window_ms"]
-                                   else f"Câu SRT {cue['index']}: bỏ qua nội dung rỗng/chỉ có ký tự đặc biệt.")
+                        is_interj = cue["index"] in interjection_indices
+                        warning = (
+                            f"Cue {cue['index']}: no window before next cue; omitted." if not cue["window_ms"]
+                            else f"Câu SRT {cue['index']}: bỏ qua tiếng cười/thán từ thuần túy để giữ âm thanh gốc."
+                            if is_interj
+                            else f"Câu SRT {cue['index']}: bỏ qua nội dung rỗng/chỉ có ký tự đặc biệt."
+                        )
                         warnings.append(warning)
-                        records.append({**base, "provider": None, "voice": None, "skipped": True, "warnings": [warning]})
+                        records.append({
+                            **base,
+                            "provider": None,
+                            "voice": None,
+                            "skipped": True,
+                            "skip_reason": "interjection" if is_interj else "empty_or_no_window",
+                            "warnings": [warning],
+                        })
                         self._emit(stage="tts_skip", provider=provider, message=warning)
                         continue
                     self._cue_update(current=completed + 1, completed=completed, total=total)
@@ -848,36 +884,86 @@ class TTSService:
                     result = self._speech(cue["text"], voice, provider, speed, pitch, bool(allow_fallback))
                     checkpoint()
                     providers.add(result["provider"])
-                    fit = fit_cue(result["duration_ms"], cue["window_ms"], max_speed=self.max_fit_speed)
-                    fitted = Path(directory) / "fitted.wav"
-                    self._canonical(result["path"], fitted, fit_filter=cue_audio_filter(cue["window_ms"], speed=fit["speed"]))
-                    window_frames = cue["window_ms"] * SAMPLE_RATE // 1000
-                    copied = 0
-                    with wave.open(str(fitted), "rb") as segment:
-                        while copied < window_frames:
-                            checkpoint()
-                            data = segment.readframes(min(SAMPLE_RATE, window_frames - copied))
-                            if not data:
-                                break
-                            track.writeframesraw(data)
-                            copied += len(data) // 2
-                    write_silence(track, window_frames - copied)
-                    written += window_frames
+                    next_start = next_speakable_start.get(pos)
+                    fit = plan_cue_schedule(
+                        [cue],
+                        [result["duration_ms"]],
+                        cursor_ms=cursor_ms,
+                        next_batch_start_ms=next_start,
+                        max_speed=self.max_fit_speed,
+                        max_shift_ms=self.max_shift_ms,
+                        min_gap_ms=self.min_cue_gap_ms,
+                        fade_out_ms=self.fade_out_ms,
+                    )[0]
+                    play_start_ms = fit["play_start_ms"]
+                    play_end_ms = fit["play_end_ms"]
+                    play_ms = max(1, play_end_ms - play_start_ms)
+                    start_frame = play_start_ms * SAMPLE_RATE // 1000
+                    if start_frame > written:
+                        write_silence(track, start_frame - written)
+                        written = start_frame
+                    if not fit["skip"]:
+                        fitted = Path(directory) / "fitted.wav"
+                        self._canonical(
+                            result["path"],
+                            fitted,
+                            fit_filter=cue_audio_filter(
+                                play_ms,
+                                speed=fit["speed"],
+                                trim=fit["trimmed"],
+                                fade_out_ms=fit["fade_out_ms"],
+                            ),
+                        )
+                        target_frames = max(1, play_end_ms * SAMPLE_RATE // 1000 - written)
+                        copied = 0
+                        with wave.open(str(fitted), "rb") as segment:
+                            read_limit = target_frames if fit["trimmed"] else max(target_frames, segment.getnframes())
+                            while copied < read_limit:
+                                checkpoint()
+                                data = segment.readframes(min(SAMPLE_RATE, read_limit - copied))
+                                if not data:
+                                    break
+                                track.writeframesraw(data)
+                                copied += len(data) // 2
+                        if copied < target_frames:
+                            write_silence(track, target_frames - copied)
+                            written += target_frames
+                        else:
+                            written += copied
+                        actual_end_ms = math.ceil(written * 1000 / SAMPLE_RATE)
+                        cursor_ms = actual_end_ms + (
+                            self.min_cue_gap_ms if next_start is not None and actual_end_ms + self.min_cue_gap_ms > next_start else 0
+                        )
                     cue_warnings = [*result["warnings"], *fit["warnings"]]
                     warnings.extend(f"Cue {cue['index']}: {warning}" for warning in cue_warnings)
-                    records.append({**base, "provider": result["provider"], "voice": result["voice"],
-                                    "fit_speed": fit["speed"], "trimmed": fit["trimmed"], "skipped": False,
-                                    "duration_ms": fit["duration_ms"], "warnings": cue_warnings})
+                    records.append({
+                        **base,
+                        "provider": result["provider"],
+                        "voice": result["voice"],
+                        "fit_speed": fit["speed"],
+                        "trimmed": fit["trimmed"],
+                        "skipped": fit["skip"],
+                        "duration_ms": fit["duration_ms"],
+                        "play_start_ms": play_start_ms,
+                        "play_end_ms": play_end_ms,
+                        "shifted_ms": fit["shifted_ms"],
+                        "warnings": cue_warnings,
+                    })
                     completed += 1
                     self._cue_update(current=completed, completed=completed, total=total)
                     self._emit(stage="tts_cue_done", provider=result["provider"])
-                duration_frames = max(cue["end_ms"] for cue in cues) * SAMPLE_RATE // 1000
+                duration_frames = max(max(cue["end_ms"] for cue in cues), cursor_ms) * SAMPLE_RATE // 1000
                 write_silence(track, max(0, duration_frames - written))
             checkpoint()
             os.replace(temporary, output)
             published = True
-            return {"path": str(output), "provider": next(iter(providers)) if len(providers) == 1 else "mixed",
-                    "warnings": list(dict.fromkeys(warnings)), "cues": records}
+            return {
+                "path": str(output),
+                "provider": next(iter(providers)) if len(providers) == 1 else "mixed",
+                "warnings": list(dict.fromkeys(warnings)),
+                "cues": records,
+                "skipped_interjections": len(interjection_indices),
+            }
         finally:
             self._deadline = previous_deadline
             self._cue_progress, self._track_active, self._track_fallback = previous_progress, previous_active, previous_fallback

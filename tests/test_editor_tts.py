@@ -124,12 +124,48 @@ class AlignmentTests(unittest.TestCase):
         self.assertTrue(alignment.fit_cue(1000, 0)["skip"])
 
     def test_fit_modest_speed_and_trim_warning(self):
+        # Prioritizes reading the full utterance via speedup up to 1.85x before trimming.
+        no_trim = alignment.fit_cue(1600, 1000)
+        self.assertAlmostEqual(no_trim["speed"], 1.6)
+        self.assertFalse(no_trim["trimmed"])
+        self.assertFalse(no_trim["warnings"])
+        # Borrowing silence gap before the next cue avoids excessive speedup.
+        borrowed = alignment.fit_cue(1600, 1000, available_ms=1400)
+        self.assertAlmostEqual(borrowed["speed"], 1600 / 1400, places=4)
+        self.assertFalse(borrowed["trimmed"])
+        # Trailing cue with no following cue is never hard-truncated mid-sentence,
+        # and uses a natural capped acceleration (1.35x) so it finishes cleanly.
+        trailing = alignment.fit_cue(3000, 1000, has_next=False)
+        self.assertEqual(trailing["speed"], 1.35)
+        self.assertFalse(trailing["trimmed"])
+        # Only unavoidable collision with the next cue falls back to bounded trim + fade-out.
         fit = alignment.fit_cue(3000, 1000)
-        self.assertEqual(fit["speed"], 1.35)
+        self.assertEqual(fit["speed"], 1.85)
         self.assertTrue(fit["trimmed"])
+        self.assertEqual(fit["fade_out_ms"], 20)
         self.assertTrue(fit["warnings"])
         self.assertFalse(alignment.fit_cue(500, 1000)["trimmed"])
         self.assertAlmostEqual(alignment.fit_cue(1100, 1000)["speed"], 1.1)
+
+    def test_cue_audio_filter_only_trims_on_collision_with_micro_fade(self):
+        untrimmed = alignment.cue_audio_filter(800, speed=1.5, start_ms=400, trim=False)
+        self.assertNotIn("atrim=", untrimmed)
+        self.assertIn("atempo=1.5", untrimmed)
+        trimmed = alignment.cue_audio_filter(500, speed=1.85, start_ms=400, trim=True, fade_out_ms=20)
+        self.assertIn("atrim=duration=0.500000", trimmed)
+        self.assertIn("afade=t=out:st=0.480000:d=0.020000", trimmed)
+
+    def test_plan_cue_schedule_borrows_gap_and_ripples_without_truncating(self):
+        cues = alignment.parse_srt(
+            "1\n00:00:00,000 --> 00:00:00,500\nCâu một dài\n\n"
+            "2\n00:00:00,700 --> 00:00:01,200\nCâu hai\n"
+        )
+        windows = alignment.cue_windows(cues)
+        # 900ms speech in 500ms cue + 200ms silence gap fits with zero trim.
+        plans = alignment.plan_cue_schedule(windows, [900, 600])
+        self.assertFalse(plans[0]["trimmed"])
+        self.assertLessEqual(plans[0]["play_end_ms"], plans[1]["play_start_ms"])
+        self.assertFalse(plans[1]["trimmed"])
 
     def test_alignment_graph_uses_adelay_padding_non_normalized_mix(self):
         graph = alignment.build_alignment_filter(alignment.parse_srt(SRT))
@@ -461,20 +497,55 @@ class TTSIntegrationTests(unittest.TestCase):
                 self.service.synthesize("Synthetic fixture", "synthetic", self.root / "out.wav", provider="bad")
 
     def test_srt_full_track_silence_exact_duration_and_trimming_warning(self):
+        # 1000ms speech in SRT (100..500, 700..950): cue 1 fits inside the 600ms slot
+        # before cue 2 via speedup (no hard cut), and final cue 2 reads to completion.
         self.synthetic.duration = 1
         srt = self.root / "input.srt"
         srt.write_text(SRT, encoding="utf-8")
         result = self.service.synthesize_srt(srt, self.root / "track.wav", voice="synthetic", provider="synthetic")
         self.assertEqual(result["provider"], "synthetic")
         self.assertEqual(len(result["cues"]), 2)
-        self.assertTrue(all(cue["trimmed"] for cue in result["cues"]))
-        self.assertTrue(any("trimmed" in warning for warning in result["warnings"]))
+        self.assertFalse(any(cue["trimmed"] for cue in result["cues"]))
+        self.assertTrue(all(cue["fit_speed"] > 1.0 for cue in result["cues"]))
+        self.assertLessEqual(result["cues"][0]["play_end_ms"], result["cues"][1]["play_start_ms"])
         with wave.open(result["path"], "rb") as stream:
-            self.assertEqual(stream.getnframes(), round(.95 * tts.SAMPLE_RATE))
+            self.assertGreaterEqual(stream.getnframes(), round(1.2 * tts.SAMPLE_RATE))
             samples = array("h", stream.readframes(stream.getnframes()))
         self.assertFalse(any(samples[:round(.1 * tts.SAMPLE_RATE)]))
-        self.assertFalse(any(samples[round(.5 * tts.SAMPLE_RATE):round(.7 * tts.SAMPLE_RATE)]))
         self.assertTrue(any(samples[round(.12 * tts.SAMPLE_RATE):round(.4 * tts.SAMPLE_RATE)]))
+        self.assertTrue(any(samples[round(.96 * tts.SAMPLE_RATE):round(1.18 * tts.SAMPLE_RATE)]))
+
+    def test_srt_extreme_collision_trims_with_fade_but_never_truncates_last_cue(self):
+        self.synthetic.duration = 2.0
+        srt = self.root / "tight.srt"
+        srt.write_text(
+            "1\n00:00:00,000 --> 00:00:00,300\nCâu quá dài cần tăng tốc\n\n"
+            "2\n00:00:00,320 --> 00:00:00,700\nCâu cuối cùng\n",
+            encoding="utf-8",
+        )
+        result = self.service.synthesize_srt(srt, self.root / "tight.wav", voice="synthetic", provider="synthetic")
+        self.assertTrue(result["cues"][0]["trimmed"])
+        self.assertFalse(result["cues"][1]["trimmed"])
+        self.assertTrue(any("fade-out" in warning or "trimmed" in warning for warning in result["warnings"]))
+
+    def test_srt_skips_pure_laughter_and_interjections_for_tts(self):
+        self.synthetic.duration = 0.25
+        srt = self.root / "laugh.srt"
+        srt.write_text(
+            "1\n00:00:00,100 --> 00:00:00,600\nHaha!\n\n"
+            "2\n00:00:00,700 --> 00:00:01,200\nHi hi\n\n"
+            "3\n00:00:01,300 --> 00:00:01,800\nHừ...\n\n"
+            "4\n00:00:01,900 --> 00:00:02,500\nHaha, thật vậy sao?\n\n"
+            "5\n00:00:02,600 --> 00:00:03,100\nOa!\n",
+            encoding="utf-8",
+        )
+        result = self.service.synthesize_srt(srt, self.root / "laugh.wav", voice="synthetic", provider="synthetic")
+        skipped_flags = [cue["skipped"] for cue in result["cues"]]
+        self.assertEqual(skipped_flags, [True, True, True, False, True])
+        self.assertEqual(result["cues"][0]["skip_reason"], "interjection")
+        self.assertEqual(result["skipped_interjections"], 4)
+        self.assertEqual(len(self.synthetic.calls), 1)
+        self.assertIn("thật vậy sao", self.synthetic.calls[0][0])
 
     def test_srt_overlap_and_zero_window_skip(self):
         srt = self.root / "input.srt"

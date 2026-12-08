@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "VietSub Studio local API",
-    "version": "3.1.0",
+    "version": "3.2.0",
     "description": "Local control plane of the VietSub Studio desktop app. It listens on loopback only. Every request needs the per-launch token in the X-VietSub-Token header; requests that change state must send a JSON body. Request bodies are described where a route declares their shape; response bodies are not described here."
   },
   "servers": [
@@ -859,6 +859,30 @@
       "post": {
         "operationId": "editor_restore_srt_backup_route_post",
         "summary": "Restore srt backup route",
+        "tags": [
+          "Auto Edit"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/editor/projects/{job_id}/srt/review": {
+      "post": {
+        "operationId": "editor_review_project_srt_route_post",
+        "summary": "Review project srt route",
         "tags": [
           "Auto Edit"
         ],

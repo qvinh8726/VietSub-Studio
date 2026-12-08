@@ -10,7 +10,7 @@ import threading
 
 from . import process
 from .options import normalize
-from .audio import aac_args, track_audio_effects
+from .audio import aac_args, detect_rubberband, effective_tts_pitch_factor, track_audio_effects
 
 _ENCODERS = {}
 _ENCODER_LOCK = threading.Lock()
@@ -188,7 +188,8 @@ def _source_audio_timeline(metadata):
     return ','.join(chain)
 
 
-def _audio_graph(has_audio, bg_index, tts_index, options, duration, source_timeline=None, *, tts_pitch_speed=None):
+def _audio_graph(has_audio, bg_index, tts_index, options, duration, source_timeline=None, *,
+                 tts_pitch_speed=None, preserve_formant=False):
     filters = []
     background = f"{bg_index}:a:0" if bg_index is not None else "0:a:0" if has_audio else None
     voice = f"{tts_index}:a:0" if tts_index is not None else None
@@ -199,9 +200,11 @@ def _audio_graph(has_audio, bg_index, tts_index, options, duration, source_timel
         background = None
     if voice and "tts_change_pitch" in options:
         reference = options.get("speed", 1) if tts_pitch_speed is None else tts_pitch_speed
-        effects = track_audio_effects({**options, "speed": 1}, track="tts", pitch_speed=reference)
-        filters.append(f"[{voice}]{effects}[pitched_voice]")
-        voice = "pitched_voice"
+        if not math.isclose(effective_tts_pitch_factor(options, pitch_speed=reference), 1.0, rel_tol=1e-12):
+            effects = track_audio_effects({**options, "speed": 1}, track="tts", pitch_speed=reference,
+                                          preserve_formant=preserve_formant)
+            filters.append(f"[{voice}]{effects}[pitched_voice]")
+            voice = "pitched_voice"
     if voice and background and not options.get("ducking_enabled", True):
         filters += [f"[{background}]aresample=48000,volume={options['bgm_volume']}[bgm]",
                     f"[{voice}]aresample=48000,apad,atrim=duration={duration}[voice]",
@@ -228,10 +231,12 @@ def _audio_graph(has_audio, bg_index, tts_index, options, duration, source_timel
 
 
 def _audio_file(source, target, options, source_duration, output_duration, *, ffmpeg, cancel,
-                update, timeout, phase, timeline=None, bounded=False, track="background", tts_pitch_speed=None):
+                update, timeout, phase, timeline=None, bounded=False, track="background",
+                tts_pitch_speed=None, preserve_formant=False):
     """Export one track with the same effects and timebase as the render mix."""
     chain = timeline or f"asetpts=PTS-STARTPTS,apad,atrim=duration={source_duration}"
-    effects = track_audio_effects(options, track=track, pitch_speed=tts_pitch_speed)
+    effects = track_audio_effects(options, track=track, pitch_speed=tts_pitch_speed,
+                                  preserve_formant=preserve_formant if track == "tts" else False)
     chain += f",{effects},apad,atrim=duration={output_duration}"
     input_args = ["-t", str(source_duration)] if bounded else []
     process.run([ffmpeg, "-hide_banner", "-y", *input_args, "-i", str(source), "-vn", "-af", chain,
@@ -267,6 +272,7 @@ class _Task:
         self.tts_path = None
         self.tts_cue_timings = {}
         self.final_paths = []
+        self.preserve_formant = detect_rubberband(ffmpeg)
 
     def publish(self, temporary, target):
         """Move a finished file to its final name; ``final_paths`` is what a failed task rolls back."""
@@ -278,7 +284,7 @@ class _Task:
         """The synthesized voice with the render's effects and timebase, written to ``processed``."""
         _audio_file(self.tts_path, processed, self.options, self.source_duration, self.duration, ffmpeg=self.ffmpeg,
                     cancel=self.cancel, update=self.update, timeout=self.timeout, phase="tts_audio", track="tts",
-                    tts_pitch_speed=self.tts_pitch_speed)
+                    tts_pitch_speed=self.tts_pitch_speed, preserve_formant=self.preserve_formant)
 
 
 def _preview_voice(task, preview_seconds):
@@ -292,9 +298,16 @@ def _preview_voice(task, preview_seconds):
     source_srt = Path(task.srt)
     if source_srt.stat().st_size > 4 * 1024 * 1024:
         raise ValueError("SRT vượt giới hạn 4 MiB.")
+    from vietsub.core.srt_review import is_interjection_only
     cues = cue_windows(parse_srt(source_srt.read_text(encoding="utf-8-sig"), allow_empty=True))
-    text = next((clean for cue in cues if cue["window_ms"]
-                 if (clean := speech_text(cue["text"]))), "")[:250].strip()
+    text = next(
+        (clean for cue in cues if cue["window_ms"] and not is_interjection_only(cue["text"])
+         if (clean := speech_text(cue["text"]))),
+        "",
+    )[:250].strip()
+    if not text:
+        text = next((clean for cue in cues if cue["window_ms"]
+                     if (clean := speech_text(cue["text"]))), "")[:250].strip()
     if not text:
         raise ValueError("Phụ đề không có câu chứa chữ hoặc số để nghe thử.")
     service = create_tts_service(task.ffmpeg, task.ffprobe, str(task.tts_cache_dir or task.root / ".vietsub-tts-cache"),
@@ -329,7 +342,8 @@ def _audio_preview(task):
     _audio_file(preview_input, temporary, options, source_seconds, preview_seconds,
                 ffmpeg=task.ffmpeg, cancel=task.cancel, update=task.update, timeout=60,
                 phase="audio_preview", timeline=timeline, bounded=True,
-                track="tts" if preview_source == "tts" else "background")
+                track="tts" if preview_source == "tts" else "background",
+                preserve_formant=task.preserve_formant if preview_source == "tts" else False)
     verified = probe_media(temporary, task.ffprobe)
     if abs(verified["duration"] - preview_seconds) > .02:
         raise RuntimeError("Audio nghe thử không đủ ba giây; hãy thử lại.")
@@ -448,7 +462,9 @@ def _render_graph(task, instrumental):
     transform = [f"scale={metadata['width']}:{metadata['height']}", 'setsar=1', 'setpts=PTS-STARTPTS']
     video_graph = '[0:v:0]' + ','.join(transform) + '[oriented];' + graph['filter_complex'].replace('[0:v:0]', '[oriented]', 1)
     audio_filters, audio_label = _audio_graph(metadata["has_audio"], background_index, tts_index, options, task.source_duration,
-                                              source_timeline=_source_audio_timeline(metadata), tts_pitch_speed=task.tts_pitch_speed)
+                                              source_timeline=_source_audio_timeline(metadata),
+                                              tts_pitch_speed=task.tts_pitch_speed,
+                                              preserve_formant=task.preserve_formant)
     full_graph = video_graph + (";" + ";".join(audio_filters) if audio_filters else "")
     return inputs, graph, full_graph, audio_label
 

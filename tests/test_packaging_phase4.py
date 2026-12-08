@@ -337,8 +337,8 @@ class FontSubsettingTests(unittest.TestCase):
             out_dir = root / "out_fonts"
             report_file = root / "report.json"
             src_dir.mkdir()
-            # Copy the fast UI/subtitle fonts + OFL license to keep the unit test under 1 second.
-            for name in ("be-vietnam-pro-regular.ttf", "jetbrains-mono.ttf", "be-vietnam-pro-OFL.txt"):
+            # Copy the fast UI/subtitle fonts + OFL licenses to keep the unit test under 1 second.
+            for name in ("anton.ttf", "anton-OFL.txt", "be-vietnam-pro-regular.ttf", "jetbrains-mono.ttf", "be-vietnam-pro-OFL.txt"):
                 shutil.copy2(REPO_ROOT / "static" / "fonts" / name, src_dir / name)
 
             summary = subset_fonts.subset_directory(
@@ -350,10 +350,11 @@ class FontSubsettingTests(unittest.TestCase):
             )
             self.assertGreater(summary["saved_bytes"], 0)
             self.assertLess(summary["after_bytes"], summary["before_bytes"])
+            self.assertTrue((out_dir / "anton-OFL.txt").is_file())
             self.assertTrue((out_dir / "be-vietnam-pro-OFL.txt").is_file())
             self.assertTrue(report_file.is_file())
 
-            for font_name in ("be-vietnam-pro-regular.ttf", "jetbrains-mono.ttf"):
+            for font_name in ("anton.ttf", "be-vietnam-pro-regular.ttf", "jetbrains-mono.ttf"):
                 missing = subset_fonts.verify_font_coverage(
                     out_dir / font_name,
                     subset_fonts.VIETNAMESE_LETTERS + subset_fonts.VIETNAMESE_NFD_MARKS,

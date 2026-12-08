@@ -718,6 +718,8 @@ html[data-i18n-pending="true"] body { visibility: hidden; animation: i18n-reveal
 .editor-check input { flex: 0 0 15px; width: 15px; height: 15px; margin: 2px 0 0; accent-color: var(--accent); }
 .editor-inline-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .editor-inline-actions button { min-height: 30px; }
+.editor-subtitle-actions { display: grid; grid-template-columns: minmax(0, auto) minmax(0, 1fr); gap: 6px; }
+.editor-subtitle-actions button { width: 100%; min-width: 0; white-space: normal; line-height: 1.25; }
 
 .editor-crop-tools { display: grid; gap: 7px; margin: 0 0 8px; padding: 9px 10px; border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); background: var(--surface-2); }
 .editor-crop-tools-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }

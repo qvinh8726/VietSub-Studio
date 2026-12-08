@@ -477,6 +477,48 @@ class WaveA2RealDomPlaywrightTests(unittest.TestCase):
                     (bottom_pad, live_metrics["contentH"]),
                 )
 
+                # Verify Anton font serves cleanly, CapCut TT/tt/Tt chips transform live subtitle,
+                # inspector sliding pill stays aligned, and vi/en switch has zero horizontal overflow.
+                anton_status = page.evaluate("async () => (await fetch('/static/fonts/anton.ttf')).status")
+                self.assertEqual(anton_status, 200)
+                page.locator("[data-editor-preset='case_mode'][data-preset-value='upper']").click()
+                upper_sub = page.evaluate("() => document.querySelector('#editor-live-subtitle .editor-live-subtitle-box')?.textContent || ''")
+                self.assertEqual(upper_sub, upper_sub.upper())
+                page.locator("[data-editor-preset='case_mode'][data-preset-value='lower']").click()
+                lower_sub = page.evaluate("() => document.querySelector('#editor-live-subtitle .editor-live-subtitle-box')?.textContent || ''")
+                self.assertEqual(lower_sub, lower_sub.lower())
+                page.locator("[data-editor-preset='case_mode'][data-preset-value='original']").click()
+
+                layout_pill = page.evaluate(
+                    """() => {
+                        const panel = document.getElementById('editor-inspector-subtitle-panel');
+                        const tab = document.getElementById('editor-inspector-subtitle-tab');
+                        const pill = document.getElementById('editor-inspector-pill');
+                        const tr = tab.getBoundingClientRect();
+                        const pr = pill.getBoundingClientRect();
+                        const subBox = document.querySelector('#editor-live-subtitle .editor-live-subtitle-box');
+                        window.VietSubI18n.setLanguage('en');
+                        const enApply = document.getElementById('editor-subtitle-apply-all-btn').textContent.trim();
+                        const enOverflow = panel.scrollWidth > panel.clientWidth + 1;
+                        window.VietSubI18n.setLanguage('vi');
+                        const viApply = document.getElementById('editor-subtitle-apply-all-btn').textContent.trim();
+                        const viOverflow = panel.scrollWidth > panel.clientWidth + 1;
+                        return {
+                            fontFamily: subBox?.style?.fontFamily || '',
+                            pillDeltaLeft: Math.abs(pr.left - tr.left),
+                            pillDeltaWidth: Math.abs(pr.width - tr.width),
+                            enApply, viApply, enOverflow, viOverflow,
+                        };
+                    }"""
+                )
+                self.assertIn("Anton", layout_pill["fontFamily"])
+                self.assertLessEqual(layout_pill["pillDeltaLeft"], 2.5, layout_pill)
+                self.assertLessEqual(layout_pill["pillDeltaWidth"], 2.5, layout_pill)
+                self.assertEqual(layout_pill["enApply"], "Apply to all main subtitles")
+                self.assertEqual(layout_pill["viApply"], "Áp dụng cho tất cả phụ đề chính")
+                self.assertFalse(layout_pill["enOverflow"], layout_pill)
+                self.assertFalse(layout_pill["viOverflow"], layout_pill)
+
                 # =========================================================================
                 # 3. [H-15] Active cue change in #editor-srt-list uses list.scrollTop and
                 #    NEVER scrolls <video id="editor-video"> out of the viewport.

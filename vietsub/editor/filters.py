@@ -18,12 +18,15 @@ import re
 
 __all__ = ["build_video_graph", "pixel_crop"]
 
-_FONTS = ("Be Vietnam Pro", "Noto Sans SC", "JetBrains Mono")
+_FONTS = ("Anton", "Be Vietnam Pro", "Noto Sans SC", "JetBrains Mono")
+_CASE_MODES = ("original", "upper", "lower", "sentence", "title")
+_BORDER_STYLES = ("auto", "outline", "box")
 _DEFAULTS = {
     "mask_mode": "none", "crop_box": None, "blur_strength": 8,
     "padding_px": 8, "solid_color": "#111318", "solid_opacity": 0.75,
-    "subtitle_enabled": True, "subtitle_preset": "social", "font": "Be Vietnam Pro",
-    "font_size": 48, "text_color": "#ffffff", "outline": 2, "shadow": 1,
+    "subtitle_enabled": True, "subtitle_preset": "capcut", "font": "Anton",
+    "font_size": 48, "text_color": "#ffffff", "outline_color": "#000000",
+    "outline": 3, "shadow": 1, "border_style": "auto", "case_mode": "original",
     "back_color": "#000000", "subtitle_position": "bottom",
     "subtitle_animation": "static", "subtitle_highlight_color": "#ffd54a",
     "subtitle_max_words_per_chunk": 4,
@@ -54,9 +57,17 @@ def _validated_options(options):
     if not isinstance(options, Mapping):
         raise ValueError("options must be a mapping")
     opts = {key: options.get(key, default) for key, default in _DEFAULTS.items()}
+    if "primary_color" in options and "text_color" not in options:
+        opts["text_color"] = options["primary_color"]
+    if "outline_width" in options and "outline" not in options:
+        opts["outline"] = options["outline_width"]
+    if "outline_color" not in options and "back_color" in options:
+        opts["outline_color"] = opts["back_color"]
     choices = {
         "mask_mode": ("none", "boxblur", "delogo", "solid_bar"),
-        "subtitle_preset": ("standard", "anime", "social"), "font": _FONTS,
+        "subtitle_preset": ("capcut", "standard", "anime", "social"), "font": _FONTS,
+        "case_mode": _CASE_MODES,
+        "border_style": _BORDER_STYLES,
         "subtitle_position": ("crop", "bottom", "top"),
         "subtitle_animation": ("static", "karaoke_highlight", "word_pop"),
         "banner_position": ("top", "bottom"),
@@ -68,7 +79,7 @@ def _validated_options(options):
             raise ValueError(f"Unsupported {key}")
     if not isinstance(opts["subtitle_enabled"], bool):
         raise ValueError("subtitle_enabled must be a boolean")
-    for key in ("solid_color", "text_color", "back_color", "subtitle_highlight_color"):
+    for key in ("solid_color", "text_color", "outline_color", "back_color", "subtitle_highlight_color"):
         if not isinstance(opts[key], str) or not _COLOR.fullmatch(opts[key]):
             raise ValueError(f"{key} must be a #RRGGBB color")
     for key, minimum, maximum, integer in (
@@ -183,6 +194,42 @@ def _watermark_label(value):
     raise ValueError("watermark_input must be a nonzero video input index, e.g. 1 or '1:v'")
 
 
+def _edge_ramp_expr(coord, size, feather, has_lo, has_hi):
+    if has_lo and has_hi:
+        return f"clip(min({coord}/{feather},({size - 1}-{coord})/{feather}),0,1)"
+    if has_lo:
+        return f"clip({coord}/{feather},0,1)"
+    if has_hi:
+        return f"clip(({size - 1}-{coord})/{feather},0,1)"
+    return None
+
+
+def _feathered_blur_alpha_expr(x, y, w, h, frame_w, frame_h):
+    """Build a 1-frame cubic-smoothstep grayscale alpha expression for interior blur edges.
+
+    Tightens the perceived vertical blur band and dissolves hard horizontal seams on
+    bright scenes/floors while keeping the central subtitle-masking core fully opaque.
+    Edges flush with the video frame stay opaque so border pixels are never exposed.
+    """
+    if w < 8 or h < 8:
+        return None
+    has_left = x > 0
+    has_right = x + w < frame_w
+    has_top = y > 0
+    has_bottom = y + h < frame_h
+    if not (has_left or has_right or has_top or has_bottom):
+        return None
+    fy = max(4, min(round(h * 0.30), 40))
+    fx = max(4, min(round(min(w, h) * 0.22), 32))
+    rx = _edge_ramp_expr("X", w, fx, has_left, has_right)
+    ry = _edge_ramp_expr("Y", h, fy, has_top, has_bottom)
+    factors = ["255"]
+    for ramp in (rx, ry):
+        if ramp is not None:
+            factors.append(f"pow({ramp},2)*(3-2*({ramp}))")
+    return "*".join(factors)
+
+
 def _background_blur(out_width: int, out_height: int, radius: int) -> str:
     """Filter chain that turns the cropped cover source into the blurred canvas.
 
@@ -245,9 +292,20 @@ def build_video_graph(width, height, options, *, ass_path=None, watermark_input=
             graph.append(f"[{current}]split=2[maskbase][maskroi]")
             if opts["mask_mode"] == "boxblur":
                 radius = min(math.ceil(opts["blur_strength"]), min(w, h) // 2)
-                graph.append(f"[maskroi]crop={w}:{h}:{x}:{y},"
-                             f"boxblur=luma_radius={radius}:luma_power=2:"
-                             f"chroma_radius={radius}:chroma_power=2[mask]")
+                alpha_expr = _feathered_blur_alpha_expr(x, y, w, h, width, height) if radius > 0 else None
+                blur_chain = (
+                    f"[maskroi]crop={w}:{h}:{x}:{y},"
+                    f"boxblur=luma_radius={radius}:luma_power=2:"
+                    f"chroma_radius={radius}:chroma_power=2"
+                )
+                if alpha_expr is not None:
+                    graph.extend([
+                        f"{blur_chain}[maskblur]",
+                        f"color=c=black:s={w}x{h}:r=1,trim=end_frame=1,format=gray,geq=lum='{alpha_expr}'[maskalpha]",
+                        "[maskblur][maskalpha]alphamerge=eof_action=repeat:repeatlast=1[mask]",
+                    ])
+                else:
+                    graph.append(f"{blur_chain}[mask]")
             else:
                 red, green, blue = (int(opts["solid_color"][i:i + 2], 16) for i in (1, 3, 5))
                 radius = min(12, w / 2, h / 2)

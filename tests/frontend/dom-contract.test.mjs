@@ -177,11 +177,17 @@ test('Auto Edit and Publish Hub retain expanded phase1 facts and add real explic
     }
     const optionNames = nodes.filter(node => node.attrs['data-editor-option']).map(node => node.attrs['data-editor-option']);
     assert.deepEqual([...optionNames].sort(), ['mask_mode', 'blur_strength', 'padding_px', 'solid_color', 'solid_opacity',
-        'subtitle_enabled', 'subtitle_preset', 'font', 'font_size', 'text_color', 'outline', 'shadow', 'back_color', 'subtitle_position',
+        'subtitle_enabled', 'subtitle_preset', 'font', 'font_size', 'case_mode', 'text_color', 'outline_color', 'outline', 'shadow',
+        'border_style', 'back_color', 'subtitle_position',
         'subtitle_animation', 'subtitle_highlight_color', 'subtitle_max_words_per_chunk',
         'banner_text', 'banner_position', 'watermark_enabled', 'watermark_path', 'watermark_opacity', 'watermark_corner', 'reframe',
         'output_height', 'encoder', 'audio_mode', 'audio_format', 'bgm_volume', 'tts_enabled', 'tts_provider', 'tts_voice', 'tts_speed',
         'tts_pitch', 'tts_fallback', 'speed', 'change_audio_pitch', 'pitch_semitones', 'ducking_enabled'].sort());
+    for (const id of ['editor-subtitle-default-style-btn', 'editor-subtitle-apply-all-btn', 'editor-srt-normalize-btn', 'editor-srt-ai-review-btn']) {
+        assert.equal(byId(id).length, 1, id);
+        assert.ok(Object.hasOwn(byId(id)[0].attrs, 'disabled'), `${id} waits for project readiness`);
+    }
+    assert.equal(byId('editor-outline-range').length, 1);
     for (const node of nodes.filter(node => node.attrs['data-editor-option'])) {
         assert.ok(node.ancestors.some(parent => parent.attrs.id === 'editor-options-form'), node.attrs.id);
         assert.ok(nodes.some(label => label.tag === 'label' && (label.attrs.for === node.attrs.id || node.ancestors.includes(label))), node.attrs.id);
