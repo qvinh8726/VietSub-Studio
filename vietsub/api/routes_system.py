@@ -42,7 +42,7 @@ def index():
 @bp.route('/static/<path:filename>')
 def static_asset(filename):
     if filename not in {
-        "api-token.js", "i18n.js", "locales/vi.js", "locales/en.js", "app.js", "editor.js", "uploader.js", "uploader-THIRD-PARTY.txt", "editor-THIRD-PARTY.txt", "style.css", "motion.css", "sakuga-vfx.js", "workbench.js", "fonts.css", "sakuga-LICENSE.txt",
+        "api-token.js", "i18n.js", "locales/vi.js", "locales/en.js", "app.js", "editor.js", "uploader.js", "uploader-THIRD-PARTY.txt", "editor-THIRD-PARTY.txt", "style.css", "motion.css", "sakuga-vfx.js", "animated-icons.js", "workbench.js", "fonts.css", "sakuga-LICENSE.txt",
         "fonts/be-vietnam-pro-regular.ttf", "fonts/be-vietnam-pro-medium.ttf",
         "fonts/be-vietnam-pro-semibold.ttf", "fonts/be-vietnam-pro-bold.ttf",
         "fonts/noto-sans-sc.ttf", "fonts/jetbrains-mono.ttf",

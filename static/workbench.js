@@ -43,7 +43,11 @@
     let saveChain = Promise.resolve(), saveSequence = 0, saveScheduled = false, pendingLayout = null, fitRaf = 0, resizeObserver = null;
     let sourceMode = 'link', consoleTab = 'log', preview = null, mediaFailed = false;
     let drawerOpen = false, drawerTimer = 0, drawerAnimation = null, restoreFocus = null;
-    let splitDrag = null, motionSaved = true, motionSaving = false, lastResult = '';
+    let splitDrag = null, motionSaved = true, motionSaving = false, vfxIntensitySaved = 'full', vfxIntensitySaving = false, lastResult = '';
+    let railExpanded = false, prevPlayingState = null;
+    const VFX_INTENSITIES = ['full', 'balanced', 'minimal'];
+    const RAIL_STORAGE_KEY = 'vietsub.studio.rail.v1';
+    const validVfxIntensity = value => (typeof value === 'string' && VFX_INTENSITIES.includes(value) ? value : 'full');
     let workspace = 'vietsub', workspaceRevision = 0;
     const workspaceNames = ['vietsub', 'editor', 'uploader'];
     const projects = {editor: null, uploader: null};
@@ -61,6 +65,51 @@
     }
     function localSave() {
         try { localStorage.setItem(STORAGE_KEY, JSON.stringify(layout)); } catch (_) {}
+    }
+    function readRailExpanded() {
+        if (typeof sessionStorage === 'undefined') return false;
+        try { return sessionStorage.getItem(RAIL_STORAGE_KEY) === '1'; } catch (_) { return false; }
+    }
+    function saveRailExpanded(value) {
+        if (typeof sessionStorage === 'undefined') return;
+        try { sessionStorage.setItem(RAIL_STORAGE_KEY, value ? '1' : '0'); } catch (_) {}
+    }
+    function syncRailPill() {
+        const tabs = $('workspace-tabs'), active = $(`workspace-${workspace}-tab`);
+        if (!tabs || !active) return;
+        const top = Number.isFinite(active.offsetTop) ? active.offsetTop : 0;
+        const height = Number.isFinite(active.offsetHeight) && active.offsetHeight > 0 ? active.offsetHeight : 58;
+        tabs.style?.setProperty?.('--rail-pill-y', `${top}px`);
+        tabs.style?.setProperty?.('--rail-pill-h', `${height}px`);
+        if (tabs.dataset) tabs.dataset.pillReady = '1';
+    }
+    function setRailExpanded(expanded, animate = false) {
+        railExpanded = Boolean(expanded);
+        const shell = $('workbench-shell');
+        if (shell?.dataset) shell.dataset.railExpanded = String(railExpanded);
+        const toggle = $('rail-toggle-btn');
+        if (toggle) {
+            toggle.setAttribute('aria-expanded', String(railExpanded));
+            toggle.setAttribute('aria-label', railExpanded ? t('workbench.thu_gon_thanh_dieu_huong') : t('shell.mo_rong_thanh_dieu_huong'));
+            const label = toggle.querySelector?.('.rail-toggle-label');
+            if (label) label.textContent = railExpanded ? t('workbench.thu_gon') : t('workbench.mo_rong');
+            if (animate) {
+                window.VietSubVFX?.smoke?.(toggle);
+                window.VietSubIcons?.trigger?.(toggle);
+            }
+        }
+        saveRailExpanded(railExpanded);
+        applyLayout();
+        syncRailPill();
+    }
+    function setRunningJobs(name, count) {
+        const id = name === 'vietsub' ? 'rail-running-badge' : name === 'uploader' ? 'rail-uploader-badge' : '';
+        if (!id) return;
+        const badge = $(id);
+        if (!badge) return;
+        const total = Math.max(0, Math.round(Number(count) || 0));
+        badge.textContent = String(total);
+        badge.hidden = total <= 0;
     }
     function applyLayout() {
         if (!initialized) return;
@@ -84,6 +133,7 @@
             el.setAttribute('aria-valuenow', String(Math.round(value)));
             el.setAttribute('aria-valuetext', `${Math.round(value)} pixel`);
         }
+        syncRailPill();
         scheduleFit();
     }
     async function flushSavedLayout() {
@@ -135,13 +185,19 @@
     }
     function selectSource(mode, animate = false) {
         sourceMode = mode === 'local' ? 'local' : 'link';
+        const pane = $('source-pane');
+        if (pane?.dataset) pane.dataset.activeTab = sourceMode;
         for (const name of ['link', 'local']) {
             const selected = name === sourceMode, button = $(`source-${name}-tab`), panel = $(`source-${name}-panel`);
             if (!selected && panel.contains(document.activeElement) && workspace === 'vietsub' && !drawerOpen) $(`source-${sourceMode}-tab`).focus();
             button.setAttribute('aria-selected', String(selected)); button.tabIndex = selected ? 0 : -1;
             panel.hidden = !selected; panel.inert = !selected;
         }
-        if (animate) window.VietSubVFX?.smoke($(`source-${sourceMode}-tab`));
+        if (animate) {
+            const tab = $(`source-${sourceMode}-tab`);
+            window.VietSubVFX?.smoke(tab);
+            window.VietSubIcons?.trigger?.(tab);
+        }
     }
     function bindTabs(names, prefix, choose) {
         names.forEach((name, index) => {
@@ -221,9 +277,13 @@
             panel.hidden = !selected; panel.inert = !selected;
             button.setAttribute('aria-selected', String(selected)); button.tabIndex = selected ? 0 : -1;
         }
+        syncRailPill();
         if (moveFocus && !drawerOpen) $(`workspace-${name}-tab`).focus({preventScroll: true});
         scheduleFit();
-        if (changed) document.dispatchEvent(new CustomEvent('vietsub:workspace-change', {detail: {panel: workspacePanel(name).id, previous: previous.id === 'workbench' ? 'vietsub' : previous.id.replace('workspace-', '')}}));
+        if (changed) {
+            window.VietSubIcons?.trigger?.($(`workspace-${name}-tab`));
+            document.dispatchEvent(new CustomEvent('vietsub:workspace-change', {detail: {panel: workspacePanel(name).id, previous: previous.id === 'workbench' ? 'vietsub' : previous.id.replace('workspace-', '')}}));
+        }
         return true;
     }
     function bindWorkspaces() {
@@ -412,6 +472,15 @@
         const fps = preview?.video_metadata?.frame_rate;
         const playBtn = $('play-pause-btn');
         playBtn.disabled = !ready;
+        const isPlaying = ready && !player.paused;
+        if (playBtn.dataset) playBtn.dataset.playing = String(isPlaying);
+        if (prevPlayingState !== null && prevPlayingState !== isPlaying) {
+            playBtn.classList?.remove('is-morphing');
+            playBtn.classList?.add('is-morphing');
+            playBtn.addEventListener?.('animationend', () => playBtn.classList?.remove('is-morphing'), {once: true});
+            window.VietSubIcons?.trigger?.(playBtn);
+        }
+        prevPlayingState = isPlaying;
         const playLabel = playBtn.querySelector?.('.btn-label');
         const playPath = playBtn.querySelector?.('svg path');
         if (playLabel) playLabel.textContent = player.paused ? t('workbench.phat') : t('workbench.tam_dung');
@@ -431,6 +500,7 @@
         if (width && height) details.push(t('workbench.width_height', {width, height}));
         if (positive(fps)) details.push(`${Number(fps.toFixed(2))} fps`);
         $('video-metadata').textContent = details.join(' · ') || 'Video preview';
+        syncRailPill();
         scheduleFit();
     }
     async function togglePlayback() {
@@ -443,7 +513,10 @@
         const player = $('preview-player');
         if ($('frame-forward-btn').disabled) return;
         const next = frameTime(player.currentTime, direction, preview?.video_metadata?.frame_rate, player.duration);
-        if (next !== null) { player.pause(); player.currentTime = next; refreshTransport(); }
+        if (next !== null) {
+            player.pause(); player.currentTime = next; refreshTransport();
+            window.VietSubIcons?.trigger?.($(direction < 0 ? 'frame-back-btn' : 'frame-forward-btn'));
+        }
     }
     function previewChanged(data) {
         if (!initialized) return;
@@ -508,6 +581,15 @@
             $('setting-sakuga-vfx').checked = motionSaved;
             window.VietSubVFX?.setEnabled(motionSaved); motionHelp();
         }
+        if (!vfxIntensitySaving && data.vfx_intensity !== undefined) {
+            vfxIntensitySaved = validVfxIntensity(data.vfx_intensity);
+        }
+        const intensitySelect = $('setting-vfx-intensity');
+        if (intensitySelect) {
+            if (!vfxIntensitySaving) intensitySelect.value = vfxIntensitySaved;
+            intensitySelect.disabled = !motionSaved || vfxIntensitySaving;
+        }
+        window.VietSubVFX?.setIntensity?.(vfxIntensitySaved);
         if (!layoutDirty && validLayout(data.workbench_layout)) {
             layout = {...data.workbench_layout}; applyLayout(); localSave();
         } else if (!layoutDirty && data.workbench_layout == null && hasStoredLayout) saveLayout();
@@ -522,12 +604,43 @@
             motionSaved = next; adapter.notify(next ? t('workbench.da_bat_hieu_ung_chuyen') : t('workbench.da_tat_hieu_ung_chuyen'));
         } catch (error) {
             checkbox.checked = motionSaved; window.VietSubVFX?.setEnabled(motionSaved); adapter.notify(error.message, 'error');
-        } finally { motionSaving = false; checkbox.disabled = false; motionHelp(); }
+        } finally {
+            motionSaving = false; checkbox.disabled = false;
+            const intensitySelect = $('setting-vfx-intensity');
+            if (intensitySelect) intensitySelect.disabled = !motionSaved || vfxIntensitySaving;
+            motionHelp();
+        }
+    }
+    async function saveVfxIntensity() {
+        const select = $('setting-vfx-intensity');
+        if (!select || vfxIntensitySaving) return;
+        const next = validVfxIntensity(select.value);
+        vfxIntensitySaving = true; select.disabled = true;
+        window.VietSubVFX?.setIntensity?.(next);
+        const labels = {
+            full: t('settings.vfx_full_sakuga'),
+            balanced: t('settings.vfx_balanced'),
+            minimal: t('settings.vfx_minimal'),
+        };
+        try {
+            await adapter.request('/api/settings', {method: 'POST', body: JSON.stringify({vfx_intensity: next})});
+            vfxIntensitySaved = next;
+            adapter.notify(t('workbench.da_doi_muc_hieu_ung', {label: labels[next] || next}));
+        } catch (error) {
+            select.value = vfxIntensitySaved;
+            window.VietSubVFX?.setIntensity?.(vfxIntensitySaved);
+            adapter.notify(error.message, 'error');
+        } finally {
+            vfxIntensitySaving = false;
+            select.disabled = !motionSaved;
+        }
     }
     function init(options) {
         if (initialized || !$('workbench-shell')) return;
         adapter = options; initialized = true; layout = readLayout();
         window.VietSubVFX?.init();
+        window.VietSubVFX?.setIntensity?.(vfxIntensitySaved);
+        window.VietSubIcons?.init?.();
         bindTabs(['link', 'local'], 'source', selectSource);
         bindTabs(['log', 'result'], 'console', selectConsole);
         if ($('settings-general-tab')) {
@@ -536,6 +649,7 @@
         }
         bindWorkspaces(); selectWorkspace('vietsub'); bindInspectors();
         selectSource('link'); selectConsole('log');
+        $('rail-toggle-btn')?.addEventListener('click', () => setRailExpanded(!railExpanded, true));
         $('preview-form').addEventListener('submit', event => {
             if (sourceMode === 'local') { event.preventDefault(); event.stopImmediatePropagation(); }
         });
@@ -545,6 +659,7 @@
         $('settings-backdrop').addEventListener('click', () => setDrawer(false));
         document.addEventListener('keydown', drawerKeys);
         $('setting-sakuga-vfx').addEventListener('change', saveMotion);
+        $('setting-vfx-intensity')?.addEventListener('change', saveVfxIntensity);
         $('settings-panel').addEventListener('change', event => {
             if (event.target.matches('select, input[type="checkbox"]')) window.VietSubVFX?.smoke(event.target);
         });
@@ -570,10 +685,12 @@
         if (typeof ResizeObserver !== 'undefined') {
             resizeObserver = new ResizeObserver(scheduleFit); resizeObserver.observe($('preview-viewport'));
         }
-        applyLayout(); refreshTransport(); refreshMetrics(); motionHelp();
+        setRailExpanded(readRailExpanded(), false);
+        refreshTransport(); refreshMetrics(); motionHelp();
     }
     window.VietSubWorkbench = {init, applySettings, previewChanged, downloadChanged, progressChanged,
         resultShown, resultHidden, focusSource, refreshTransport, selectWorkspace, selectInspector, selectSettingsTab, projectReceived, projectStatus,
+        setRunningJobs, setRailExpanded,
         workspaceState: () => ({name: workspace, revision: workspaceRevision}),
         helpers: {validLayout, layoutPixels, fitRect, formatTime, frameTime, cropText, projectVideoUrl}};
 })();

@@ -27,6 +27,7 @@ SETTINGS_BODY = Body({
     "ocr_model_mode": Field("string", nullable=True), "ocr_frames_to_skip": Field("any"),
     "output_dir": Field("string", nullable=True), "crop_coords": Field("object", nullable=True),
     "edge_background": Field("boolean"), "sakuga_vfx_enabled": Field("boolean"),
+    "vfx_intensity": Field("string", choices=("full", "balanced", "minimal")),
     "workbench_layout": Field("object", nullable=True), "cookies_file": Field("string", nullable=True),
     "source_cookies": Field("object"), "check_updates_on_start": Field("boolean"),
     "update_include_prereleases": Field("boolean"), "ui_language": Field("string"),
@@ -46,6 +47,16 @@ CHANNEL_PRESET_BODY = Body({
     "activate": Field("boolean"),
 })
 APPLY_PRESET_BODY = Body({"job_id": Field("string", nullable=True), "activate": Field("boolean")})
+
+
+def apply_vfx_settings(config, data):
+    """Validate and persist Sakuga VFX toggle and intensity settings."""
+    if "sakuga_vfx_enabled" in data:
+        if type(data["sakuga_vfx_enabled"]) is not bool:
+            raise ValueError("Tuỳ chọn hiệu ứng chuyển động phải là true hoặc false.")
+        config["sakuga_vfx_enabled"] = data["sakuga_vfx_enabled"]
+    if "vfx_intensity" in data:
+        config["vfx_intensity"] = host.validate_vfx_intensity(data["vfx_intensity"])
 
 
 def apply_videocr_setting(config, data):
@@ -186,10 +197,7 @@ def apply_settings_update(data):
         update_channel_changed = apply_update_settings(config, data)
         if "ui_language" in data:
             config["ui_language"] = ui_language.validate(data["ui_language"])
-        if "sakuga_vfx_enabled" in data:
-            if type(data["sakuga_vfx_enabled"]) is not bool:
-                raise ValueError("Tuỳ chọn hiệu ứng chuyển động phải là true hoặc false.")
-            config["sakuga_vfx_enabled"] = data["sakuga_vfx_enabled"]
+        apply_vfx_settings(config, data)
         if "workbench_layout" in data:
             config["workbench_layout"] = host.validate_workbench_layout(data["workbench_layout"])
         for key in host.storage_settings_fields(config):

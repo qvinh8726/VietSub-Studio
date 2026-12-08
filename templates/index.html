@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="{{ ui_language }}" data-motion="off" data-i18n-pending="{{ 'true' if ui_language != 'vi' else 'false' }}">
+<html lang="{{ ui_language }}" data-motion="off" data-vfx-intensity="full" data-i18n-pending="{{ 'true' if ui_language != 'vi' else 'false' }}">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -27,7 +27,7 @@
                 <div id="step-done" class="step" data-i18n="shell.5_xong">5 · Xong</div>
             </div>
             <button id="settings-open-btn" class="btn-ghost settings-open" type="button" aria-haspopup="dialog" aria-controls="settings-drawer" aria-expanded="false">
-                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="m9.5 3-.6 2.2-2 .9-2-.6-2.4 4.1 1.6 1.6v2.2l-1.6 1.5 2.4 4.2 2-.6 2 .9.6 2.2h5l.6-2.2 2-.9 2 .6 2.4-4.2-1.6-1.5v-2.2l1.6-1.6-2.4-4.1-2 .6-2-.9L14.5 3z"/><circle cx="12" cy="12" r="3"/></svg>
+                <svg class="icon" data-anim-icon="settings" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="m9.5 3-.6 2.2-2 .9-2-.6-2.4 4.1 1.6 1.6v2.2l-1.6 1.5 2.4 4.2 2-.6 2 .9.6 2.2h5l.6-2.2 2-.9 2 .6 2.4-4.2-1.6-1.5v-2.2l1.6-1.6-2.4-4.1-2 .6-2-.9L14.5 3z"/><circle cx="12" cy="12" r="3"/></svg>
                 <span data-i18n="shell.thiet_lap">Thiết lập</span>
             </button>
         </header>
@@ -43,14 +43,21 @@
 
         <nav class="activity-rail" aria-label="Phân hệ Creator Workbench" data-i18n-attr="aria-label:shell.phan_he_creator_workbench">
             <div id="workspace-tabs" class="activity-tabs" role="tablist" aria-label="Không gian làm việc" aria-orientation="vertical" data-i18n-attr="aria-label:shell.khong_gian_lam_viec">
+                <span id="workspace-rail-pill" class="rail-active-pill" aria-hidden="true"></span>
                 <button id="workspace-vietsub-tab" class="workspace-tab" type="button" role="tab" aria-label="VietSub" aria-selected="true" aria-controls="workbench" tabindex="0" title="VietSub · Nhận diện và dịch phụ đề" data-i18n-attr="title:shell.vietsub_nhan_dien_va_dich">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M6 13h5m2 0h5M6 16h7m2 0h3M8 8h8"/></svg><span>VietSub</span>
+                    <svg class="icon" data-anim-icon="subtitles" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M6 13h5m2 0h5M6 16h7m2 0h3M8 8h8"/></svg><span class="workspace-tab-label">VietSub</span><span id="rail-running-badge" class="rail-job-badge" aria-live="polite" hidden>0</span>
                 </button>
                 <button id="workspace-editor-tab" class="workspace-tab" type="button" role="tab" aria-label="Auto Edit" aria-selected="false" aria-controls="workspace-editor" tabindex="-1" title="Auto Edit · Bàn giao project" data-i18n-attr="title:shell.auto_edit_ban_giao_project">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="m5 4 14 16M5 20 19 4"/><circle cx="5" cy="6" r="3"/><circle cx="5" cy="18" r="3"/></svg><span>Edit</span>
+                    <svg class="icon" data-anim-icon="scissors" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="m5 4 14 16M5 20 19 4"/><circle cx="5" cy="6" r="3"/><circle cx="5" cy="18" r="3"/></svg><span class="workspace-tab-label">Edit</span>
                 </button>
                 <button id="workspace-uploader-tab" class="workspace-tab" type="button" role="tab" aria-label="Đăng đa nền tảng" aria-selected="false" aria-controls="workspace-uploader" tabindex="-1" title="Đăng đa nền tảng · Bàn giao project" data-i18n-attr="title:shell.dang_da_nen_tang_ban;aria-label:shell.dang_da_nen_tang">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M12 16V3m-5 5 5-5 5 5M4 14v5a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5"/></svg><span data-i18n="shell.dang">Đăng</span>
+                    <svg class="icon" data-anim-icon="upload" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M12 16V3m-5 5 5-5 5 5M4 14v5a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5"/></svg><span class="workspace-tab-label" data-i18n="shell.dang">Đăng</span><span id="rail-uploader-badge" class="rail-job-badge" aria-live="polite" hidden>0</span>
+                </button>
+            </div>
+            <div class="activity-rail-footer">
+                <button id="rail-toggle-btn" class="rail-toggle-btn" type="button" aria-expanded="false" aria-label="Mở rộng thanh điều hướng" title="Mở rộng / thu gọn thanh điều hướng" data-i18n-attr="aria-label:shell.mo_rong_thanh_dieu_huong;title:shell.mo_rong_thu_gon_thanh_dieu_huong">
+                    <svg class="icon" data-anim-icon="rail-toggle" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M9 4v16"/><path d="m13.5 9.5 2.5 2.5-2.5 2.5"/></svg>
+                    <span class="rail-toggle-label" data-i18n="shell.thu_gon_thanh">Thu gọn</span>
                 </button>
             </div>
         </nav>
@@ -61,12 +68,13 @@
                     <div class="source-heading">
                         <h2 id="source-title" data-i18n="vietsub.nguon">Nguồn</h2>
                         <div id="source-pane" class="source-tabs" role="tablist" aria-label="Chọn nguồn video" data-i18n-attr="aria-label:vietsub.chon_nguon_video">
+                            <span id="source-tab-pill" class="segmented-pill" aria-hidden="true"></span>
                             <button id="source-link-tab" class="source-tab" type="button" role="tab" data-source-tab="link" aria-selected="true" aria-controls="source-link-panel" tabindex="0" data-i18n="vietsub.dan_link">
-                                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="m10 13 4-4m-6 6-1 1a4.2 4.2 0 0 1-6-6l4-4a4.2 4.2 0 0 1 6 0m2 2 1-1a4.2 4.2 0 0 1 6 6l-4 4a4.2 4.2 0 0 1-6 0" transform="translate(2 2) scale(.85)"/></svg>
+                                <svg class="icon" data-anim-icon="link" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="m10 13 4-4m-6 6-1 1a4.2 4.2 0 0 1-6-6l4-4a4.2 4.2 0 0 1 6 0m2 2 1-1a4.2 4.2 0 0 1 6 6l-4 4a4.2 4.2 0 0 1-6 0" transform="translate(2 2) scale(.85)"/></svg>
                                 Dán link
                             </button>
                             <button id="source-local-tab" class="source-tab" type="button" role="tab" data-source-tab="local" aria-selected="false" aria-controls="source-local-panel" tabindex="-1" data-i18n="vietsub.file_noi_bo">
-                                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M3 7h7l2 2h9v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h6l2 3h8"/></svg>
+                                <svg class="icon" data-anim-icon="folder" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M3 7h7l2 2h9v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h6l2 3h8"/></svg>
                                 File nội bộ
                             </button>
                         </div>
@@ -87,7 +95,7 @@
                             </div>
                             <div id="source-local-panel" class="source-panel local-source" role="tabpanel" aria-labelledby="source-local-tab" hidden>
                                 <div id="local-drop-zone" class="local-source-copy" aria-label="Thả video MP4 hoặc MKV tại đây" aria-describedby="local-batch-help" data-i18n-attr="aria-label:vietsub.tha_video_mp4_hoac_mkv">
-                                    <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="5" y="4" width="22" height="24" rx="3"/><path d="M5 10h22M5 22h22M11 4v6m10-6v6M11 22v6m10-6v6"/><path d="m14 13 5 3-5 3z"/></svg>
+                                    <svg data-anim-icon="film-drop" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="5" y="4" width="22" height="24" rx="3"/><path d="M5 10h22M5 22h22M11 4v6m10-6v6M11 22v6m10-6v6"/><path d="m14 13 5 3-5 3z"/></svg>
                                     <div><strong data-i18n="vietsub.tha_video_tai_day">Thả video tại đây</strong><span data-i18n="vietsub.mot_file_preview_nhieu_file">Một file: preview · Nhiều file: vào hàng đợi</span></div>
                                 </div>
                                 <input id="local-video-input" class="local-file-input" type="file" accept="video/mp4,.mp4" multiple>
@@ -100,6 +108,7 @@
                             </div>
                             <div id="batch-import-status" class="batch-import-status" role="status" aria-live="polite"></div>
                             <ul id="batch-import-errors" class="import-errors" aria-label="Video chưa thêm được" hidden data-i18n-attr="aria-label:vietsub.video_chua_them_duoc"></ul>
+                            <div class="source-meta-group">
                             <div class="field project-field">
                                 <label class="field-label" for="project-name"><span data-i18n="vietsub.ten_bo_file">Tên bộ file</span><small data-i18n="vietsub.trong_ten_video">Trống = tên video</small></label>
                                 <input id="project-name" class="text-input" maxlength="100" autocomplete="off" placeholder="Ví dụ: Review sản phẩm 21-07" data-i18n-attr="placeholder:vietsub.vi_du_review_san_pham">
@@ -119,6 +128,7 @@
                                     <label class="field-label" for="preview-status"><span>Preview</span></label>
                                     <input id="preview-status" class="text-input readonly" readonly aria-live="polite" value="Chưa chuẩn bị" data-i18n-attr="value:vietsub.chua_chuan_bi">
                                 </div>
+                            </div>
                             </div>
                             <details class="source-details">
                                 <summary data-i18n="vietsub.thong_tin_nguon_bo_file">Thông tin nguồn &amp; bộ file</summary>
@@ -142,7 +152,7 @@
 
             <section class="preview-column" aria-labelledby="preview-heading">
                 <div class="preview-head">
-                    <h2 id="preview-heading" data-i18n="vietsub.man_hinh_preview"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></svg>Màn hình preview</h2>
+                    <h2 id="preview-heading" data-i18n="vietsub.man_hinh_preview"><svg class="icon" data-anim-icon="monitor" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></svg>Màn hình preview</h2>
                     <span class="ocr-indicator" data-i18n="vietsub.vung_nhan_dien_ocr"><i aria-hidden="true"></i>Vùng nhận diện OCR</span>
                 </div>
                 <div class="preview-surface">
@@ -164,9 +174,9 @@
                 </div>
                 <div id="transport-bar" class="transport-bar" aria-label="Điều khiển video" data-i18n-attr="aria-label:vietsub.dieu_khien_video">
                     <div class="transport-buttons">
-                        <button id="play-pause-btn" class="icon-button play-button" type="button" aria-label="Phát video" title="Phát / tạm dừng" disabled data-i18n-attr="title:vietsub.phat_tam_dung;aria-label:vietsub.phat_video"><svg class="icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="m8 5 11 7-11 7z"/></svg><span class="btn-label" data-i18n="vietsub.phat">Phát</span></button>
-                        <button id="frame-back-btn" class="icon-button" type="button" aria-label="Lùi một frame" title="Lùi một frame" disabled data-i18n-attr="title:vietsub.lui_mot_frame;aria-label:vietsub.lui_mot_frame"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M6 5v14m12-14-9 7 9 7z"/></svg></button>
-                        <button id="frame-forward-btn" class="icon-button" type="button" aria-label="Tiến một frame" title="Tiến một frame" disabled data-i18n-attr="title:vietsub.tien_mot_frame;aria-label:vietsub.tien_mot_frame"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M18 5v14M6 5l9 7-9 7z"/></svg></button>
+                        <button id="play-pause-btn" class="icon-button play-button" type="button" aria-label="Phát video" title="Phát / tạm dừng" disabled data-playing="false" data-i18n-attr="title:vietsub.phat_tam_dung;aria-label:vietsub.phat_video"><svg class="icon anim-icon-play-morph" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="m8 5 11 7-11 7z"/></svg><span class="btn-label" data-i18n="vietsub.phat">Phát</span></button>
+                        <button id="frame-back-btn" class="icon-button" type="button" aria-label="Lùi một frame" title="Lùi một frame" disabled data-i18n-attr="title:vietsub.lui_mot_frame;aria-label:vietsub.lui_mot_frame"><svg class="icon" data-anim-icon="step-back" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M6 5v14m12-14-9 7 9 7z"/></svg></button>
+                        <button id="frame-forward-btn" class="icon-button" type="button" aria-label="Tiến một frame" title="Tiến một frame" disabled data-i18n-attr="title:vietsub.tien_mot_frame;aria-label:vietsub.tien_mot_frame"><svg class="icon" data-anim-icon="step-forward" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M18 5v14M6 5l9 7-9 7z"/></svg></button>
                     </div>
                     <input id="video-seek" class="video-seek" type="range" min="0" max="100" step="0.001" value="0" aria-label="Vị trí phát video" disabled data-i18n-attr="aria-label:vietsub.vi_tri_phat_video">
                     <output id="video-timecode" class="video-timecode" aria-label="Thời gian video" data-i18n-attr="aria-label:vietsub.thoi_gian_video">00:00:00.000 / 00:00:00.000</output>
@@ -176,7 +186,7 @@
             </section>
             <aside class="vietsub-inspector workspace-inspector" aria-label="Vùng OCR và hàng đợi" data-i18n-attr="aria-label:vietsub.vung_ocr_va_hang_doi">
                 <div id="crop-tools" class="crop-tools" hidden>
-                    <div class="crop-tool-title"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M7 3v14h14M3 7h14v14M7 7l10 10"/></svg><span>Crop OCR</span></div>
+                    <div class="crop-tool-title"><svg class="icon" data-anim-icon="crop" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M7 3v14h14M3 7h14v14M7 7l10 10"/></svg><span>Crop OCR</span></div>
                     <div class="crop-values">
                         <label><span>X (%)</span><input id="crop-x" class="number-input" type="number" min="0" max="100" step="0.1"></label>
                         <label><span>Y (%)</span><input id="crop-y" class="number-input" type="number" min="0" max="100" step="0.1"></label>
@@ -455,7 +465,7 @@
         <section id="console-dock" class="console-dock" aria-label="Nhật ký và thông số xử lý" data-i18n-attr="aria-label:console.nhat_ky_va_thong_so">
             <header class="console-header">
                 <div class="console-tabs" role="tablist" aria-label="Bảng theo dõi" data-i18n-attr="aria-label:console.bang_theo_doi">
-                    <button id="console-log-tab" class="console-tab" type="button" role="tab" data-console-tab="log" aria-selected="true" aria-controls="console-log-panel" tabindex="0" data-i18n="console.nhat_ky"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="m5 7 5 5-5 5m8 0h6"/></svg>Nhật ký</button>
+                    <button id="console-log-tab" class="console-tab" type="button" role="tab" data-console-tab="log" aria-selected="true" aria-controls="console-log-panel" tabindex="0" data-i18n="console.nhat_ky"><svg class="icon" data-anim-icon="terminal" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="m5 7 5 5-5 5m8 0h6"/></svg>Nhật ký</button>
                     <button id="console-result-tab" class="console-tab" type="button" role="tab" data-console-tab="result" aria-selected="false" aria-controls="console-result-panel" tabindex="-1" data-i18n="console.ket_qua">Kết quả</button>
                 </div>
                 <span id="process-caption" class="process-caption" role="status" aria-live="polite" data-i18n="console.san_sang">Sẵn sàng</span>
@@ -465,7 +475,7 @@
                     <span class="metric"><span class="metric-label">Bitrate</span><strong id="metric-bitrate">—</strong></span>
                 </div>
                 <div id="edge-pill" class="status-pill" title="Trình duyệt tự động hoá của app (profile riêng)" data-i18n-attr="title:console.trinh_duyet_tu_dong_hoa"><i aria-hidden="true"></i><span id="edge-pill-text" data-i18n="console.dang_kiem_tra_trinh_duyet">Đang kiểm tra trình duyệt</span></div>
-                <button id="console-toggle-btn" class="icon-button console-toggle" type="button" aria-label="Thu gọn bảng nhật ký" aria-controls="console-body" aria-expanded="true" title="Thu gọn / mở rộng nhật ký" data-i18n-attr="title:console.thu_gon_mo_rong_nhat;aria-label:console.thu_gon_bang_nhat_ky"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg><span class="btn-label" data-i18n="console.thu_gon">Thu gọn</span></button>
+                <button id="console-toggle-btn" class="icon-button console-toggle" type="button" aria-label="Thu gọn bảng nhật ký" aria-controls="console-body" aria-expanded="true" title="Thu gọn / mở rộng nhật ký" data-i18n-attr="title:console.thu_gon_mo_rong_nhat;aria-label:console.thu_gon_bang_nhat_ky"><svg class="icon" data-anim-icon="chevron-down" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg><span class="btn-label" data-i18n="console.thu_gon">Thu gọn</span></button>
             </header>
             <div id="console-body" class="console-body">
                 <div id="preview-download" class="download-progress" hidden>
@@ -479,7 +489,7 @@
                     <div id="job-download-notice" class="download-notice" role="alert" hidden></div>
                 </div>
                 <div id="console-log-panel" class="console-log-panel" role="tabpanel" aria-labelledby="console-log-tab">
-                    <div id="console-box" class="console" role="log" aria-live="polite" aria-relevant="additions"><div class="log-line" data-i18n="console.chua_co_job_dang_chay">[*] Chưa có job đang chạy.</div></div>
+                    <div id="console-box" class="console" role="log" aria-live="polite" aria-relevant="additions"><div class="log-line info" data-log-level="info" data-log-tag="INFO" data-i18n="console.chua_co_job_dang_chay">[*] Chưa có job đang chạy.</div></div>
                 </div>
                 <div id="console-result-panel" class="console-result-panel" role="tabpanel" aria-labelledby="console-result-tab" hidden>
                     <div id="result-box" class="result-box" hidden>
@@ -504,7 +514,7 @@
 
     <button id="settings-backdrop" class="settings-backdrop" type="button" aria-label="Đóng thiết lập" tabindex="-1" hidden data-i18n-attr="aria-label:shell.dong_thiet_lap"></button>
     <section id="settings-drawer" class="settings-drawer" role="dialog" aria-modal="true" aria-labelledby="settings-title" hidden>
-        <header class="settings-header"><div><h2 id="settings-title" data-i18n="settings.thiet_lap">Thiết lập</h2><span data-i18n="settings.tu_luu_thay_doi">Tự lưu thay đổi</span></div><button id="settings-close-btn" class="icon-button" type="button" aria-label="Đóng thiết lập" title="Đóng (Esc)" data-i18n-attr="title:settings.dong_esc;aria-label:settings.dong_thiet_lap"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></header>
+        <header class="settings-header"><div><h2 id="settings-title" data-i18n="settings.thiet_lap">Thiết lập</h2><span data-i18n="settings.tu_luu_thay_doi">Tự lưu thay đổi</span></div><button id="settings-close-btn" class="icon-button" type="button" aria-label="Đóng thiết lập" title="Đóng (Esc)" data-i18n-attr="title:settings.dong_esc;aria-label:settings.dong_thiet_lap"><svg class="icon" data-anim-icon="close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></header>
         <div id="settings-tabs" class="settings-tabs" role="tablist" aria-label="Nhóm thiết lập" aria-orientation="horizontal" data-i18n-attr="aria-label:settings.nhom_thiet_lap">
             <button id="settings-general-tab" class="settings-tab" type="button" role="tab" aria-selected="true" aria-controls="settings-general-panel" tabindex="0" data-i18n="settings.chung_he_thong">Chung &amp; Hệ thống</button>
             <button id="settings-translation-tab" class="settings-tab" type="button" role="tab" aria-selected="false" aria-controls="settings-translation-panel" tabindex="-1" data-i18n="settings.dich_thuat_tu_dien">Dịch thuật &amp; Từ điển</button>
@@ -536,6 +546,15 @@
                             <input id="setting-sakuga-vfx" role="switch" type="checkbox" aria-describedby="motion-help" checked>
                             <span><strong data-i18n="settings.hieu_ung_chuyen_dong_sakuga">Hiệu ứng chuyển động (Sakuga VFX)</strong><small id="motion-help" data-i18n="settings.phan_hoi_nhe_khi_thao">Phản hồi nhẹ khi thao tác. Tự giảm hiệu ứng theo thiết lập chuyển động của hệ điều hành.</small></span>
                         </label>
+                        <div class="vfx-intensity-box">
+                            <label for="setting-vfx-intensity" data-i18n="settings.muc_do_hieu_ung_vfx">Mức độ hiệu ứng (VFX Intensity)</label>
+                            <select id="setting-vfx-intensity" class="select-input" aria-describedby="vfx-intensity-help">
+                                <option value="full" data-i18n="settings.vfx_full_sakuga">Full Sakuga (Mặc định)</option>
+                                <option value="balanced" data-i18n="settings.vfx_balanced">Balanced (Cân bằng)</option>
+                                <option value="minimal" data-i18n="settings.vfx_minimal">Minimal (Tối giản)</option>
+                            </select>
+                            <small id="vfx-intensity-help" data-i18n="settings.vfx_intensity_mo_ta">Full Sakuga: đầy đủ impact frames, speedlines, tia sét và particle bursts. Balanced: hiệu ứng gọn mượt. Minimal: chỉ giữ spring bấm nút và chuyển cảnh nhẹ.</small>
+                        </div>
                     </div>
                     <div class="setting-field">
                         <label class="toggle-setting" for="setting-auto-delete-source-video">
@@ -985,6 +1004,7 @@
     <script src="/static/locales/vi.js" defer></script>
     <script src="/static/locales/en.js" defer></script>
     <script src="/static/sakuga-vfx.js" defer></script>
+    <script src="/static/animated-icons.js" defer></script>
     <script src="/static/workbench.js" defer></script>
     <script src="/static/editor.js" defer></script>
     <script src="/static/uploader.js" defer></script>

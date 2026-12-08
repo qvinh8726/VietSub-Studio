@@ -559,3 +559,74 @@ test('clearing the active job also clears its CSS beam without scheduling a new 
     assert.equal(h.elements['step-download'].dataset.vfxStep, undefined);
     assert.equal(h.frames.size, 0);
 });
+
+test('VFX intensity tiers persist on root dataset, scale particle bursts, and suppress canvas in minimal mode', () => {
+    const h = harness(); h.start();
+    assert.equal(h.api.getIntensity(), 'full');
+    assert.equal(h.document.documentElement.dataset.vfxIntensity, 'full');
+
+    h.api.setIntensity('balanced');
+    assert.equal(h.api.getIntensity(), 'balanced');
+    assert.equal(h.document.documentElement.dataset.vfxIntensity, 'balanced');
+    h.api.impact(h.elements['prepare-btn']);
+    assert.ok(h.api.pending > 0);
+    h.drain(); assert.equal(h.api.pending, 0);
+
+    h.api.setIntensity('minimal');
+    assert.equal(h.api.getIntensity(), 'minimal');
+    assert.equal(h.document.documentElement.dataset.vfxIntensity, 'minimal');
+    h.api.impactFrame(200, 120);
+    h.api.bolt(100, 100, 260, 180);
+    h.api.speedLines(100, 100, 260, 180);
+    assert.equal(h.api.pending, 0, 'minimal tier skips heavy canvas overlays');
+
+    h.api.setIntensity('unknown-tier');
+    assert.equal(h.api.getIntensity(), 'full', 'invalid intensity falls back to full');
+});
+
+test('full ported Sakuga, Aura Clash, and Rubber Hose gallery primitives execute cleanly and settle to zero CPU', () => {
+    const h = harness(); h.start();
+    h.api.setIntensity('full');
+    const pt = {x: 320, y: 200};
+    h.api.impactFrame(pt.x, pt.y, {r: 80});
+    h.api.bolt(180, 140, 360, 220, {jagged: 0.25});
+    h.api.shockwave(pt.x, pt.y, {r: 50});
+    h.api.speedLines(120, 120, 340, 220, {n: 6});
+    h.api.splash(pt.x, pt.y, {n: 5});
+    h.api.donut(pt.x, pt.y, 18);
+    h.api.shards(pt.x, pt.y, 5);
+    h.api.hexShatter(pt.x, pt.y, {cols: 3, rows: 2});
+    h.api.auraCharge(pt.x, pt.y, {r: 48});
+    h.api.kira(pt.x, pt.y, {r: 12});
+    h.api.ticks(pt.x, pt.y, {n: 6});
+    h.api.wob(pt.x, pt.y, {r: 22});
+    h.api.sfx('don', pt.x, pt.y);
+    assert.ok(h.api.pending > 0);
+    assert.equal(h.frames.size, 1);
+    h.drain();
+    assert.equal(h.api.pending, 0);
+    assert.equal(h.frames.size, 0);
+    assert.equal(h.canvases[0].hidden, true);
+    const spring = new h.api.Spring(0, 360, 18);
+    spring.to = 1;
+    for (let i = 0; i < 60; i++) spring.step(1 / 60);
+    assert.ok(Math.abs(spring.x - 1) < 0.05);
+});
+
+test('contextual studio events (preview-ready, drop, queue-added) trigger Sakuga VFX and auto-stop', () => {
+    const h = harness(); h.start();
+    const viewport = h.element('preview-viewport', {tag: 'div'});
+    const drop = h.element('local-drop-zone', {tag: 'div'});
+    const count = h.element('queue-count', {tag: 'span'});
+    h.document.emit('vietsub:preview-ready', {detail: {target: viewport.id}});
+    assert.ok(h.api.pending > 0);
+    h.drain(); assert.equal(h.api.pending, 0);
+    h.document.emit('vietsub:drop', {detail: {target: drop.id}});
+    assert.ok(h.api.pending > 0);
+    h.drain(); assert.equal(h.api.pending, 0);
+    h.document.emit('vietsub:queue-added', {detail: {target: count.id}});
+    assert.ok(h.api.pending > 0);
+    h.drain(); assert.equal(h.api.pending, 0);
+    assert.equal(h.frames.size, 0);
+});
+

@@ -52,7 +52,7 @@ def run(exe, report_path):
             assets=(
                 'static/app.js','static/editor.js','static/uploader.js',
                 'static/uploader-THIRD-PARTY.txt','static/editor-THIRD-PARTY.txt',
-                'static/style.css','static/motion.css','static/sakuga-vfx.js',
+                'static/style.css','static/motion.css','static/sakuga-vfx.js','static/animated-icons.js',
                 'static/workbench.js','static/fonts.css','static/sakuga-LICENSE.txt',
                 'static/fonts/be-vietnam-pro-regular.ttf','static/fonts/be-vietnam-pro-medium.ttf',
                 'static/fonts/be-vietnam-pro-semibold.ttf','static/fonts/be-vietnam-pro-bold.ttf',

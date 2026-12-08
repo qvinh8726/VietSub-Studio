@@ -697,3 +697,69 @@ test('clicking a splitter without dragging never persists, and rapid layout upda
     approx(JSON.parse(burst.calls[1][1].body).workbench_layout.sidebar_ratio, 236.8 / 1280);
 });
 
+test('vfx_intensity setting persists via /api/settings, disables when motion is off, and rolls back on failure', async () => {
+    let failNext = false;
+    const intensities = [];
+    const h = harness({request: async () => { if (failNext) throw Error('save denied'); return {ok: true}; }});
+    h.window.VietSubVFX.setIntensity = level => intensities.push(level);
+    h.init();
+    const select = h.elements['setting-vfx-intensity'];
+    h.wb.applySettings({sakuga_vfx_enabled: true, vfx_intensity: 'balanced'});
+    assert.equal(select.value, 'balanced');
+    assert.equal(select.disabled, false);
+    assert.equal(intensities.at(-1), 'balanced');
+
+    select.value = 'minimal';
+    await select.emit('change').done;
+    assert.deepEqual(JSON.parse(h.calls[0][1].body), {vfx_intensity: 'minimal'});
+    assert.equal(intensities.at(-1), 'minimal');
+    assert.equal(select.disabled, false);
+
+    failNext = true;
+    select.value = 'full';
+    await select.emit('change').done;
+    assert.equal(select.value, 'minimal', 'rejected intensity change must roll back');
+    assert.equal(intensities.at(-1), 'minimal');
+    assert.match(h.notices.at(-1)[0], /save denied/);
+
+    h.wb.applySettings({sakuga_vfx_enabled: false, vfx_intensity: 'minimal'});
+    assert.equal(select.disabled, true, 'intensity selector disables while motion switch is off');
+});
+
+test('navigation rail toggle, sliding pill variables, source segmented pill, and running job badges stay synchronized', () => {
+    const h = harness();
+    h.elements['workspace-vietsub-tab'].offsetTop = 0;
+    h.elements['workspace-vietsub-tab'].offsetHeight = 58;
+    h.elements['workspace-editor-tab'].offsetTop = 66;
+    h.elements['workspace-editor-tab'].offsetHeight = 58;
+    h.init();
+    assert.equal(h.elements['workbench-shell'].dataset.railExpanded, 'false');
+    assert.equal(h.elements['workspace-tabs'].dataset.pillReady, '1');
+    assert.equal(h.elements['workspace-tabs'].style['--rail-pill-y'], '0px');
+    assert.equal(h.elements['source-pane'].dataset.activeTab, 'link');
+
+    h.elements['workspace-editor-tab'].emit('click');
+    assert.equal(h.elements['workspace-tabs'].style['--rail-pill-y'], '66px');
+
+    h.elements['rail-toggle-btn'].emit('click');
+    assert.equal(h.elements['workbench-shell'].dataset.railExpanded, 'true');
+    assert.equal(h.elements['rail-toggle-btn'].getAttribute('aria-expanded'), 'true');
+    h.elements['rail-toggle-btn'].emit('click');
+    assert.equal(h.elements['workbench-shell'].dataset.railExpanded, 'false');
+
+    h.elements['source-local-tab'].emit('click');
+    assert.equal(h.elements['source-pane'].dataset.activeTab, 'local');
+
+    h.wb.setRunningJobs('vietsub', 2);
+    assert.equal(h.elements['rail-running-badge'].hidden, false);
+    assert.equal(h.elements['rail-running-badge'].textContent, '2');
+    h.wb.setRunningJobs('vietsub', 0);
+    assert.equal(h.elements['rail-running-badge'].hidden, true);
+    h.wb.setRunningJobs('uploader', 3);
+    assert.equal(h.elements['rail-uploader-badge'].hidden, false);
+    assert.equal(h.elements['rail-uploader-badge'].textContent, '3');
+    h.wb.setRunningJobs('uploader', 0);
+    assert.equal(h.elements['rail-uploader-badge'].hidden, true);
+});
+
+

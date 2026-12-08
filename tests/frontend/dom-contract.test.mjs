@@ -85,7 +85,7 @@ test('workbench loads local deferred scripts in dependency order without inline 
     const scripts = nodes.filter(node => node.tag === 'script');
     assert.deepEqual(scripts.map(node => node.attrs.src), [
         '/static/api-token.js', '/static/i18n.js', '/static/locales/vi.js', '/static/locales/en.js',
-        '/static/sakuga-vfx.js', '/static/workbench.js', '/static/editor.js', '/static/uploader.js', '/static/app.js',
+        '/static/sakuga-vfx.js', '/static/animated-icons.js', '/static/workbench.js', '/static/editor.js', '/static/uploader.js', '/static/app.js',
     ]);
     for (const script of scripts) assert.ok(Object.hasOwn(script.attrs, 'defer'), script.attrs.src);
     for (const [, body] of html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)) assert.equal(body.trim(), '');
@@ -203,8 +203,12 @@ test('Auto Edit and Publish Hub retain expanded phase1 facts and add real explic
     assert.match(html, /Chạy headless, không có cửa sổ/);
 });
 
-test('48px activity rail is a grid track inside the fixed-height shell with shared console track', () => {
-    assert.match(css, /--activity-rail-width:\s*48px/);
+test('92px compact / 200px expandable activity rail is a grid track inside the fixed-height shell with shared console track', () => {
+    const railMatch = css.match(/--activity-rail-width:\s*(\d+)px/);
+    assert.ok(railMatch, 'missing --activity-rail-width token');
+    const compactWidth = Number(railMatch[1]);
+    assert.ok(compactWidth >= 84 && compactWidth <= 96, `compact rail width ${compactWidth}px must stay in 84–96px`);
+    assert.match(css, /\.shell\[data-rail-expanded="true"\]\s*\{[^}]*--activity-rail-width:\s*200px/);
     const rule = selector => css.split(`${selector} {`)[1]?.split('}')[0] || '';
     assert.match(rule('.shell'), /grid-template-columns:\s*var\(--activity-rail-width\) minmax\(0, 1fr\)/);
     assert.match(rule('.shell'), /height:\s*100vh/);
@@ -212,4 +216,7 @@ test('48px activity rail is a grid track inside the fixed-height shell with shar
     assert.doesNotMatch(rule('.activity-rail'), /position:\s*(fixed|absolute)/);
     for (const selector of ['.workbench', '.staging-workspace', '.console-dock']) assert.match(rule(selector), /grid-column:\s*2/, selector);
     for (const color of ['#111214', '#16181c', '#1d2026', '#262a32', '#4c8bf5']) assert.ok(css.includes(color));
+    for (const id of ['workspace-rail-pill', 'rail-toggle-btn', 'rail-running-badge', 'source-tab-pill', 'setting-vfx-intensity']) {
+        assert.equal(byId(id).length, 1, id);
+    }
 });

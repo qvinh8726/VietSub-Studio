@@ -1777,6 +1777,14 @@
                   "sakuga_vfx_enabled": {
                     "type": "boolean"
                   },
+                  "vfx_intensity": {
+                    "type": "string",
+                    "enum": [
+                      "full",
+                      "balanced",
+                      "minimal"
+                    ]
+                  },
                   "workbench_layout": {
                     "type": [
                       "object",

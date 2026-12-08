@@ -1,50 +1,359 @@
-/* Finite, preference-gated interaction motion. Load after style.css.
- * Canvas/spring/WAAPI ownership stays in sakuga-vfx.js; no ambient animation.
+/* VietSub Studio Motion, Aura Clash, Rubber Hose, Echo UI & PulsoIcon Stylesheet.
+ * Load after style.css. Canvas/spring/WAAPI ownership stays in sakuga-vfx.js.
+ * Zero idle animation; only active running task progress bars loop.
  */
 :root {
-    --motion-press: 110ms;
-    --motion-control: 150ms;
-    --motion-panel: 200ms;
+    --motion-press: 105ms;
+    --motion-control: 165ms;
+    --motion-panel: 220ms;
     --motion-ease: cubic-bezier(.2, .8, .2, 1);
+    --motion-spring: cubic-bezier(.22, 1.36, .36, 1);
+    --motion-rubber: cubic-bezier(.34, 1.56, .64, 1);
     --motion-accent: var(--accent, #4c8bf5);
     --motion-gold: var(--sun, #e0a83a);
     --motion-mint: var(--mint, #34c785);
     --motion-coral: var(--coral, #e55b5b);
 }
 
+:root[data-vfx-intensity="balanced"] {
+    --motion-spring: cubic-bezier(.2, 1.16, .32, 1);
+    --motion-rubber: cubic-bezier(.26, 1.24, .44, 1);
+}
+
+:root[data-vfx-intensity="minimal"] {
+    --motion-spring: cubic-bezier(.2, .8, .2, 1);
+    --motion-rubber: cubic-bezier(.2, .8, .2, 1);
+}
+
 /* Override the original infinite decorative beam, including before JS boots. */
 .step.active::before { animation: none; opacity: 0; }
 
-:root[data-motion="on"] :is(.btn-primary, .btn-secondary, .btn-ghost, .btn-danger, .icon-button, .workspace-tab, .source-tab, .console-tab, .settings-tab, [role="tab"], [data-pitch-preset]) {
+/* ============================================================================
+   1. ECHO UI TACTILE TRANSITIONS & SLIDING SPRING PILLS
+   ============================================================================ */
+:root[data-motion="on"] :is(.btn-primary, .btn-secondary, .btn-ghost, .btn-danger, .icon-button, .workspace-tab, .source-tab, .console-tab, .settings-tab, .rail-toggle-btn, [role="tab"], [data-pitch-preset], [data-editor-preset]) {
     transition: color var(--motion-control) var(--motion-ease),
         background-color var(--motion-control) var(--motion-ease),
         border-color var(--motion-control) var(--motion-ease),
         box-shadow var(--motion-control) var(--motion-ease);
 }
 
-:root[data-motion="on"] :is(button, [role="tab"], summary) > .icon {
-    transition: transform var(--motion-control) var(--motion-ease), opacity var(--motion-control) var(--motion-ease);
+/* Sliding spring pill on Activity Rail + Aura glow */
+:root[data-motion="on"] .rail-active-pill {
+    transition: transform 320ms var(--motion-spring),
+        height 260ms var(--motion-ease),
+        opacity 180ms var(--motion-ease),
+        box-shadow 260ms var(--motion-ease);
+    will-change: transform;
+}
+
+/* Expand/collapse rail & collapsible Console Dock smoothly when not dragging */
+:root[data-motion="on"]:not(.is-resizing) .shell {
+    transition: grid-template-columns 220ms var(--motion-ease),
+        grid-template-rows 220ms var(--motion-ease);
+}
+
+/* Sliding spring pill on segmented Source Tabs (Dán link / File nội bộ) */
+:root[data-motion="on"] .segmented-pill {
+    transition: transform 280ms var(--motion-rubber),
+        box-shadow 220ms var(--motion-ease);
+    will-change: transform;
+}
+
+:root[data-motion="on"] .console-body {
+    animation: echo-fade-slide 180ms var(--motion-ease) 1;
+}
+
+:root[data-motion="on"] .log-line {
+    animation: echo-log-in 170ms var(--motion-ease) 1;
+}
+
+/* Native <dialog> & toast spring pop */
+:root[data-motion="on"] .cleanup-dialog[open] {
+    animation: rubber-pop-in 240ms var(--motion-spring) 1;
+}
+
+:root[data-motion="on"] .toast.show {
+    transition: opacity 180ms var(--motion-ease), transform 260ms var(--motion-spring);
+}
+
+:root[data-motion="on"] .rail-job-badge:not([hidden]) {
+    animation: rubber-badge-pop 320ms var(--motion-rubber) 1;
+}
+
+/* ============================================================================
+   2. AURA CLASH REACTIVE BORDERS, MOUSE-TRACKING GLOW & SHEEN SWEEP
+   ============================================================================ */
+:root[data-motion="on"]:not([data-vfx-intensity="minimal"]) :is(.btn-primary, .source-load-btn)::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(112deg, transparent 18%, rgba(255, 255, 255, 0.36) 48%, transparent 72%);
+    transform: translateX(-135%);
+    pointer-events: none;
 }
 
 @media (hover: hover) and (pointer: fine) {
-    :root[data-motion="on"] :is(.btn-primary, .btn-secondary, .btn-ghost, .icon-button, .workspace-tab):not(:disabled):not([aria-disabled="true"]):hover > .icon {
-        transform: translateY(-1px);
+    :root[data-motion="on"]:not([data-vfx-intensity="minimal"]) :is(.btn-primary, .source-load-btn):not(:disabled):hover::after {
+        animation: aura-sheen-sweep 480ms var(--motion-ease) 1 forwards;
     }
-    :root[data-motion="on"] [data-pitch-preset]:not(:disabled):hover {
+
+    :root[data-motion="on"]:not([data-vfx-intensity="minimal"]) [data-aura-hot="1"] {
+        background-image: radial-gradient(
+            180px circle at var(--aura-mx, 50%) var(--aura-my, 50%),
+            rgba(76, 139, 245, 0.14),
+            transparent 72%
+        );
+    }
+
+    :root[data-motion="on"]:not([data-vfx-intensity="minimal"]) .btn-primary[data-aura-hot="1"]:not(:disabled) {
+        background-image: radial-gradient(
+            140px circle at var(--aura-mx, 50%) var(--aura-my, 50%),
+            rgba(255, 255, 255, 0.24),
+            transparent 68%
+        );
+    }
+
+    :root[data-motion="on"] :is(.queue-item, .handoff-card, .editor-option-section, .uploader-job, .uploader-profile-card):hover {
+        border-color: var(--accent-border);
+        box-shadow: 0 0 0 1px rgba(76, 139, 245, 0.12), 0 6px 18px -10px rgba(76, 139, 245, 0.38);
+    }
+
+    :root[data-motion="on"] [data-pitch-preset]:not(:disabled):hover,
+    :root[data-motion="on"] [data-editor-preset]:not(:disabled):hover {
         border-color: var(--motion-accent);
     }
 }
 
+/* ============================================================================
+   3. PULSOICON / LUCIDE ANIMATED KINEMATIC SVG MICRO-ANIMATIONS
+   ============================================================================ */
+.anim-icon *,
+.anim-icon-play-morph * {
+    transform-box: view-box;
+    transform-origin: 12px 12px;
+}
+
+.anim-icon-film-drop * {
+    transform-origin: 16px 16px;
+}
+
+.anim-icon-status-queued *,
+.anim-icon-status-running *,
+.anim-icon-status-success *,
+.anim-icon-status-error *,
+.anim-icon-status-cancelled * {
+    transform-origin: 8px 8px;
+}
+
+.anim-icon-scissors .ic-blade-top,
+.anim-icon-scissors .ic-blade-bot {
+    transform-origin: 12px 12px;
+}
+
+.anim-icon-trash .ic-lid {
+    transform-origin: 18px 7px;
+}
+
+.anim-icon-film-render .ic-clapper {
+    transform-origin: 4px 10px;
+}
+
+.anim-icon-folder .ic-folder-flap {
+    transform-origin: 3px 10.5px;
+}
+
+:root[data-motion="on"] :is(button, [role="tab"], summary) > .icon {
+    transition: transform var(--motion-control) var(--motion-spring), opacity var(--motion-control) var(--motion-ease);
+}
+
 :root[data-motion="on"] :is(button, summary):not(:disabled):not([aria-disabled="true"]):active > .icon {
-    transform: scale(.94);
+    transform: scale(.9);
     transition-duration: var(--motion-press);
 }
 
+/* Play <-> Pause tactile morph transition */
+:root[data-motion="on"] .play-button .anim-icon-play-morph {
+    transition: transform 220ms var(--motion-rubber), color 160ms var(--motion-ease);
+}
+
+:root[data-motion="on"] .play-button[data-playing="true"] .anim-icon-play-morph {
+    transform: scale(1.08);
+}
+
+:root[data-motion="on"] .play-button.is-morphing .anim-icon-play-morph {
+    animation: ic-play-morph 260ms var(--motion-rubber) 1;
+}
+
+/* Hover, focus-visible, active-selected & click-fired kinematic icon recipes */
+@media (hover: hover) and (pointer: fine) {
+    :root[data-motion="on"] :is(button, [role="tab"], summary):not(:disabled):not([aria-disabled="true"]):hover > .icon {
+        transform: translateY(-1px);
+    }
+
+    /* Subtitles cascade draw */
+    :root[data-motion="on"] :is(button, [role="tab"]):hover .anim-icon-subtitles .ic-bar-1,
+    :root[data-motion="on"] .anim-icon-subtitles.is-icon-fired .ic-bar-1 {
+        animation: ic-draw 380ms var(--motion-ease) 0ms 1;
+    }
+    :root[data-motion="on"] :is(button, [role="tab"]):hover .anim-icon-subtitles .ic-bar-2,
+    :root[data-motion="on"] .anim-icon-subtitles.is-icon-fired .ic-bar-2 {
+        animation: ic-draw 380ms var(--motion-ease) 70ms 1;
+    }
+    :root[data-motion="on"] :is(button, [role="tab"]):hover .anim-icon-subtitles .ic-bar-3,
+    :root[data-motion="on"] .anim-icon-subtitles.is-icon-fired .ic-bar-3 {
+        animation: ic-draw 380ms var(--motion-ease) 140ms 1;
+    }
+
+    /* Scissors snip */
+    :root[data-motion="on"] :is(button, [role="tab"]):hover .anim-icon-scissors .ic-blade-top,
+    :root[data-motion="on"] .anim-icon-scissors.is-icon-fired .ic-blade-top {
+        animation: ic-snip-top 420ms var(--motion-rubber) 1;
+    }
+    :root[data-motion="on"] :is(button, [role="tab"]):hover .anim-icon-scissors .ic-blade-bot,
+    :root[data-motion="on"] .anim-icon-scissors.is-icon-fired .ic-blade-bot {
+        animation: ic-snip-bot 420ms var(--motion-rubber) 1;
+    }
+
+    /* Upload rocket launch */
+    :root[data-motion="on"] :is(button, [role="tab"]):hover .anim-icon-upload .ic-arrow-up,
+    :root[data-motion="on"] .anim-icon-upload.is-icon-fired .ic-arrow-up {
+        animation: ic-lift-up 420ms var(--motion-rubber) 1;
+    }
+
+    /* Gear spin */
+    :root[data-motion="on"] button:hover .anim-icon-settings .ic-gear,
+    :root[data-motion="on"] .anim-icon-settings.is-icon-fired .ic-gear {
+        animation: ic-gear-turn 540ms var(--motion-spring) 1;
+    }
+
+    /* Link clinch */
+    :root[data-motion="on"] :is(button, [role="tab"]):hover .anim-icon-link .ic-link-a,
+    :root[data-motion="on"] .anim-icon-link.is-icon-fired .ic-link-a {
+        animation: ic-link-a 380ms var(--motion-spring) 1;
+    }
+    :root[data-motion="on"] :is(button, [role="tab"]):hover .anim-icon-link .ic-link-b,
+    :root[data-motion="on"] .anim-icon-link.is-icon-fired .ic-link-b {
+        animation: ic-link-b 380ms var(--motion-spring) 1;
+    }
+
+    /* Folder open tilt */
+    :root[data-motion="on"] :is(button, [role="tab"]):hover .anim-icon-folder .ic-folder-back,
+    :root[data-motion="on"] .anim-icon-folder.is-icon-fired .ic-folder-back {
+        animation: ic-folder-open 380ms var(--motion-spring) 1;
+    }
+
+    /* Film dropzone bounce */
+    :root[data-motion="on"] .local-source-copy:hover .anim-icon-film-drop .ic-play-core,
+    :root[data-motion="on"] .local-source-copy.is-dragover .anim-icon-film-drop .ic-play-core {
+        animation: ic-pop 380ms var(--motion-rubber) 1;
+    }
+
+    /* Directional nudges (play, step-back, step-forward, terminal, rail-toggle) */
+    :root[data-motion="on"] :is(button, [role="tab"]):not(:disabled):hover .ic-nudge-r,
+    :root[data-motion="on"] .is-icon-fired .ic-nudge-r {
+        animation: ic-nudge-r 340ms var(--motion-rubber) 1;
+    }
+    :root[data-motion="on"] :is(button, [role="tab"]):not(:disabled):hover .ic-nudge-l,
+    :root[data-motion="on"] .is-icon-fired .ic-nudge-l {
+        animation: ic-nudge-l 340ms var(--motion-rubber) 1;
+    }
+
+    /* Layers stack fan */
+    :root[data-motion="on"] button:not(:disabled):hover .anim-icon-layers-plus .ic-layer-top,
+    :root[data-motion="on"] .anim-icon-layers-plus.is-icon-fired .ic-layer-top {
+        animation: ic-lift-up 360ms var(--motion-spring) 1;
+    }
+
+    /* Queue plus pop */
+    :root[data-motion="on"] button:not(:disabled):hover .anim-icon-queue-add .ic-plus-pop,
+    :root[data-motion="on"] .anim-icon-queue-add.is-icon-fired .ic-plus-pop {
+        animation: ic-pop 380ms var(--motion-rubber) 1;
+    }
+
+    /* Trash lid tilt */
+    :root[data-motion="on"] button:not(:disabled):hover .anim-icon-trash .ic-lid,
+    :root[data-motion="on"] .anim-icon-trash.is-icon-fired .ic-lid {
+        animation: ic-lid-open 420ms var(--motion-spring) 1;
+    }
+
+    /* Refresh full spin */
+    :root[data-motion="on"] button:not(:disabled):hover .anim-icon-refresh .ic-spin,
+    :root[data-motion="on"] .anim-icon-refresh.is-icon-fired .ic-spin {
+        animation: ic-spin-360 560ms var(--motion-ease) 1;
+    }
+
+    /* Close X spin */
+    :root[data-motion="on"] button:hover .anim-icon-close .ic-x-spin,
+    :root[data-motion="on"] .anim-icon-close.is-icon-fired .ic-x-spin {
+        animation: ic-turn-90 320ms var(--motion-spring) 1;
+    }
+
+    /* Checkmark draw */
+    :root[data-motion="on"] :is(button, [role="tab"]):hover .ic-check-draw,
+    :root[data-motion="on"] .is-icon-fired .ic-check-draw {
+        animation: ic-draw 420ms var(--motion-ease) 1;
+    }
+
+    /* Film clapper snap */
+    :root[data-motion="on"] button:not(:disabled):hover .anim-icon-film-render .ic-clapper,
+    :root[data-motion="on"] .anim-icon-film-render.is-icon-fired .ic-clapper {
+        animation: ic-clapper-snap 440ms var(--motion-rubber) 1;
+    }
+
+    /* Sparkles twinkle */
+    :root[data-motion="on"] button:not(:disabled):hover .anim-icon-sparkles .ic-spark-a,
+    :root[data-motion="on"] .anim-icon-sparkles.is-icon-fired .ic-spark-a {
+        animation: ic-pop 420ms var(--motion-rubber) 1;
+    }
+    :root[data-motion="on"] button:not(:disabled):hover .anim-icon-sparkles .ic-spark-b,
+    :root[data-motion="on"] .anim-icon-sparkles.is-icon-fired .ic-spark-b {
+        animation: ic-pop 420ms var(--motion-rubber) 90ms 1;
+    }
+
+    /* Save bounce & crop bracket snap */
+    :root[data-motion="on"] button:not(:disabled):hover .anim-icon-save .ic-pop,
+    :root[data-motion="on"] .anim-icon-save.is-icon-fired .ic-pop {
+        animation: ic-pop 360ms var(--motion-spring) 1;
+    }
+
+    /* Stop shake */
+    :root[data-motion="on"] button:not(:disabled):hover .ic-shake,
+    :root[data-motion="on"] .is-icon-fired .ic-shake {
+        animation: ic-shake 360ms var(--motion-ease) 1;
+    }
+
+    /* Rail toggle chevron flip */
+    :root[data-motion="on"] .rail-toggle-btn:hover .ic-chevron-x {
+        animation: ic-nudge-r 340ms var(--motion-spring) 1;
+    }
+}
+
+.shell[data-rail-expanded="true"] .anim-icon-rail-toggle .ic-chevron-x {
+    transform: rotate(180deg);
+}
+
+/* Status icons inside queue badges */
+.badge-icon {
+    width: 12px;
+    height: 12px;
+    flex: 0 0 12px;
+}
+
+.badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+}
+
+/* ============================================================================
+   4. RUNNING TASK BEAMS (ONLY 2 INFINITE RULES — STRICTLY ACTIVE-ONLY)
+   ============================================================================ */
 /* Compositor-only beam runs solely while a real task is running; idle has no animation. */
 :root[data-motion="on"] #workflow-progress[data-status="running"] .step.active[data-vfx-step="active"]::before {
     left: -60%;
     opacity: 0;
-    background: linear-gradient(105deg, transparent, rgba(76, 139, 245, 0.22), rgba(236, 238, 242, 0.28), transparent);
+    background: linear-gradient(105deg, transparent, rgba(76, 139, 245, 0.24), rgba(236, 238, 242, 0.30), transparent);
     animation: sakuga-step-beam 1400ms var(--motion-ease) infinite;
 }
 
@@ -52,11 +361,10 @@
     animation: sakuga-step-settle 300ms var(--motion-ease) 1;
 }
 
-:root[data-motion="on"] :is([data-pitch-preset], .inspector-tab)[aria-pressed="true"] {
+:root[data-motion="on"] :is([data-pitch-preset], [data-editor-preset], .inspector-tab)[aria-pressed="true"] {
     border-color: var(--motion-accent);
 }
 
-/* Native disclosure state and focus stay owned by the browser/workbench. */
 :root[data-motion="on"] :is(.source-details, .editor-option-section, .editor-runtime, .editor-tech-details, .uploader-facts) > summary::marker {
     color: var(--text-3);
 }
@@ -67,8 +375,8 @@
         box-shadow var(--motion-control) var(--motion-ease);
 }
 
-/* Preserve visible keyboard focus: no transforms or clipping on its outline. */
-:root[data-motion="on"] [data-pitch-preset]:focus-visible {
+:root[data-motion="on"] [data-pitch-preset]:focus-visible,
+:root[data-motion="on"] [data-editor-preset]:focus-visible {
     outline: 2px solid var(--motion-accent);
     outline-offset: 2px;
 }
@@ -76,6 +384,25 @@
 .sakuga-fx { contain: strict; pointer-events: none; }
 .sakuga-fx[hidden] { display: none; }
 
+/* Progress surfaces share the same active-only beam; no JavaScript frame loop. */
+:root[data-motion="on"] #editor-task-panel[aria-busy="true"] #editor-task-fill,
+:root[data-motion="on"] .uploader-job[data-status="running"] .uploader-job-progress > i {
+    position: relative; overflow: hidden;
+}
+:root[data-motion="on"] #editor-task-panel[aria-busy="true"] #editor-task-fill::after,
+:root[data-motion="on"] .uploader-job[data-status="running"] .uploader-job-progress > i::after {
+    content: ""; position: absolute; inset: 0 auto 0 -60%; width: 40%;
+    background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.5), transparent);
+    animation: sakuga-step-beam 1400ms var(--motion-ease) infinite;
+}
+
+:root[data-motion="on"] .workspace-tab[aria-selected="true"]::before {
+    transform-origin: center; animation: sakuga-rail-spring 340ms var(--motion-spring) 1;
+}
+
+/* ============================================================================
+   5. KEYFRAMES
+   ============================================================================ */
 @keyframes sakuga-step-beam {
     0% { opacity: 0; transform: translateX(0) skewX(-20deg); }
     18% { opacity: 1; }
@@ -89,6 +416,141 @@
     100% { transform: translateY(0); opacity: 1; }
 }
 
+@keyframes sakuga-rail-spring {
+    0% { transform: scale(.6, .45); opacity: .45; }
+    50% { transform: scale(1.15, 1.08); opacity: 1; }
+    100% { transform: scale(1); }
+}
+
+@keyframes aura-sheen-sweep {
+    0% { transform: translateX(-135%); }
+    100% { transform: translateX(135%); }
+}
+
+@keyframes rubber-pop-in {
+    0% { opacity: 0; transform: scale(.93, 1.04) translateY(8px); }
+    65% { opacity: 1; transform: scale(1.02, .985) translateY(-1px); }
+    100% { opacity: 1; transform: scale(1) translateY(0); }
+}
+
+@keyframes rubber-badge-pop {
+    0% { transform: scale(.45); opacity: .2; }
+    62% { transform: scale(1.22, .88); opacity: 1; }
+    100% { transform: scale(1); opacity: 1; }
+}
+
+@keyframes echo-fade-slide {
+    0% { opacity: .65; transform: translateY(4px); }
+    100% { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes echo-log-in {
+    0% { opacity: .55; transform: translateX(-4px); }
+    100% { opacity: 1; transform: translateX(0); }
+}
+
+@keyframes ic-draw {
+    0% { stroke-dasharray: 1 1; stroke-dashoffset: 1; opacity: .35; }
+    100% { stroke-dasharray: 1 1; stroke-dashoffset: 0; opacity: 1; }
+}
+
+@keyframes ic-snip-top {
+    0%, 100% { transform: rotate(0deg); }
+    38% { transform: rotate(-16deg); }
+    68% { transform: rotate(6deg); }
+}
+
+@keyframes ic-snip-bot {
+    0%, 100% { transform: rotate(0deg); }
+    38% { transform: rotate(16deg); }
+    68% { transform: rotate(-6deg); }
+}
+
+@keyframes ic-lift-up {
+    0%, 100% { transform: translateY(0); }
+    45% { transform: translateY(-3px); }
+    75% { transform: translateY(.6px); }
+}
+
+@keyframes ic-gear-turn {
+    0% { transform: rotate(0deg); }
+    72% { transform: rotate(68deg); }
+    100% { transform: rotate(60deg); }
+}
+
+@keyframes ic-link-a {
+    0%, 100% { transform: translate(0, 0); }
+    45% { transform: translate(-1.6px, 1.6px); }
+}
+
+@keyframes ic-link-b {
+    0%, 100% { transform: translate(0, 0); }
+    45% { transform: translate(1.6px, -1.6px); }
+}
+
+@keyframes ic-folder-open {
+    0%, 100% { transform: scaleY(1); }
+    45% { transform: scaleY(.92) skewX(-5deg); }
+    78% { transform: scaleY(1.03); }
+}
+
+@keyframes ic-nudge-r {
+    0%, 100% { transform: translateX(0); }
+    45% { transform: translateX(2.4px); }
+    75% { transform: translateX(-.5px); }
+}
+
+@keyframes ic-nudge-l {
+    0%, 100% { transform: translateX(0); }
+    45% { transform: translateX(-2.4px); }
+    75% { transform: translateX(.5px); }
+}
+
+@keyframes ic-pop {
+    0%, 100% { transform: scale(1); }
+    42% { transform: scale(1.22); }
+    74% { transform: scale(.94); }
+}
+
+@keyframes ic-play-morph {
+    0% { transform: scale(.78) rotate(-8deg); }
+    60% { transform: scale(1.16) rotate(3deg); }
+    100% { transform: scale(1.05) rotate(0deg); }
+}
+
+@keyframes ic-lid-open {
+    0%, 100% { transform: rotate(0deg) translateY(0); }
+    45% { transform: rotate(22deg) translateY(-1.5px); }
+    78% { transform: rotate(-4deg); }
+}
+
+@keyframes ic-spin-360 {
+    0% { transform: rotate(0deg); }
+    100% { transform: rotate(360deg); }
+}
+
+@keyframes ic-turn-90 {
+    0% { transform: rotate(0deg); }
+    70% { transform: rotate(98deg); }
+    100% { transform: rotate(90deg); }
+}
+
+@keyframes ic-clapper-snap {
+    0%, 100% { transform: rotate(0deg); }
+    35% { transform: rotate(-18deg); }
+    72% { transform: rotate(4deg); }
+}
+
+@keyframes ic-shake {
+    0%, 100% { transform: translateX(0); }
+    25% { transform: translateX(-1.8px); }
+    50% { transform: translateX(1.8px); }
+    75% { transform: translateX(-1px); }
+}
+
+/* ============================================================================
+   6. REDUCED MOTION & PREFERENCE OFF GATES
+   ============================================================================ */
 /* Do not replay a hidden document's CSS effects when it becomes visible again.
  * JS flips data-motion synchronously on visibility and preference changes. */
 :root:not([data-motion="on"]) *,
@@ -107,25 +569,4 @@
         scroll-behavior: auto !important;
     }
     .sakuga-fx { display: none; }
-}
-
-/* Progress surfaces share the same active-only beam; no JavaScript frame loop. */
-:root[data-motion="on"] #editor-task-panel[aria-busy="true"] #editor-task-fill,
-:root[data-motion="on"] .uploader-job[data-status="running"] .uploader-job-progress > i {
-    position: relative; overflow: hidden;
-}
-:root[data-motion="on"] #editor-task-panel[aria-busy="true"] #editor-task-fill::after,
-:root[data-motion="on"] .uploader-job[data-status="running"] .uploader-job-progress > i::after {
-    content: ""; position: absolute; inset: 0 auto 0 -60%; width: 40%;
-    background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.5), transparent);
-    animation: sakuga-step-beam 1400ms var(--motion-ease) infinite;
-}
-
-:root[data-motion="on"] .workspace-tab[aria-selected="true"]::before {
-    transform-origin: center; animation: sakuga-rail-spring 340ms cubic-bezier(.2,.8,.2,1) 1;
-}
-@keyframes sakuga-rail-spring {
-    0% { transform: scale(.6,.45); opacity: .45; }
-    50% { transform: scale(1.15,1.08); opacity: 1; }
-    100% { transform: scale(1); }
 }
