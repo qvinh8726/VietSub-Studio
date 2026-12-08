@@ -1,9 +1,11 @@
-﻿VIETSUB STUDIO v3.0.0 - 3-IN-1 CREATOR WORKBENCH
+﻿VIETSUB STUDIO v3.1.0 - 3-IN-1 CREATOR WORKBENCH
 ================================================
 
-0. BA WORKSPACE & NÂNG CẤP v3.0.0
-- Giao diện Neutral Studio Dark chuẩn tương phản WCAG AA, hỗ trợ song ngữ Việt / Anh (i18n vi/en)
-  trong Thiết lập > Chung, ngăn Thiết lập 3 tab và bố cục thoáng tại 1280x720 trên cả 3 workspace.
+0. BA WORKSPACE & NÂNG CẤP v3.1.0
+- Giao diện Neutral Studio Dark chuẩn tương phản WCAG AA, đại trùng tu bố cục desktop (Activity Rail 92px/200px,
+  sliding spring pill đồng bộ 0 lệch trên mọi tab, tooltip nổi không cắt mép, ngăn Thiết lập 680px gọn mắt),
+  hệ thống hiệu ứng Sakuga VFX / Aura Clash / Rubber Hose 100% offline (3 mức Full Sakuga / Balanced / Minimal
+  kèm nút Thử hiệu ứng) + bộ 43+ icon SVG động, và song ngữ Việt / Anh (i18n vi/en) trong Thiết lập > Chung.
 - Thanh bên trái: VietSub / Auto Edit / Đăng đa nền tảng. Chuyển ngay, không tải lại trang.
 - VietSub: bóc phụ đề bằng VideOCR (tự dò & cho phép chọn thư mục) hoặc nhận dạng giọng nói cục bộ ASR
   (faster-whisper trong Python runtime tuỳ chọn); dịch API song song có điều tiết rate-limit kèm Từ điển

@@ -6,6 +6,28 @@ Mọi thay đổi đáng chú ý của **VietSub Studio** được ghi nhận t�
 
 ## [Unreleased]
 
+## [3.1.0] - 2026-12-08
+
+### Added
+
+- **Đại trùng tu giao diện desktop & bố cục phân cấp thị giác (UI/UX Overhaul v3.1):**
+  - Mở rộng Activity Rail gọn lên `92px` (hỗ trợ mở rộng `200px` qua nút thu gọn/mở rộng) giúp nhãn `VietSub`, `Edit`, `Đăng` thoáng rõ, không chạm viền; bổ sung **sliding spring pill + Aura glow** đồng bộ trên toàn bộ 5 cụm tab (`#workspace-rail-pill`, `#source-tab-pill`, `#editor-inspector-pill`, `#uploader-inspector-pill`, `#settings-tab-pill`) kèm badge số lượng job đang chạy.
+  - Tái cấu trúc cột `Nguồn` & bảng điều khiển theo lớp bề mặt rõ ràng (`base surface → elevated card → highlight border`), tối ưu responsive ở `1280×720`, `1440×900`, `1920×1080` và `2560×1440`; nâng cấp thanh điều khiển Preview (morphing nút Play/Pause, phản hồi xúc giác) và Dock `Nhật ký` đóng/mở mượt có gắn badge mức log (`INFO`/`WARN`/`ERROR`/`OK`).
+  - Nâng cấp tab **Edit (Auto Edit)** với 4 tab Inspector lưới 2×2 đều chiều cao không cắt chữ ở `1280×720`, chiều rộng 100% đồng đều cho toàn bộ `<select>`/`<input>` trên màn hình rộng, và màn hình trống `Video nguồn` có icon động cùng nút CTA quay nhanh về `VietSub`.
+  - Tối ưu toàn diện modal **Thiết lập (`680px`)**: thanh 3 tab dạng segmented sliding pill có icon động, khu vực **VFX Intensity** 3 thẻ trực quan (`Full Sakuga` / `Balanced` / `Minimal`) kèm nút **Thử hiệu ứng** và dải chip thử từng chiêu (`Slash`, `Bolt`, `Impact`, `Shatter`), rút gọn **Crop OCR mặc định** thành 4 badge chỉ số (`X`, `Y`, `W`, `H`) + nút đặt lại và khung `<details>` JSON đóng mặc định, đồng thời gom **Nguồn tải video & đăng nhập** (`Bilibili`, `Douyin`, `Kuaishou`, `Xiaohongshu`) thành lưới 2×2 có chấm trạng thái.
+- **Hệ thống Sakuga VFX, Aura Clash, Rubber Hose & Animated SVG Icons (100% offline, CSP-safe):**
+  - Port đầy đủ động cơ **Sakuga VFX** Canvas 2D (`static/sakuga-vfx.js`, `z-index: 9999`, tự dừng `requestAnimationFrame` khi idle cho 0% CPU, không dùng `setInterval`/`setTimeout`/CDN) gồm impact frames 2-frame B&W, tia sét phân nhánh Aura Clash, vệt chém cel-shaded, speedlines, shockwave đa lớp, burst 2 tông, manga lettering (`ドン!`, `カチン`, `ポン`, `シュッ`), splash/smoke và hex shatter.
+  - Gắn hiệu ứng đúng ngữ cảnh hàng ngày (chuyển tab, bấm CTA chính, nạp preview, kéo-thả file, thêm/xoá job, lưu cấu hình, hoàn tất pipeline), lưu bền tùy chọn `vfx_intensity` (`full` / `balanced` / `minimal`) qua `/api/settings` và tôn trọng `prefers-reduced-motion`.
+  - Dựng trọn bộ **43+ icon SVG động** theo cấu trúc đa thành phần PulsoIcon (`static/animated-icons.js` + `static/motion.css`), 0 thuộc tính `style="..."` nội tuyến, giữ nguyên toàn bộ 115 legacy DOM IDs và song ngữ `vi.js` / `en.js`.
+- **Kiểm thử Playwright Transition Audit & Unit Tests mở rộng:** Bổ sung kiểm thử trình duyệt thật xác minh tooltip nổi không cắt mép, Sakuga Showcase trên modal, và kiểm toán chuyển trạng thái liên tục (thu gọn/mở rộng rail & dock, chuyển mọi tab/sub-tab, resize `1280×720 ↔ 1920×1080`) đảm bảo độ lệch mọi sliding pill `≤ 2px` và 0 lỗi console/CSP.
+
+### Fixed
+
+- **Sửa lỗi tooltip `?` bị cắt bởi `overflow` của panel:** Chuyển cơ chế hiển thị tooltip `.help-tip` trên toàn ứng dụng sang khung nổi `position: fixed` ở gốc viewport (`#floating-help-tip`), tự động lật lên/xuống và kẹp mép trong khung cửa sổ mà vẫn giữ nguyên `aria-describedby`.
+- **Sửa triệt để lỗi lệch sliding pill khi bấm `Thu gọn` / mở rộng / resize:** Kết hợp đo tọa độ không bị biến dạng bởi CSS transform (`offsetLeft`/`offsetTop`/`offsetWidth`/`offsetHeight`) cùng `ResizeObserver` và sự kiện `transitionend` trên `.shell` để giữ mọi pill bám khít nút active trong suốt chuyển động co giãn.
+- **Dọn cây tiến trình con ASR trên Windows venv khi hủy tác vụ (`vietsub/services/asr/base.py`):** Đảm bảo chấm dứt sạch toàn bộ cây tiến trình con (bao gồm launcher venv trỏ tới Python thật trên Windows) khi người dùng hủy ASR, tránh rò rỉ tiến trình nền hoặc treo `cancel`.
+- **Ổn định kiểm thử tự động CI (`tools/system_qa.py`, `tests/test_tts_parallel.py`):** Chờ đúng `task.id` mới của `audio_preview` giữa các viewport trong `system_qa.py` và ổn định nhịp kiểm tra 5 worker đồng thời trên runner tải cao.
+
 ## [3.0.0] - 2026-12-08
 
 ### Added

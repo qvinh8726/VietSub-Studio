@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="https://github.com/qvinh8726/VietSub-Studio/actions/workflows/tests.yml"><img alt="Trạng thái CI trên nhánh main" src="https://img.shields.io/github/actions/workflow/status/qvinh8726/VietSub-Studio/tests.yml?branch=main&amp;label=CI"></a>
-  <a href="https://github.com/qvinh8726/VietSub-Studio/releases/latest"><img alt="Phiên bản v3.0.0" src="https://img.shields.io/badge/version-v3.0.0-4c8bf5"></a>
+  <a href="https://github.com/qvinh8726/VietSub-Studio/releases/latest"><img alt="Phiên bản v3.1.0" src="https://img.shields.io/badge/version-v3.1.0-4c8bf5"></a>
   <a href="https://github.com/qvinh8726/VietSub-Studio/releases/latest"><img alt="Bản phát hành mới nhất trên GitHub" src="https://img.shields.io/github/v/release/qvinh8726/VietSub-Studio?display_name=tag&amp;label=latest%20release"></a>
   <img alt="Nền tảng Windows 10 và 11 x64" src="https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0078D4">
   <a href=".github/workflows/tests.yml"><img alt="Python 3.12+" src="https://img.shields.io/badge/Python-3.12%2B-3776ab"></a>
@@ -27,7 +27,7 @@
   <a href="docs/guides/troubleshooting-v3.md">Khắc phục sự cố</a>
 </p>
 
-> **VietSub Studio v3.0.0** tái cấu trúc toàn diện thành kiến trúc phân tầng với **Provider Registry**, hàng đợi bền trên **SQLite WAL + SSE**, nhận dạng giọng nói cục bộ **ASR (`faster-whisper`)**, **TTS chính thức (ElevenLabs & Azure AI Speech)**, **trình sửa SRT ảo hóa**, giao diện **i18n `vi`/`en`** và hỗ trợ cả **FFmpeg 8 & 9**. Xem chi tiết lịch sử thay đổi tại [CHANGELOG.md](CHANGELOG.md).
+> **VietSub Studio v3.1.0** đại trùng tu toàn diện giao diện desktop & hệ thống chuyển động **Sakuga VFX / Aura Clash / Rubber Hose / Animated SVG Icons (100% offline)** trên nền kiến trúc v3 với **Provider Registry**, hàng đợi bền **SQLite WAL + SSE**, nhận dạng giọng nói cục bộ **ASR (`faster-whisper`)**, **TTS chính thức (ElevenLabs & Azure AI Speech)**, **trình sửa SRT ảo hóa**, giao diện **i18n `vi`/`en`** và hỗ trợ cả **FFmpeg 8 & 9**. Xem chi tiết lịch sử thay đổi tại [CHANGELOG.md](CHANGELOG.md).
 
 VietSub Studio gom trọn chuỗi công cụ tải video, bóc phụ đề (OCR hoặc ASR), dịch thuật kèm Từ điển, biên tập FFmpeg/TTS và xếp hàng xuất bản vào một ứng dụng desktop cục bộ trên Windows. Video, phụ đề và thành phẩm được lưu tại máy; dịch thuật, TTS trực tuyến và xuất bản chỉ gửi dữ liệu khi bạn chủ động chọn dùng.
 
@@ -35,7 +35,7 @@ VietSub Studio gom trọn chuỗi công cụ tải video, bóc phụ đề (OCR 
 
 ## Mục lục
 
-- [Điểm mới nổi bật của v3.0.0](#whats-new-v3)
+- [Điểm mới nổi bật của v3.1.0](#whats-new-v3)
 - [Kiến trúc hệ thống & Ba workspace](#architecture)
 - [Tài liệu & Hướng dẫn chi tiết](#docs-index)
 - [So sánh phương thức cài đặt](#install-methods)
@@ -48,10 +48,11 @@ VietSub Studio gom trọn chuỗi công cụ tải video, bóc phụ đề (OCR 
 ---
 
 <a id="whats-new-v3"></a>
-## Điểm mới nổi bật của v3.0.0
+## Điểm mới nổi bật của v3.1.0
 
 | Nhóm nâng cấp | Chi tiết chính |
 |---|---|
+| **Đại trùng tu UI/UX & Sakuga VFX v3.1 (100% offline)** | Mở rộng Activity Rail (`92px` gọn / `200px` mở rộng) kèm sliding spring pill đồng bộ `0` lệch trên mọi tab & sub-tab (`VietSub`, `Auto Edit`, `Đăng`, `Thiết lập`), tooltip `?` nổi theo viewport không cắt mép, ngăn Thiết lập `680px` gọn mắt (4 badge `Crop OCR`, lưới 2×2 đăng nhập nền tảng, 3 thẻ `VFX Intensity` + nút **Thử hiệu ứng**), bộ **Sakuga VFX / Aura Clash / Rubber Hose** đầy đủ (0% CPU khi idle) và **43+ icon SVG động** không inline style. |
 | **Provider Registry & Hiệu năng dịch/OCR** | Chuẩn hóa đăng ký backend OCR, ASR, Dịch thuật và TTS tại `vietsub/core/providers.py`. Dịch API chạy song song có điều tiết tốc độ (`RateLimit`/`RequestGate`, tự backoff khi HTTP 429/503 và tiếp tục từ `.parts` khi lỗi). Luồng OCR thường trú tự động OCR trước video kế tiếp trong hàng đợi khi job hiện tại đang dịch. |
 | **Hàng đợi SQLite WAL + SSE** | Hàng đợi VietSub, hàng đợi Publish Hub và lịch sử Auto Edit lưu bền trong `jobs.sqlite3` (tự động nhập một lần từ `workflow_queue.json` / `upload_queue.json` và giữ bản sao lưu `*.migrated`). Giao diện cập nhật tức thì qua Server-Sent Events (`/api/events`), hiển thị tiến độ thực + ETA, phân trang 50 job/trang, tìm kiếm không dấu tiếng Việt và lọc theo trạng thái/nguồn. |
 | **Nhận dạng giọng nói ASR (`faster-whisper`)** | Bóc băng trực tiếp từ track âm thanh video sang SRT cục bộ bằng `faster-whisper` (CTranslate2) trong Python runtime tách biệt. Hỗ trợ bật `subtitle_source = "asr"` cho hàng đợi VietSub hoặc chạy action `asr` độc lập trong Auto Edit; hỗ trợ CPU và GPU CUDA (tự fallback CPU `int8` khi `device = "auto"` thiếu thư viện CUDA). |

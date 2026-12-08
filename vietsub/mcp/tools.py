@@ -30,7 +30,7 @@ def _bool_arg(args: Mapping[str, Any], key: str, default: bool = False) -> bool:
     return value if type(value) is bool else default
 
 
-def create_server(backend: McpBackend | None = None, *, version: str = "3.0.0") -> McpServer:
+def create_server(backend: McpBackend | None = None, *, version: str = "3.1.0") -> McpServer:
     """Build an ``McpServer`` populated with all VietSub Studio tools and resources."""
     active_backend: McpBackend = backend if backend is not None else DirectBackend()
     server = McpServer(name="vietsub-studio", version=version, instructions=SERVER_INSTRUCTIONS)

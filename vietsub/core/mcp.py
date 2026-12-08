@@ -167,7 +167,7 @@ class McpServer:
     """In-process MCP server dispatching JSON-RPC 2.0 requests to registered tools and resources."""
 
     name: str = "vietsub-studio"
-    version: str = "3.0.0"
+    version: str = "3.1.0"
     instructions: str = ""
     _tools: dict[str, ToolSpec] = field(default_factory=dict[str, ToolSpec])
     _resources: dict[str, ResourceSpec] = field(default_factory=dict[str, ResourceSpec])
