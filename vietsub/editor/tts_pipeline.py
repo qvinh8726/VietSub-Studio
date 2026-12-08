@@ -435,11 +435,11 @@ def synthesize_srt(service, srt_path, output_path, *, voice, provider, speed, pi
                         voice=result["voice"],
                         fit_speed=fit["speed"],
                         trimmed=fit["trimmed"],
-                        skipped=fit["skip"],
+                        skipped=fit.get("skip", False),
                         duration_ms=fit["duration_ms"],
-                        play_start_ms=fit["play_start_ms"],
-                        play_end_ms=fit["play_end_ms"],
-                        shifted_ms=fit["shifted_ms"],
+                        play_start_ms=fit.get("play_start_ms", cue["start_ms"]),
+                        play_end_ms=fit.get("play_end_ms", cue["end_ms"]),
+                        shifted_ms=fit.get("shifted_ms", 0),
                         warnings=cue_warnings,
                     )
             final_end_ms = max(max(cue["end_ms"] for cue in cues), cursor_ms)

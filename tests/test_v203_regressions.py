@@ -277,7 +277,7 @@ class M02ParallelAndSerialTtsPruneTests(unittest.TestCase):
                 out.append({**raw, "path": str(p), "frames": 2400, "duration_ms": 100.0})
             return out
 
-        def fake_align_batch(service, items, canonical, directory):
+        def fake_align_batch(service, items, canonical, directory, **_kwargs):
             p = Path(directory) / "aligned.wav"
             start = items[0][0]["start_ms"]
             end = max(cue["start_ms"] + cue["window_ms"] for cue, _ in items)
@@ -287,7 +287,14 @@ class M02ParallelAndSerialTtsPruneTests(unittest.TestCase):
                 wf.setsampwidth(2)
                 wf.setframerate(24000)
                 wf.writeframes(b"\x00\x00" * frames)
-            fits = [{"speed": 1.0, "trimmed": False, "duration_ms": 100.0, "warnings": []} for _ in items]
+            fits = [
+                {
+                    "speed": 1.0, "trimmed": False, "skip": False, "duration_ms": 100.0,
+                    "play_start_ms": cue["start_ms"], "play_end_ms": cue["start_ms"] + 100,
+                    "shifted_ms": 0, "warnings": [],
+                }
+                for cue, _ in items
+            ]
             return p, fits, start, end
 
         svc.register("custom_p", DummyAdapter())
