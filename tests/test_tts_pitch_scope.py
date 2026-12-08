@@ -232,13 +232,27 @@ class PitchScopeIntegrationTests(unittest.TestCase):
             return service
         with patch.object(providers, 'service', side_effect=create):
             self.execute('tts', self.voice_options())
-            self.execute('audio_preview', self.voice_options(pitch_semitones=-2, tts_pitch=2))
+            self.execute('audio_preview', self.voice_options(pitch_semitones=-2))
             capcut_draft.execute('cache-draft', self.project, normalize(self.voice_options(pitch_semitones=4)),
                 ffmpeg=fixtures.FFMPEG, ffprobe=fixtures.FFPROBE, fonts_dir=None,
                 cancel=threading.Event(), update=lambda **kw: None)
         self.assertEqual(self.speech.calls, ['Xin chào'])
         self.assertEqual(cache_dirs, [(self.root / '.vietsub-tts-cache').resolve()] * 3)
         self.assertFalse((self.root / 'CapCut-cache-draft' / '.vietsub-tts-cache').exists())
+
+    def test_unified_pitch_shifts_exactly_once_and_never_stacks_tts_pitch(self):
+        # Single source of truth: setting pitch_semitones=12 (which syncs tts_pitch=12)
+        # must shift 660 Hz -> 1320 Hz ONCE (never double-shifted to 2640 Hz).
+        options = normalize(self.voice_options(speed=1.0, tts_change_pitch=False, pitch_semitones=12, audio_mode='mute'))
+        self.assertEqual(options['pitch_semitones'], 12)
+        self.assertEqual(options['tts_pitch'], 12)
+        with patch.object(providers, 'service', return_value=self.service):
+            for action in ('tts', 'render', 'audio_preview'):
+                with self.subTest(action=action):
+                    result = self.execute(action, options)
+                    path = result['assets']['tts_audio'] if action in ('tts', 'render') else result['output_path']
+                    window = (1.1, 1.5) if action in ('tts', 'render') else (.15, .65)
+                    self.assertAlmostEqual(fixtures.frequency(path, *window), 1320, delta=25)
 
     def test_draft_bakes_voice_only_at_source_duration_before_native_speed(self):
         # The combined shift is +24 st, beyond either individual option's limit;

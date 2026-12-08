@@ -67,7 +67,7 @@ def _probe_video_duration_ms(video_path: str | None) -> int | None:
     ffprobe = shutil.which("ffprobe")
     if not ffprobe:
         return None
-    info = renderer.probe_media(ffprobe, video_path)
+    info = renderer.probe_media(video_path, ffprobe)
     duration = float(info.get("duration") or 0)
     return round(duration * 1000) if duration > 0 else None
 

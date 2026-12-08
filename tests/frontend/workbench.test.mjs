@@ -812,4 +812,37 @@ test('floating tooltip math clamps edges and flips above bottom viewport; crop b
     assert.equal(h.wb.workspaceState().name, 'vietsub');
 });
 
+test('syncProject updates facts without re-entering editor and clearProject restores empty state', () => {
+    const h = harness();
+    const received = [];
+    let editorCalls = 0;
+    h.window.VietSubEditor = {projectReceived() { editorCalls++; }};
+    h.adapter.projectReceived = (ws, snap) => received.push([ws, snap?.job_id ?? null]);
+    h.init();
+    const snapA = {
+        job_id: 'job-a', workspace: 'editor', ready: true,
+        availability: {video: true, translated_srt: true},
+        video_url: '/api/projects/job-a/video?asset=source',
+        manifest_path: 'out/a/manifest.json',
+        manifest: {project_id: 'p-a', project_name: 'Alpha', crop_box: {x: 0.1, y: 0.6, width: 0.8, height: 0.3}, source_resolution: {width: 1280, height: 720}, assets: {video: 'a.mp4', translated_srt: 'a.srt'}, metadata: {title: 'Title A'}, stages: {}},
+    };
+    const snapB = {...snapA, job_id: 'job-b', video_url: '/api/projects/job-b/video?asset=source', manifest: {...snapA.manifest, project_id: 'p-b', project_name: 'Beta'}};
+    h.wb.projectReceived('editor', snapA);
+    assert.equal(editorCalls, 1);
+    assert.equal(h.elements['editor-project-name'].textContent, 'Alpha');
+
+    h.wb.syncProject('editor', snapB);
+    assert.equal(editorCalls, 1, 'syncProject must not re-invoke VietSubEditor.projectReceived');
+    assert.equal(h.elements['editor-project-name'].textContent, 'Beta');
+    assert.deepEqual(received.at(-1), ['editor', 'job-b']);
+
+    h.wb.clearProject('editor');
+    assert.equal(h.elements['editor-project-name'].textContent, '');
+    assert.equal(h.elements['editor-empty'].hidden, false);
+    assert.equal(h.elements['editor-video'].hidden, true);
+    assert.equal(h.elements['editor-video-placeholder'].hidden, false);
+    assert.equal(h.elements['editor-refresh-project'].disabled, true);
+    assert.deepEqual(received.at(-1), ['editor', null]);
+});
+
 

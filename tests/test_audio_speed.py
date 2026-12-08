@@ -57,7 +57,7 @@ class SpeedOptionsAndCacheTests(unittest.TestCase):
                 value = normalize({"speed": speed, "pitch_semitones": pitch, "change_audio_pitch": True})
                 self.assertEqual(normalize({}, base=value), value)
         old = normalize({}, base={"tts_speed": 1.2, "tts_pitch": 4})
-        self.assertEqual((old["speed"], old["pitch_semitones"], old["tts_speed"], old["tts_pitch"]), (1, 0, 1.2, 4))
+        self.assertEqual((old["speed"], old["pitch_semitones"], old["tts_speed"], old["tts_pitch"]), (1, 4, 1.2, 4))
         for key, values in (("speed", (0, .49, 2.01, "1", True, None, float("nan"), 10**400)),
                             ("pitch_semitones", (-13, 13, "0", True, float("inf"))),
                             ("change_audio_pitch", (0, 1, "false", None))):

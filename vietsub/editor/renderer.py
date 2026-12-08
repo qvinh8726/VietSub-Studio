@@ -315,9 +315,11 @@ def _preview_voice(task, preview_seconds):
                                  progress=tts_progress(task.update))
     preview_input = task.work / "preview-voice.wav"
     task.update(phase="tts_preview", percent=0, fps=0)
+    # Synthesize at neutral pitch (0.0) so pitch_semitones + optional speed-linked pitch
+    # are applied exactly once in _audio_file (and raw+speed cache stays shared across pitch changes).
     generated = service.preview(text, options["tts_voice"], str(preview_input),
                                 provider=options["tts_provider"], speed=options["tts_speed"],
-                                pitch=options["tts_pitch"], allow_fallback=options["tts_fallback"])
+                                pitch=0.0, allow_fallback=options["tts_fallback"])
     task.warnings += generated.get("warnings", [])
     return preview_input
 
@@ -382,9 +384,10 @@ def _synthesize_voice(task):
     service = create_tts_service(task.ffmpeg, task.ffprobe, str(task.tts_cache_dir or task.root / ".vietsub-tts-cache"), runtime_python=task.runtime_python,
                                  config=task.capcut_config, cancel=task.cancel, progress=tts_progress(task.update))
     task.tts_path = task.work / "voice.wav"
+    # Synthesize at neutral pitch (0.0); pitch_semitones is applied once in _audio_graph / export_voice.
     generated = service.synthesize_srt(task.srt, str(task.tts_path), voice=options["tts_voice"],
                                        provider=options["tts_provider"], speed=options["tts_speed"],
-                                       pitch=options["tts_pitch"], allow_fallback=options["tts_fallback"])
+                                       pitch=0.0, allow_fallback=options["tts_fallback"])
     task.warnings += generated.get("warnings", [])
     task.tts_cue_timings = {
         cue["index"]: cue["duration_ms"]

@@ -313,22 +313,33 @@ def _resolve_cue_centiseconds(cues, speed):
         e_cs = max(s_cs + 1, (math.ceil(end / speed) + 9) // 10)
         spans.append([s_cs, e_cs])
 
-    for idx in range(len(cues) - 1):
-        curr_start_ms = cues[idx][1]
-        next_start_ms = cues[idx + 1][1]
-        if next_start_ms <= curr_start_ms:
-            continue
-        curr_s, curr_e = spans[idx]
-        next_s, next_e = spans[idx + 1]
-        if curr_e <= next_s:
-            continue
-        if next_s > curr_s:
-            spans[idx][1] = next_s
+    # Group consecutive cues sharing identical start_ms (simultaneous cues).
+    groups = []
+    start_idx = 0
+    while start_idx < len(cues):
+        group_start_ms = cues[start_idx][1]
+        end_idx = start_idx + 1
+        while end_idx < len(cues) and cues[end_idx][1] == group_start_ms:
+            end_idx += 1
+        groups.append((start_idx, end_idx))
+        start_idx = end_idx
+
+    for g_idx in range(len(groups) - 1):
+        cur_lo, cur_hi = groups[g_idx]
+        nxt_lo, nxt_hi = groups[g_idx + 1]
+        cur_s = spans[cur_lo][0]
+        nxt_s = spans[nxt_lo][0]
+        if nxt_s <= cur_s:
+            boundary = cur_s + 1
+            for i in range(cur_lo, cur_hi):
+                spans[i][1] = boundary
+            for j in range(nxt_lo, nxt_hi):
+                spans[j][0] = boundary
+                if spans[j][1] <= boundary:
+                    spans[j][1] = boundary + 1
         else:
-            spans[idx][1] = curr_s + 1
-            spans[idx + 1][0] = curr_s + 1
-            if next_e <= spans[idx + 1][0]:
-                spans[idx + 1][1] = spans[idx + 1][0] + 1
+            for i in range(cur_lo, cur_hi):
+                spans[i][1] = min(spans[i][1], nxt_s)
     return [(s, e) for s, e in spans]
 
 

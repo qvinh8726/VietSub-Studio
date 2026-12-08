@@ -115,13 +115,14 @@ for (const provider of ['capcut_internal', 'edge_tts']) test(`generate TTS sends
     const h = harness(); await h.init(); await h.receive();
     await h.change('editor-tts-provider', provider, 'change');
     await h.change('editor-tts-voice', provider === 'edge_tts' ? 'vi-VN-NamMinhNeural' : 'new-capcut', 'change');
-    await h.change('editor-tts-speed', '1.35'); await h.change('editor-tts-pitch', '-2');
+    await h.change('editor-tts-speed', '1.35'); await h.change('editor-pitch-semitones', '-2');
     await h.change('editor-tts-fallback', false, 'change');
     await h.click();
     const request = submission(h), body = JSON.parse(request.options.body);
     assert.equal(body.job_id, 'job-a'); assert.equal(body.action, 'tts');
     assert.deepEqual(ttsOptions(body.options), {tts_provider: provider,
         tts_voice: provider === 'edge_tts' ? 'vi-VN-NamMinhNeural' : 'new-capcut', tts_speed: 1.35, tts_pitch: -2, tts_fallback: false});
+    assert.equal(body.options.pitch_semitones, -2, 'single source of truth mirrors pitch_semitones and tts_pitch');
     assert.equal(body.options.tts_enabled, false, 'standalone TTS does not require render TTS to be enabled');
     assert.equal(request.options.headers.get('X-VietSub-Token'), 'csrf-tts-test');
     assert.equal(h.calls.filter(call => call.options.method === 'POST').length, 1, 'launch never relies on saving the project first');
@@ -132,11 +133,12 @@ test('generate TTS synchronizes visible controls even when input/change has not 
     const h = harness({saved: {...savedTts, tts_provider: 'edge_tts', tts_voice: 'vi-VN-HoaiMyNeural'}});
     await h.init(); await h.receive();
     h.set('editor-tts-voice', 'vi-VN-NamMinhNeural'); h.set('editor-tts-speed', '1.6');
-    h.set('editor-tts-pitch', '3'); h.set('editor-tts-fallback', false);
+    h.set('editor-pitch-semitones', '3'); h.set('editor-tts-fallback', false);
     assert.equal(h.editor.state().options.tts_fallback, true, 'model still has saved settings before click');
     await h.click();
     const sent = JSON.parse(submission(h).options.body).options;
     assert.deepEqual(ttsOptions(sent), {tts_provider: 'edge_tts', tts_voice: 'vi-VN-NamMinhNeural', tts_speed: 1.6, tts_pitch: 3, tts_fallback: false});
+    assert.equal(sent.pitch_semitones, 3);
     assert.deepEqual(ttsOptions(plain(h.editor.state().options)), ttsOptions(sent));
     const draft = JSON.parse(h.storage.get(h.editor.helpers.draftStorageKey)).projects[0];
     assert.deepEqual(ttsOptions(draft.options), ttsOptions(sent));
@@ -179,12 +181,13 @@ test('TTS preview and subtitle generation share the same visible form values', a
     const h = harness({handler: url => url === '/api/editor/tts/preview' ? task({id: 'preview-a', job_id: '', action: 'tts_preview', status: 'success'}) : undefined});
     await h.init(); await h.receive();
     h.set('editor-tts-voice', 'new-capcut'); h.set('editor-tts-speed', '1.25');
-    h.set('editor-tts-pitch', '-1'); h.set('editor-tts-fallback', false);
+    h.set('editor-pitch-semitones', '-1'); h.set('editor-tts-fallback', false);
     h.set('editor-tts-preview-text', 'Xin chào'); await h.click('editor-tts-preview-btn'); await h.click();
     const preview = JSON.parse(h.calls.find(call => call.url === '/api/editor/tts/preview').options.body);
     const options = JSON.parse(submission(h).options.body).options;
     assert.deepEqual(preview, {text: 'Xin chào', voice: options.tts_voice, provider: options.tts_provider,
-        speed: options.tts_speed, pitch: options.tts_pitch, allow_fallback: options.tts_fallback});
+        speed: options.tts_speed, pitch: options.pitch_semitones, allow_fallback: options.tts_fallback});
+    assert.equal(options.tts_pitch, -1); assert.equal(preview.pitch, -1);
     assert.equal(preview.allow_fallback, false); assert.equal(preview.speed, 1.25);
 });
 

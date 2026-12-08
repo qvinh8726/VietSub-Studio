@@ -284,6 +284,15 @@ def align_batch(service, items, canonical, directory, *, cursor_ms=0, next_batch
         return None, schedule, cursor_ms, cursor_ms
     start = min(entry["play_start_ms"] for _, _, entry in active_entries)
     end = max(entry["play_end_ms"] for _, _, entry in active_entries)
+    last_entry = active_entries[-1][2]
+    if not last_entry["trimmed"] and last_entry["speed"] > 1.0:
+        # Leave a tiny WSOLA slack buffer so FFmpeg atempo rounding never clips the final syllable.
+        min_gap_ms = getattr(service, "min_cue_gap_ms", 20)
+        if next_batch_start_ms is None:
+            end += 40
+        else:
+            slack = min(40, max(0, next_batch_start_ms - min_gap_ms - end))
+            end += slack
     inputs, filters = [], []
     for index, (_cue, result, entry) in enumerate(active_entries):
         play_ms = max(1, entry["play_end_ms"] - entry["play_start_ms"])

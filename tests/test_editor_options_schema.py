@@ -79,6 +79,20 @@ class OptionsSchemaTests(unittest.TestCase):
         self.assertEqual(legacy["outline"], 2)
         self.assertEqual(legacy["outline_color"], "#112233")
 
+    def test_pitch_semitones_and_tts_pitch_share_single_source_of_truth(self):
+        # Legacy divergent manifest (top=0, bottom=+4) reconciles cleanly to +4 on both fields.
+        divergent = normalize({}, base={"pitch_semitones": 0, "tts_pitch": 4}, inherited_crop=CROP)
+        self.assertEqual((divergent["pitch_semitones"], divergent["tts_pitch"]), (4, 4))
+        # Explicitly setting pitch_semitones=0 clears both fields back to 0.
+        cleared = normalize({"pitch_semitones": 0}, base=divergent, inherited_crop=CROP)
+        self.assertEqual((cleared["pitch_semitones"], cleared["tts_pitch"]), (0, 0))
+        # Legacy caller updating only tts_pitch stays synced with pitch_semitones.
+        by_tts = normalize({"tts_pitch": -2}, base=cleared, inherited_crop=CROP)
+        self.assertEqual((by_tts["pitch_semitones"], by_tts["tts_pitch"]), (-2, -2))
+        # Incoming conflicting pair is rejected rather than silently stacking or diverging.
+        with self.assertRaisesRegex(ValueError, "tts_pitch và pitch_semitones"):
+            normalize({"pitch_semitones": 0, "tts_pitch": 4}, inherited_crop=CROP)
+
 
 if __name__ == "__main__":
     unittest.main()

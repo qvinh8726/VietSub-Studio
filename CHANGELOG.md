@@ -6,6 +6,28 @@ Mọi thay đổi đáng chú ý của **VietSub Studio** được ghi nhận t�
 
 ## [Unreleased]
 
+## [3.3.0] - 2026-12-08
+
+### Added
+
+- **Thanh Tab nhiều Project kiểu trình duyệt trong Auto Edit (`templates/index.html`, `static/editor.js`, `static/workbench.js`, `static/style.css`):**
+  - Bổ sung thanh `#editor-tabs-bar` phía trên Auto Edit hiển thị tên từng project đang mở, chấm trạng thái trực tiếp (`Đang chạy` / `Hoàn tất` / `Lỗi` / `Sẵn sàng`), dấu thay đổi chưa lưu, nút `×` đóng từng tab (có xác nhận an toàn nếu tab đang chạy hoặc còn thay đổi chưa lưu), nút `+` mở thêm project từ danh sách hoàn tất hoặc nhảy nhanh về VietSub, và nút **Đóng tab đã xong** giúp dọn nhanh các tab hoàn tất mà không ảnh hưởng tác vụ đang chạy ngầm.
+  - Giữ trọn trạng thái riêng của từng tab khi chuyển đổi (video nguồn, mốc thời gian phát, SRT chưa lưu, cấu hình, tab Inspector đang mở và kết quả render) kèm polling nền tự cập nhật trạng thái cho các tab không active đang chạy.
+
+### Changed
+
+- **Hợp nhất điều khiển Cao độ & Tốc độ giọng đọc TTS về một nguồn duy nhất (Single Source of Truth):**
+  - Loại bỏ ô trùng lặp `#editor-tts-pitch` khỏi tab **Âm thanh & TTS**; tách rõ 2 mục **Tốc độ video & Âm thanh nền** (tốc độ video + công tắc đồng bộ cao độ TTS theo tốc độ) và **Giọng đọc TTS** (thanh trượt + ô số **Tốc độ giọng đọc**, **Cao độ giọng đọc (-12 đến +12 bán âm)** duy nhất, 4 preset nhanh `Trầm (-2 st)` / `Chuẩn (0)` / `Thanh (+2 st)` / `Cao (+4 st)` và cụm nút **Nghe thử giọng** / **Nghe thử 3 giây** / **Tạo TTS từ phụ đề**).
+  - Đồng bộ hai chiều `pitch_semitones` ↔ `tts_pitch` giữa frontend, `vietsub/editor/options.py` (tự hòa giải an toàn manifest/draft cũ lệch nhau, từ chối cặp xung đột mới) và `vietsub/editor/renderer.py` (chỉ áp dụng đổi cao độ đúng 1 lần trong đồ thị FFmpeg, không cộng dồn).
+- **Tối ưu bố cục 3 cột Auto Edit cho quy trình làm nhiều video liên tiếp:**
+  - Chuyển vùng trung tâm `.editor-preview-column` sang lưới CSS Grid thích ứng: hiển thị song song **Video nguồn** và **Kết quả Auto Edit** trên cùng hàng khi có kết quả (dễ đối chiếu trực tiếp, không phải cuộn dọc qua lại) với **Trình sửa phụ đề SRT** toàn chiều rộng ngay bên dưới; bật lưới 2 cột gọn cho cặp trường cấu hình trong Inspector từ `1180px` trở lên và bảo toàn 0 tràn ngang trên mọi kích thước màn hình (`vi`/`en`).
+
+### Fixed
+
+- **Khắc phục lỗi đảo tham số đo thời lượng video trong rà soát SRT (`vietsub/editor/api.py`, `tools/review_srt.py`):** Sửa lời gọi `renderer.probe_media(video_path, ffprobe)` giúp chức năng phát hiện đoạn thoại cuối bị thiếu (như `05:00–05:12`) hoạt động chính xác khi kiểm tra trên video thực tế.
+- **Triệt tiêu đè phụ đề 1 frame ở nhóm cue song song (`vietsub/editor/subtitles.py`):** Nhóm các cue cùng `start_ms` trong `_resolve_cue_centiseconds` để mọi cue trong nhóm đều được kẹp `end_cs <= next_group_start_cs` sau bước làm tròn centisecond.
+- **Chống cắt cụt âm cuối do làm tròn WSOLA (`vietsub/editor/tts_pipeline.py`):** Bổ sung đệm biên an toàn có giới hạn (tối đa `40ms`, không bao giờ vượt khoảng cách tới câu kế tiếp) cho các đoạn tăng tốc `atempo` không bị `atrim`.
+
 ## [3.2.0] - 2026-12-08
 
 ### Added

@@ -268,13 +268,38 @@ test('voice pitch alias survives a local draft reload without replacing unsaved 
     assert.equal(second.editor.state().dirty, true);
 });
 
-test('voice pitch labels retain associated helper text after repeated validation', async () => {
-    assert.match(template, /Cao độ &amp; Tốc độ giọng đọc phụ đề/);
+test('voice pitch labels retain associated helper text after repeated validation and single pitch source stays unified', async () => {
+    assert.match(template, /Tốc độ video &amp; Âm thanh nền/);
+    assert.match(template, /Giọng đọc TTS/);
     assert.match(template, /aria-label="Cao độ giọng đọc phụ đề"/);
     assert.match(template, /aria-label="Mẫu cao độ giọng đọc phụ đề"/);
+    assert.doesNotMatch(template, /id="editor-tts-pitch"/, 'duplicate #editor-tts-pitch input must not exist');
     const h = harness(); await h.init(); await h.receive();
     h.change('editor-pitch-semitones', 13); h.change('editor-pitch-semitones', 4);
-    for (const id of ['editor-pitch-semitones', 'editor-change-audio-pitch', 'editor-tts-pitch']) {
+    for (const id of ['editor-pitch-semitones', 'editor-change-audio-pitch']) {
         assert.equal(h.elements[id].getAttribute('aria-describedby'), 'editor-pitch-help editor-form-error');
     }
+    assert.equal(h.editor.state().options.pitch_semitones, 4);
+    assert.equal(h.editor.state().options.tts_pitch, 4);
+    h.change('editor-tts-speed-range', '1.35');
+    assert.equal(h.editor.state().options.tts_speed, 1.35);
+    assert.equal(h.elements['editor-tts-speed'].value, '1.35');
+});
+
+test('legacy divergent draft and server pitch payloads reconcile to a single source of truth', async () => {
+    const legacyDraft = {
+        version: 1,
+        projects: [{
+            job_id: 'job-a',
+            options: { ...plain(helpers.defaults), crop_box: snapshot().manifest.crop_box, pitch_semitones: 0, tts_pitch: 4 },
+            numeric_draft: {}, crop_draft: null, dirty: true, recovery_required: false, revision: 2,
+        }],
+    };
+    const storage = new Map([[helpers.draftStorageKey, JSON.stringify(legacyDraft)]]);
+    const h = harness({ storage, handler: url => url === '/api/editor/projects/job-a' ? scopedResponse({ pitch_semitones: 0, tts_pitch: 4 }) : undefined });
+    await h.init(); await h.receive();
+    assert.equal(h.editor.state().options.pitch_semitones, 4);
+    assert.equal(h.editor.state().options.tts_pitch, 4);
+    assert.equal(h.elements['editor-pitch-semitones'].value, '4');
+    assert.equal(h.elements['editor-pitch-range'].value, '4');
 });

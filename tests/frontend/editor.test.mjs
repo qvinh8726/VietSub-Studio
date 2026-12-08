@@ -1527,3 +1527,113 @@ test('CapCut subtitle controls: Anton default, TT/tt/Tt case switcher, outline c
     assert.equal(h.editor.state().srtDirty, true);
     assert.match(h.elements['editor-srt-status'].textContent, /1 câu chỉnh.*05:00–05:12/);
 });
+
+test('multi-project tabs switch seamlessly preserving per-tab state, poll inactive running tabs, and close finished tabs', async () => {
+    let pollCountA = 0;
+    const synced = [], cleared = [], inspectorSelected = [];
+    const srtByJob = {
+        'job-a': [{index: 1, start_ms: 0, end_ms: 2000, text: 'Phụ đề A', raw_text: ''}],
+        'job-b': [{index: 1, start_ms: 0, end_ms: 2000, text: 'Phụ đề B', raw_text: ''}],
+        'job-c': [{index: 1, start_ms: 0, end_ms: 2000, text: 'Phụ đề C', raw_text: ''}],
+    };
+    const h = harness({
+        handler(url, options) {
+            if (url === '/api/queue?status=success&limit=50') {
+                return {jobs: [
+                    {id: 'job-a', project_name: 'Video A', status: 'success', result_ready: true},
+                    {id: 'job-c', project_name: 'Video C', status: 'success', result_ready: true},
+                ]};
+            }
+            if (url === '/api/projects/job-c/handoff' && options.method === 'POST') {
+                return snapshot('job-c');
+            }
+            if (/^\/api\/editor\/projects\/([^/]+)\/srt$/.test(url)) {
+                const job = decodeURIComponent(url.split('/')[4]);
+                return {cues: srtByJob[job] || [], has_raw: false, has_backup: false, locked: false};
+            }
+            if (url === '/api/editor/jobs' && options.method === 'POST') {
+                const body = JSON.parse(options.body);
+                return task({id: `task-${body.job_id}`, job_id: body.job_id, action: body.action, status: 'running', phase: 'render', percent: 35});
+            }
+            if (url === '/api/editor/jobs/task-job-a') {
+                pollCountA++;
+                return task({
+                    id: 'task-job-a', job_id: 'job-a', action: 'render',
+                    status: 'success', phase: 'done', percent: 100, output_kind: 'video',
+                    output_url: '/api/editor/jobs/task-job-a/output', output_path: 'out/a.mp4',
+                });
+            }
+            return undefined;
+        },
+    });
+    h.window.VietSubWorkbench.projectReceived = (ws, snap) => { if (ws === 'editor') h.editor.projectReceived(snap); };
+    h.window.VietSubWorkbench.syncProject = (ws, snap) => synced.push([ws, snap.job_id]);
+    h.window.VietSubWorkbench.clearProject = ws => cleared.push(ws);
+    h.window.VietSubWorkbench.selectInspector = (ws, panel) => inspectorSelected.push([ws, panel]);
+    h.window.confirm = () => true;
+
+    await h.init();
+    assert.equal(h.editor.state().tabs.length, 0);
+    assert.equal(h.elements['editor-tabs-empty'].hidden, false);
+
+    // 1. Open Project A, start render, record custom video time & inspector tab
+    await h.receive(snapshot('job-a'));
+    h.elements['editor-video'].currentTime = 12.5;
+    h.document.emit('vietsub:inspector-change', {detail: {panel: 'editor-inspector-audio-panel'}});
+    await h.elements['editor-render-btn'].emit('click').done;
+    await settle();
+    assert.equal(h.editor.state().tabs.length, 1);
+    assert.equal(h.editor.state().tabs[0].status, 'running');
+
+    // 2. Open Project B in a second tab -> Project A continues running in background
+    await h.receive(snapshot('job-b'));
+    assert.equal(h.editor.state().job_id, 'job-b');
+    assert.deepEqual(plain(h.editor.state().tabs).map(t => [t.job_id, t.active, t.status]), [
+        ['job-a', false, 'running'],
+        ['job-b', true, 'idle'],
+    ]);
+    assert.equal(h.elements['editor-tabs-empty'].hidden, true);
+    h.change('editor-pitch-semitones', 2);
+    h.document.emit('vietsub:inspector-change', {detail: {panel: 'editor-inspector-subtitle-panel'}});
+
+    // Background poll (2000ms) completes inactive Tab A without touching active Tab B!
+    await h.runTimer(2000);
+    assert.equal(pollCountA, 1);
+    assert.equal(h.editor.state().job_id, 'job-b');
+    assert.equal(h.editor.state().options.pitch_semitones, 2);
+    assert.equal(h.editor.state().tabs.find(t => t.job_id === 'job-a').status, 'success');
+    assert.equal(h.elements['editor-tabs-close-done-btn'].hidden, false);
+
+    // 3. Switch back to Tab A -> workbench syncs, audio inspector & render output restore cleanly
+    h.editor.switchTab('job-a');
+    await settle();
+    assert.equal(h.editor.state().job_id, 'job-a');
+    assert.equal(h.editor.state().videoOutput?.id, 'task-job-a');
+    assert.deepEqual(synced.at(-1), ['editor', 'job-a']);
+    assert.deepEqual(inspectorSelected.at(-1), ['editor', 'audio']);
+
+    // 4. Open '+' picker and open Project C in a 3rd tab
+    await h.elements['editor-tabs-add-btn'].emit('click').done;
+    await settle();
+    assert.equal(h.elements['editor-tabs-picker'].hidden, false);
+    const pickerC = h.elements['editor-tabs-picker-list'].children.find(n => n.dataset.pickerJobId === 'job-c');
+    assert.ok(pickerC, 'Project C must be listed in tabs picker');
+    await h.elements['editor-tabs-picker-list'].emit('click', {target: pickerC}).done;
+    await settle();
+    assert.equal(h.editor.state().job_id, 'job-c');
+    assert.equal(h.editor.state().tabs.length, 3);
+
+    // 5. Close finished tabs -> closes only finished clean Tab A, keeps dirty Tab B & idle Tab C
+    const closedCount = h.editor.closeFinishedTabs();
+    assert.equal(closedCount, 1);
+    assert.deepEqual(plain(h.editor.state().tabs).map(t => t.job_id), ['job-b', 'job-c']);
+
+    // 6. Close remaining tabs -> cleanly clears workspace back to empty state
+    h.editor.closeTab('job-c', {force: true});
+    assert.equal(h.editor.state().job_id, 'job-b');
+    h.editor.closeTab('job-b', {force: true});
+    assert.equal(h.editor.state().job_id, '');
+    assert.equal(h.editor.state().tabs.length, 0);
+    assert.equal(h.elements['editor-tabs-empty'].hidden, false);
+    assert.deepEqual(cleared, ['editor']);
+});

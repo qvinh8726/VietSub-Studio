@@ -1,8 +1,12 @@
-﻿VIETSUB STUDIO v3.2.0 - 3-IN-1 CREATOR WORKBENCH
+﻿VIETSUB STUDIO v3.3.0 - 3-IN-1 CREATOR WORKBENCH
 ================================================
 
-0. BA WORKSPACE & NÂNG CẤP v3.2.0
-- Nâng cấp chất lượng xuất bản v3.2.0: font mặc định Anton (đầy đủ dấu tiếng Việt) cùng bộ tùy chỉnh phụ đề
+0. BA WORKSPACE & NÂNG CẤP v3.3.0
+- Nâng cấp v3.3.0 cho Auto Edit: thanh Tab nhiều Project kiểu trình duyệt (mở nhiều video song song, giữ
+  nguyên trạng thái từng tab, tự cập nhật trạng thái tab chạy ngầm, mở thêm bằng + và Đóng tab đã xong),
+  bố cục 3 cột tối ưu so sánh song song Video nguồn / Kết quả Auto Edit với Trình sửa SRT bên dưới, và hợp
+  nhất điều khiển Cao độ & Tốc độ TTS về một nguồn duy nhất (Single Source of Truth, không lệch/cộng dồn).
+- Kế thừa trọn bộ nâng cấp chất lượng xuất bản v3.2: font mặc định Anton (đầy đủ dấu tiếng Việt) cùng bộ tùy chỉnh phụ đề
   kiểu CapCut (Gốc/TT/tt/Tt, màu chữ, màu viền, thanh kéo độ dày viền, kiểu viền nổi/hộp nền, Kiểu mặc định &
   Áp dụng cho tất cả phụ đề chính); chống đè sub 1 frame sau làm tròn centisecond; làm mềm biên dải blur che
   sub gốc; giọng TTS giữ formant tự nhiên (pitch mặc định 0, chống cắt cụt đuôi audio, tự lọc tiếng cười/thán

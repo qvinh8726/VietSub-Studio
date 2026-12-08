@@ -206,6 +206,49 @@ def _resolve_style_aliases(source):
     return resolved
 
 
+def _reconcile_saved_pitch(saved):
+    """Reconcile legacy saved manifests where pitch_semitones and tts_pitch diverged."""
+    resolved = dict(saved)
+    has_pitch = "pitch_semitones" in resolved
+    has_tts = "tts_pitch" in resolved
+    if not has_pitch and not has_tts:
+        return resolved
+    if has_pitch and not has_tts:
+        resolved["tts_pitch"] = resolved["pitch_semitones"]
+        return resolved
+    if has_tts and not has_pitch:
+        resolved["pitch_semitones"] = resolved["tts_pitch"]
+        return resolved
+    pitch_val, tts_val = resolved["pitch_semitones"], resolved["tts_pitch"]
+    if (type(pitch_val) in (int, float) and math.isfinite(pitch_val)
+            and type(tts_val) in (int, float) and math.isfinite(tts_val)
+            and not math.isclose(pitch_val, tts_val, abs_tol=1e-9)):
+        # Preserve an active legacy tts_pitch when pitch_semitones was left at 0;
+        # otherwise pitch_semitones is the single canonical voice pitch.
+        canonical = tts_val if math.isclose(pitch_val, 0.0, abs_tol=1e-9) else pitch_val
+        resolved["pitch_semitones"] = canonical
+        resolved["tts_pitch"] = canonical
+    return resolved
+
+
+def _resolve_incoming_pitch(incoming):
+    """Validate and synchronize pitch_semitones / tts_pitch in an incoming update."""
+    resolved = dict(incoming)
+    has_pitch = "pitch_semitones" in resolved
+    has_tts = "tts_pitch" in resolved
+    if has_pitch and has_tts:
+        pitch_val, tts_val = resolved["pitch_semitones"], resolved["tts_pitch"]
+        if (type(pitch_val) in (int, float) and math.isfinite(pitch_val)
+                and type(tts_val) in (int, float) and math.isfinite(tts_val)
+                and not math.isclose(pitch_val, tts_val, abs_tol=1e-9)):
+            raise ValueError("tts_pitch và pitch_semitones phải khớp nhau.")
+    elif has_pitch:
+        resolved["tts_pitch"] = resolved["pitch_semitones"]
+    elif has_tts:
+        resolved["pitch_semitones"] = resolved["tts_pitch"]
+    return resolved
+
+
 def normalize(value=None, *, inherited_crop=None, base=None):
     """``value`` over the saved ``base`` over the defaults, checked against SCHEMA."""
     if value is None:
@@ -216,15 +259,17 @@ def normalize(value=None, *, inherited_crop=None, base=None):
     if base is not None and not isinstance(base, dict):
         raise ValueError("Cấu hình editor đã lưu không phải object; giữ nguyên manifest để khôi phục.")
     raw_saved = {key: val for key, val in (base or {}).items() if key in supported}
-    saved = _resolve_style_aliases(raw_saved)
-    incoming = _resolve_style_aliases(value)
+    saved_styles = _resolve_style_aliases(raw_saved)
+    incoming_styles = _resolve_style_aliases(value)
+    saved = _reconcile_saved_pitch(saved_styles)
+    incoming = _resolve_incoming_pitch(incoming_styles)
     for source in (saved, incoming):
         _check_pitch_alias(source)
     result = {**copy.deepcopy(DEFAULTS), "crop_box": inherited_crop, **saved, **incoming}
     # Legacy manifests/callers that set back_color without outline_color keep matching outlines.
     if "outline_color" not in saved and "outline_color" not in incoming and ("back_color" in saved or "back_color" in incoming):
         result["outline_color"] = result["back_color"]
-    _link_pitch_alias(result, saved, incoming)
+    _link_pitch_alias(result, saved_styles, incoming_styles)
     result["crop_box"] = crop_box(result["crop_box"])
     for key, rule in SCHEMA:
         rule.check(key, result[key])

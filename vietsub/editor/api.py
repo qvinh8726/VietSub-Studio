@@ -592,7 +592,7 @@ class EditorAPI:
         if not ffprobe:
             return None
         try:
-            info = renderer.probe_media(ffprobe, video_path)
+            info = renderer.probe_media(video_path, ffprobe)
             duration = float(info.get("duration") or 0)
             return round(duration * 1000) if duration > 0 else None
         except (OSError, ValueError, RuntimeError, KeyError, TypeError):
@@ -1184,7 +1184,7 @@ class EditorAPI:
             if not isinstance(text, str) or not text.strip() or len(text) > 250:
                 raise ValueError("Nghe thử cần một câu từ 1 đến 250 ký tự.")
             options = normalize({"tts_voice": data["voice"], "tts_provider": data.get("provider", "capcut_internal"),
-                                 "tts_speed": data.get("speed", 1), "tts_pitch": data.get("pitch", 0),
+                                 "tts_speed": data.get("speed", 1), "pitch_semitones": data.get("pitch", 0),
                                  "tts_fallback": data.get("allow_fallback", True)})
             config = self._tts_config(self.config(), options["tts_provider"])
             ffmpeg, ffprobe = self.ctx.ffmpeg(), self.ctx.ffprobe()
@@ -1198,7 +1198,7 @@ class EditorAPI:
                                              runtime_python=config.get("editor_runtime_python"), cancel=cancel, config=config,
                                              progress=renderer.tts_progress(self._progress_update(identifier, update)))
                 result = service.preview(text, options["tts_voice"], str(output), provider=options["tts_provider"],
-                                             speed=options["tts_speed"], pitch=options["tts_pitch"], allow_fallback=options["tts_fallback"])
+                                             speed=options["tts_speed"], pitch=options["pitch_semitones"], allow_fallback=options["tts_fallback"])
                 return {"output_path": str(output), "output_kind": "audio", "warnings": result.get("warnings", [])}
             with self.ctx.operation_admission_lock:
                 self._check_admission_open()

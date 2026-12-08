@@ -47,9 +47,11 @@
     const azureVoices = [{id: 'vi-VN-HoaiMyNeural', name: t('editor.hoai_my_nu'), language: 'vi-VN', provider: 'azure_speech'},
         {id: 'vi-VN-NamMinhNeural', name: t('editor.nam_minh_nam'), language: 'vi-VN', provider: 'azure_speech'}];
     const records = new Map(), voiceCache = {edge_tts: edgeVoices, capcut_internal: [], elevenlabs: [], azure_speech: azureVoices};
+    const openTabIds = [];
     let initialized = false, pendingSnapshot = null, current = null, capabilities = null;
     let optionControls = [], controlByKey = {}, capabilitySequence = 0, voiceSequence = 0;
-    let pollTimer = 0, pollGeneration = 0, drag = null, observer = null, renderedOutputKey = '';
+    let pollTimer = 0, pollGeneration = 0, bgPollTimer = 0, bgPollRunning = false, drag = null, observer = null, renderedOutputKey = '';
+    let activeInspectorTab = 'frame', pickerOpen = false, pickerSequence = 0, pendingVideoSeek = null, tabsEmptyNode = null;
     let editorGlossaries = [{id: 'default', name: t('editor.mac_dinh')}], editorActiveGlossaryId = 'default', editorGlossariesLoaded = false;
     let hookSequence = 0, applyPresetSequence = 0;
 
@@ -64,6 +66,11 @@
         if (!Object.hasOwn(value, 'text_color') && Object.hasOwn(value, 'primary_color')) options.text_color = value.primary_color;
         if (!Object.hasOwn(value, 'outline') && Object.hasOwn(value, 'outline_width')) options.outline = value.outline_width;
         if (!Object.hasOwn(value, 'outline_color') && Object.hasOwn(value, 'back_color')) options.outline_color = value.back_color;
+        // Single source of truth for TTS voice pitch: mirror pitch_semitones and legacy tts_pitch.
+        const hasPitch = Object.hasOwn(value, 'pitch_semitones');
+        const hasTtsPitch = Object.hasOwn(value, 'tts_pitch');
+        if (hasPitch && !hasTtsPitch) options.tts_pitch = options.pitch_semitones;
+        else if (hasTtsPitch && !hasPitch) options.pitch_semitones = options.tts_pitch;
         // Optional alias negotiates TTS-only pitch while old API responses remain readable.
         if (Object.hasOwn(value, 'tts_change_pitch')) {
             options.tts_change_pitch = value.tts_change_pitch;
@@ -77,6 +84,11 @@
         for (const [key, values] of Object.entries(choices)) if (!values.includes(options[key])) errors[key] = t('editor.lua_chon_khong_hop_le');
         for (const [key, [min, max]] of Object.entries(ranges)) {
             if (!finite(options[key]) || options[key] < min || options[key] > max) errors[key] = t('editor.nhap_so_tu_min_den', {min, max});
+        }
+        if (!errors.pitch_semitones && !errors.tts_pitch && options.pitch_semitones !== options.tts_pitch) {
+            const unifiedPitch = options.pitch_semitones === 0 ? options.tts_pitch : options.pitch_semitones;
+            options.pitch_semitones = unifiedPitch;
+            options.tts_pitch = unifiedPitch;
         }
         if (!errors.subtitle_max_words_per_chunk && !Number.isInteger(options.subtitle_max_words_per_chunk)) {
             errors.subtitle_max_words_per_chunk = t('editor.nhap_so_nguyen_tu_2');
@@ -138,7 +150,10 @@
     }
     function persistDraft(record) {
         const options = {...record.options};
-        for (const key of Object.keys(record.numericDraft)) options[key] = defaults[key];
+        for (const key of Object.keys(record.numericDraft)) {
+            options[key] = defaults[key];
+            if (key === 'pitch_semitones') options.tts_pitch = defaults.tts_pitch;
+        }
         const draft = record.dirty || record.recoveryRequired ? validatedDraft({job_id: record.jobId, options,
             numeric_draft: record.numericDraft, crop_draft: record.cropDraft, dirty: record.dirty,
             recovery_required: record.recoveryRequired, revision: record.revision}) : null;
@@ -160,7 +175,11 @@
         const draft = storedDrafts.get(record.jobId);
         if (!draft) return;
         record.options = clone(draft.options); record.numericDraft = {...draft.numeric_draft};
-        for (const [key, raw] of Object.entries(record.numericDraft)) record.options[key] = raw.trim() ? Number(raw) : NaN;
+        for (const [key, raw] of Object.entries(record.numericDraft)) {
+            const parsed = raw.trim() ? Number(raw) : NaN;
+            record.options[key] = parsed;
+            if (key === 'pitch_semitones') record.options.tts_pitch = parsed;
+        }
         record.cropDraft = draft.crop_draft ? {...draft.crop_draft} : null;
         if (record.cropDraft) {
             const box = cropFromDraft(record.cropDraft);
@@ -329,6 +348,7 @@
     }
     function checkForm() {
         const validation = validateOptions(current?.options || defaults), errors = validation.errors;
+        if (errors.pitch_semitones) delete errors.tts_pitch;
         if (current?.cropError) errors.crop_box = current.cropError;
         for (const control of optionControls) {
             const error = errors[control.dataset.editorOption];
@@ -387,6 +407,7 @@
         if ($('editor-subtitle-apply-all-btn')) $('editor-subtitle-apply-all-btn').disabled = !editable || busy || active || invalid || Boolean(current?.recoveryRequired);
         paintSrtStaleAlert();
         refreshSrtControls();
+        renderProjectTabs();
     }
     function paintSrtStaleAlert(record = current) {
         const alertBox = $('editor-srt-stale-alert');
@@ -422,7 +443,7 @@
     }
     function syncAudioControls() {
         const options = current?.options || defaults, video = $('editor-video');
-        for (const [id, key] of [['editor-speed-range', 'speed'], ['editor-pitch-range', 'pitch_semitones'], ['editor-outline-range', 'outline']]) {
+        for (const [id, key] of [['editor-speed-range', 'speed'], ['editor-tts-speed-range', 'tts_speed'], ['editor-pitch-range', 'pitch_semitones'], ['editor-outline-range', 'outline']]) {
             const input = $(id);
             if (input && finite(options[key])) input.value = String(options[key]);
         }
@@ -455,6 +476,7 @@
     function updateCropSummary() {
         const box = current?.options.crop_box;
         if (current) $('editor-crop').textContent = validCrop(box) ? t('editor.x_fixed_y_fixed2_rong', {fixed: box.x.toFixed(4), fixed2: box.y.toFixed(4), fixed3: box.width.toFixed(4), fixed4: box.height.toFixed(4)}) : t('editor.khong_dung_vung_che');
+        else if ($('editor-crop')) $('editor-crop').textContent = '';
     }
     function setCrop(box, writeInputs = true) {
         if (!canEdit() || (box !== null && !validCrop(box))) return;
@@ -851,6 +873,7 @@
                 if (last?.dataset?.srtField === 'text') last.disabled = rowLocked;
             }
         }
+        renderProjectTabs();
     }
     function populateEditorGlossaries(store) {
         if (store && Array.isArray(store.profiles) && store.profiles.length) {
@@ -1599,9 +1622,13 @@
         const value = control.type === 'checkbox' ? control.checked : numeric ? (raw.trim() ? Number(raw) : NaN) : control.value;
         if (Object.is(current.options[key], value) && (!numeric || !Object.hasOwn(current.numericDraft, key) || current.numericDraft[key] === raw)) return false;
         current.options[key] = value;
+        if (key === 'pitch_semitones') current.options.tts_pitch = value;
         if (key === 'change_audio_pitch' && Object.hasOwn(current.options, 'tts_change_pitch')) current.options.tts_change_pitch = value;
         if (numeric) {
-            if (validateOptions({...current.options, [key]: value}).errors[key]) current.numericDraft[key] = raw;
+            const candidate = key === 'pitch_semitones'
+                ? {...current.options, pitch_semitones: value, tts_pitch: value}
+                : {...current.options, [key]: value};
+            if (validateOptions(candidate).errors[key]) current.numericDraft[key] = raw;
             else delete current.numericDraft[key];
         }
         return true;
@@ -1759,6 +1786,348 @@
         try { await navigator.clipboard.writeText(input.value); notify(t('editor.da_sao_chep_lenh_app')); }
         catch (_) { input.focus(); input.select(); notify(t('editor.khong_truy_cap_duoc_clipboard'), 'error'); }
     }
+    // -- Browser-style multi-project tabs for batch Auto Edit workflows -----------
+    function tabLabel(record) {
+        if (!record) return '';
+        const manifest = record.snapshot?.manifest || {};
+        return String(manifest.project_name || manifest.metadata?.title || manifest.project_id || record.jobId);
+    }
+    function tabStatus(record) {
+        if (!record) return 'idle';
+        if (running(record)) return 'running';
+        if (record.task?.status === 'error') return 'error';
+        if (record.videoOutput || record.task?.status === 'success' || record.snapshot?.manifest?.stages?.editor?.status === 'success') return 'success';
+        return 'idle';
+    }
+    function tabStatusText(status) {
+        if (status === 'running') return t('editor.tab_trang_thai_dang_chay');
+        if (status === 'success') return t('editor.tab_trang_thai_xong');
+        if (status === 'error') return t('editor.tab_trang_thai_loi');
+        return t('editor.tab_trang_thai_san_sang');
+    }
+    function finishedTabIds() {
+        return openTabIds.filter(id => {
+            const record = records.get(id);
+            return Boolean(record && tabStatus(record) === 'success' && !running(record) && !record.dirty && !record.srtDirty);
+        });
+    }
+    function renderProjectTabs() {
+        if (!initialized) return;
+        const strip = $('editor-project-tabs');
+        if (!strip) return;
+        const empty = tabsEmptyNode || $('editor-tabs-empty');
+        if (empty) {
+            tabsEmptyNode = empty;
+            empty.hidden = openTabIds.length > 0;
+        }
+        const nodes = [];
+        if (empty) nodes.push(empty);
+        for (const jobId of openTabIds) {
+            const record = records.get(jobId);
+            if (!record) continue;
+            const active = current?.jobId === jobId;
+            const status = tabStatus(record);
+            const label = tabLabel(record);
+            const statusLabel = tabStatusText(status);
+            const hasUnsaved = Boolean(record.dirty || record.srtDirty);
+
+            const wrap = document.createElement('div');
+            wrap.className = 'editor-project-tab';
+            wrap.setAttribute('role', 'presentation');
+            wrap.dataset.tabJobId = jobId;
+            wrap.dataset.active = String(active);
+            wrap.dataset.status = status;
+
+            const selectBtn = document.createElement('button');
+            selectBtn.type = 'button';
+            selectBtn.className = 'editor-tab-select';
+            selectBtn.setAttribute('role', 'tab');
+            selectBtn.setAttribute('aria-selected', String(active));
+            selectBtn.setAttribute('aria-controls', 'editor-project');
+            selectBtn.tabIndex = active ? 0 : -1;
+            selectBtn.dataset.tabJobId = jobId;
+            selectBtn.title = `${label} · ${statusLabel}`;
+
+            const dot = document.createElement('span');
+            dot.className = 'editor-tab-dot';
+            dot.dataset.status = status;
+            dot.setAttribute('aria-hidden', 'true');
+            selectBtn.appendChild(dot);
+
+            const titleSpan = document.createElement('span');
+            titleSpan.className = 'editor-tab-title';
+            titleSpan.textContent = label;
+            selectBtn.appendChild(titleSpan);
+
+            if (hasUnsaved) {
+                const dirtySpan = document.createElement('span');
+                dirtySpan.className = 'editor-tab-dirty';
+                dirtySpan.textContent = '•';
+                dirtySpan.setAttribute('aria-hidden', 'true');
+                selectBtn.appendChild(dirtySpan);
+            }
+
+            const closeBtn = document.createElement('button');
+            closeBtn.type = 'button';
+            closeBtn.className = 'editor-tab-close';
+            closeBtn.textContent = '\u00d7';
+            closeBtn.dataset.tabCloseId = jobId;
+            const closeLabel = t('editor.dong_tab_value', {value: label});
+            closeBtn.setAttribute('aria-label', closeLabel);
+            closeBtn.title = closeLabel;
+
+            wrap.appendChild(selectBtn);
+            wrap.appendChild(closeBtn);
+            nodes.push(wrap);
+        }
+        strip.replaceChildren(...nodes);
+        const closeDoneBtn = $('editor-tabs-close-done-btn');
+        if (closeDoneBtn) {
+            const doneCount = finishedTabIds().length;
+            closeDoneBtn.hidden = doneCount === 0;
+            closeDoneBtn.disabled = doneCount === 0;
+        }
+    }
+    function saveCurrentTabViewState() {
+        if (!current) return;
+        const video = $('editor-video');
+        if (video && finite(video.currentTime) && video.currentTime >= 0) current.videoTime = video.currentTime;
+        current.inspectorTab = activeInspectorTab;
+    }
+    function applyTabVideoSeek(record) {
+        const video = $('editor-video');
+        const target = finite(record?.videoTime) && record.videoTime > 0 ? record.videoTime : 0;
+        if (!video || target <= 0) { pendingVideoSeek = null; return; }
+        if (video.readyState >= 1) {
+            pendingVideoSeek = null;
+            video.currentTime = target;
+        } else {
+            pendingVideoSeek = {jobId: record.jobId, time: target};
+        }
+    }
+    function clearCurrentWorkspace() {
+        clearSrtSearchTimer(); endDrag(); stopPolling(); voiceSequence++; hookSequence++;
+        current = null; renderedOutputKey = null; pendingVideoSeek = null;
+        if ($('editor-srt-search')) $('editor-srt-search').value = '';
+        if ($('editor-srt-replace')) $('editor-srt-replace').value = '';
+        if ($('editor-srt-status')) { $('editor-srt-status').textContent = ''; $('editor-srt-status').dataset.state = ''; }
+        if ($('editor-hooks-status')) { $('editor-hooks-status').textContent = ''; $('editor-hooks-status').dataset.state = ''; }
+        renderHooksList(null);
+        renderSrtList();
+        paintTask();
+        paintOutput();
+        syncOverlay();
+        updateCropSummary();
+        if (typeof window.VietSubWorkbench?.clearProject === 'function') {
+            window.VietSubWorkbench.clearProject('editor');
+        } else {
+            if ($('editor-empty')) $('editor-empty').hidden = false;
+            if ($('editor-video')) { $('editor-video').pause?.(); $('editor-video').hidden = true; }
+            if ($('editor-video-placeholder')) $('editor-video-placeholder').hidden = false;
+        }
+        refreshControls();
+        renderProjectTabs();
+        notify(t('editor.da_dong_tab_project'));
+    }
+    function switchTab(jobId, {focus = false, silent = false} = {}) {
+        if (!initialized || !openTabIds.includes(jobId)) return false;
+        const record = records.get(jobId);
+        if (!record) return false;
+        setTabsPickerOpen(false);
+        if (current !== record) {
+            saveCurrentTabViewState();
+            clearSrtSearchTimer(); endDrag(); stopPolling(); voiceSequence++; hookSequence++;
+            current = record; renderedOutputKey = null;
+            if ($('editor-srt-search')) $('editor-srt-search').value = record.srtSearch || '';
+            if ($('editor-srt-replace')) $('editor-srt-replace').value = '';
+            if ($('editor-srt-status')) {
+                $('editor-srt-status').textContent = record.srtStatusMessage || '';
+                $('editor-srt-status').dataset.state = record.srtStatusState || '';
+            }
+            if ($('editor-hooks-status')) {
+                $('editor-hooks-status').textContent = '';
+                $('editor-hooks-status').dataset.state = '';
+            }
+            window.VietSubWorkbench?.syncProject?.('editor', record.snapshot);
+            if (record.inspectorTab && record.inspectorTab !== activeInspectorTab) {
+                activeInspectorTab = record.inspectorTab;
+                window.VietSubWorkbench?.selectInspector?.('editor', record.inspectorTab, false);
+            }
+            applyTabVideoSeek(record);
+            writeForm(); paintTask(); paintOutput(); renderSrtList(); renderHooksList(record); syncVideoCueTime(false);
+            if (running(record)) startPolling(record); else stopPolling();
+            if (!silent) notify(t('editor.da_chuyen_sang_tab_name', {name: tabLabel(record)}));
+        }
+        renderProjectTabs();
+        ensureBackgroundPolling();
+        if (focus) {
+            const btn = [...($('editor-project-tabs')?.querySelectorAll?.('[data-tab-job-id]') || [])]
+                .find(node => node.tagName === 'BUTTON' && node.dataset?.tabJobId === jobId);
+            btn?.focus?.({preventScroll: true});
+            btn?.scrollIntoView?.({block: 'nearest', inline: 'nearest'});
+        }
+        return true;
+    }
+    function closeTab(jobId, {force = false} = {}) {
+        const idx = openTabIds.indexOf(jobId);
+        if (idx < 0) return false;
+        const record = records.get(jobId);
+        if (!force && record) {
+            if (running(record)) {
+                if (typeof window.confirm === 'function' && !window.confirm(t('editor.tab_dang_chay_xac_nhan_dong', {name: tabLabel(record)}))) return false;
+            } else if (record.dirty || record.srtDirty) {
+                if (typeof window.confirm === 'function' && !window.confirm(t('editor.tab_chua_luu_xac_nhan_dong', {name: tabLabel(record)}))) return false;
+            }
+        }
+        openTabIds.splice(idx, 1);
+        if (current?.jobId === jobId) {
+            if (openTabIds.length > 0) {
+                const nextId = openTabIds[Math.min(idx, openTabIds.length - 1)];
+                switchTab(nextId, {silent: true});
+            } else {
+                clearCurrentWorkspace();
+            }
+        } else {
+            renderProjectTabs();
+        }
+        ensureBackgroundPolling();
+        return true;
+    }
+    function closeFinishedTabs() {
+        const doneIds = finishedTabIds();
+        if (!doneIds.length) { notify(t('editor.khong_co_tab_da_xong')); return 0; }
+        let closed = 0;
+        for (const id of doneIds) {
+            if (closeTab(id, {force: true})) closed++;
+        }
+        if (closed > 0) notify(t('editor.da_dong_count_tab_xong', {count: closed}));
+        return closed;
+    }
+    function stopBackgroundPolling() {
+        clearTimeout(bgPollTimer);
+        bgPollTimer = 0;
+    }
+    function backgroundRunningTabs() {
+        return openTabIds
+            .map(id => records.get(id))
+            .filter(record => record && record !== current && running(record) && record.task?.id && (record.bgPollFailures || 0) < 5);
+    }
+    function ensureBackgroundPolling() {
+        const pending = backgroundRunningTabs();
+        if (!pending.length) { stopBackgroundPolling(); return; }
+        if (bgPollTimer || bgPollRunning) return;
+        bgPollTimer = setTimeout(pollBackgroundTabs, 2000);
+    }
+    async function pollBackgroundTabs() {
+        bgPollTimer = 0;
+        const targets = backgroundRunningTabs();
+        if (!targets.length) return;
+        bgPollRunning = true;
+        try {
+            for (const record of targets) {
+                if (record === current || !running(record) || !record.task?.id) continue;
+                const taskId = record.task.id;
+                try {
+                    const data = await request(`/api/editor/jobs/${encodeURIComponent(taskId)}`);
+                    const task = data.task || data;
+                    if (record.task?.id !== taskId) continue;
+                    if (!validTask(task, record.jobId, record.previewTask) || task.id !== taskId) continue;
+                    record.task = task;
+                    record.bgPollFailures = 0;
+                    if (!running(record) && record.srtLocked) {
+                        record.srtLocked = false;
+                        record.srtLockReason = '';
+                    }
+                    acceptOutput(record, task);
+                    if (task.status === 'success' && record.srtStaleAssets) {
+                        if (task.action === 'render') record.srtStaleAssets.edited_video = false;
+                        if (task.action === 'tts') record.srtStaleAssets.tts_audio = false;
+                    }
+                } catch (_) {
+                    record.bgPollFailures = (record.bgPollFailures || 0) + 1;
+                }
+            }
+        } finally {
+            bgPollRunning = false;
+            renderProjectTabs();
+            ensureBackgroundPolling();
+        }
+    }
+    function setTabsPickerOpen(open) {
+        const picker = $('editor-tabs-picker'), btn = $('editor-tabs-add-btn');
+        if (!picker || !btn) return;
+        pickerOpen = Boolean(open);
+        picker.hidden = !pickerOpen;
+        btn.setAttribute('aria-expanded', String(pickerOpen));
+        if (pickerOpen) loadTabsPicker();
+    }
+    async function loadTabsPicker() {
+        const statusEl = $('editor-tabs-picker-status'), listEl = $('editor-tabs-picker-list');
+        if (!statusEl || !listEl) return;
+        const seq = ++pickerSequence;
+        statusEl.textContent = t('editor.dang_nap_danh_sach_project');
+        statusEl.dataset.state = '';
+        listEl.replaceChildren();
+        try {
+            const data = await request('/api/queue?status=success&limit=50');
+            if (seq !== pickerSequence || !pickerOpen) return;
+            const jobs = (Array.isArray(data?.jobs) ? data.jobs : [])
+                .filter(job => job && typeof job.id === 'string' && job.id && job.status === 'success' && job.result_ready !== false);
+            if (!jobs.length) {
+                statusEl.textContent = t('editor.khong_co_project_san_sang');
+                return;
+            }
+            statusEl.textContent = '';
+            const items = jobs.map(job => {
+                const isOpen = openTabIds.includes(job.id);
+                const item = document.createElement('button');
+                item.type = 'button';
+                item.className = 'editor-tabs-picker-item';
+                item.setAttribute('role', 'listitem');
+                item.dataset.pickerJobId = job.id;
+                const name = document.createElement('span');
+                name.className = 'editor-tabs-picker-name';
+                name.textContent = String(job.project_name || job.video_title || job.id);
+                item.appendChild(name);
+                if (isOpen) {
+                    const badge = document.createElement('span');
+                    badge.className = 'editor-tabs-picker-badge';
+                    badge.textContent = t('editor.tab_da_mo');
+                    item.appendChild(badge);
+                }
+                return item;
+            });
+            listEl.replaceChildren(...items);
+        } catch (error) {
+            if (seq !== pickerSequence || !pickerOpen) return;
+            statusEl.textContent = error.message;
+            statusEl.dataset.state = 'error';
+        }
+    }
+    async function openProjectInNewTab(jobId) {
+        if (!jobId) return;
+        if (openTabIds.includes(jobId)) {
+            switchTab(jobId, {focus: true});
+            return;
+        }
+        const statusEl = $('editor-tabs-picker-status');
+        if (statusEl) { statusEl.textContent = t('editor.dang_mo_project_trong_tab'); statusEl.dataset.state = ''; }
+        try {
+            const snapshot = await request(`/api/projects/${encodeURIComponent(jobId)}/handoff`, {
+                method: 'POST', body: JSON.stringify({workspace: 'editor'}),
+            });
+            if (!snapshot?.manifest || snapshot.job_id !== jobId) throw new Error(t('editor.cau_hinh_auto_edit_tra'));
+            setTabsPickerOpen(false);
+            if (typeof window.VietSubWorkbench?.projectReceived === 'function') {
+                window.VietSubWorkbench.projectReceived('editor', snapshot);
+            } else {
+                projectReceived(snapshot);
+            }
+        } catch (error) {
+            if (statusEl && pickerOpen) { statusEl.textContent = error.message; statusEl.dataset.state = 'error'; }
+            else notify(error.message, 'error');
+        }
+    }
     function projectReceived(snapshot, {refresh = false} = {}) {
         if (!snapshot?.manifest || typeof snapshot.job_id !== 'string' || !snapshot.job_id) return;
         if (!initialized) { pendingSnapshot = snapshot; return; }
@@ -1768,7 +2137,8 @@
             const crop = validCrop(snapshot.manifest.crop_box) ? {...snapshot.manifest.crop_box} : null;
             record = {jobId: snapshot.job_id, snapshot, options: {...defaults, crop_box: crop}, dirty: false, revision: 0,
                 loaded: false, loading: false, loadFailed: false, recoveryRequired: false, busy: '', cropError: '', cropDraft: null,
-                numericDraft: {}, draftPersisted: false, lastCrop: crop, task: null, output: null, videoOutput: null, pollFailures: 0,
+                numericDraft: {}, draftPersisted: false, lastCrop: crop, task: null, output: null, videoOutput: null, pollFailures: 0, bgPollFailures: 0,
+                videoTime: 0, inspectorTab: activeInspectorTab,
                 srtCues: [], srtDirty: false, srtLoaded: false, srtLoading: false, srtLoadFailed: false, srtSaving: false, srtRevision: 0,
                 srtHasRaw: false, srtHasBackup: false, srtLocked: false, srtLockReason: '', srtSearch: '', srtInvalidCount: 0,
                 srtStatusMessage: '', srtStatusState: '',
@@ -1777,11 +2147,13 @@
                 hooks: [], hooksBusy: false};
             restoreDraft(record); records.set(record.jobId, record);
         }
+        if (!openTabIds.includes(record.jobId)) openTabIds.push(record.jobId);
         record.snapshot = snapshot;
         if (snapshot.srt_stale_assets && typeof snapshot.srt_stale_assets === 'object') {
             record.srtStaleAssets = {edited_video: Boolean(snapshot.srt_stale_assets.edited_video), tts_audio: Boolean(snapshot.srt_stale_assets.tts_audio)};
         }
         if (current !== record) {
+            saveCurrentTabViewState();
             clearSrtSearchTimer(); endDrag(); stopPolling(); voiceSequence++; hookSequence++; current = record; renderedOutputKey = null;
             if ($('editor-srt-search')) $('editor-srt-search').value = record.srtSearch || '';
             if ($('editor-srt-replace')) $('editor-srt-replace').value = '';
@@ -1793,9 +2165,16 @@
                 $('editor-hooks-status').textContent = '';
                 $('editor-hooks-status').dataset.state = '';
             }
+            if (record.inspectorTab && record.inspectorTab !== activeInspectorTab) {
+                activeInspectorTab = record.inspectorTab;
+                window.VietSubWorkbench?.selectInspector?.('editor', record.inspectorTab, false);
+            }
+            applyTabVideoSeek(record);
             writeForm(); paintTask(); paintOutput(); renderSrtList(); renderHooksList(record); syncVideoCueTime(false);
             if (record.task && running(record)) startPolling(record);
         } else { updateCropSummary(); refreshControls(); syncOverlay(); }
+        renderProjectTabs();
+        ensureBackgroundPolling();
         $('editor-empty').hidden = true; $('editor-project').hidden = false;
         $('editor-project-status').textContent = snapshot.ready ? t('editor.project_san_sang_cho_auto') : t('editor.project_thieu_video_hoac_phu');
         if (refresh || (!record.loaded && !record.loading)) {
@@ -1856,7 +2235,12 @@
             record.loaded = true; record.loadFailed = true;
             if (current === record) notify(t('editor.message_ban_chinh_sua_hien', {message: error.message}), 'error');
         } finally {
-            if (record.loadSequence === sequence) { record.loading = false; if (current === record) refreshControls(); }
+            if (record.loadSequence === sequence) {
+                record.loading = false;
+                if (current === record) refreshControls();
+                renderProjectTabs();
+                ensureBackgroundPolling();
+            }
         }
     }
     async function withAction(kind, action) {
@@ -1869,15 +2253,19 @@
             }
             if (current === record) notify(`${error.message}${error.uncertainMutation ? t('editor.phan_hoi_co_the_da') : ''}`, 'error');
         }
-        finally { record.busy = ''; if (current === record) refreshControls(); }
+        finally {
+            record.busy = '';
+            if (current === record) refreshControls();
+            else renderProjectTabs();
+            ensureBackgroundPolling();
+        }
     }
     function checkedOptions() {
         syncFormOptions();
         const validation = checkForm();
         if (Object.keys(validation.errors).length) throw new Error(t('editor.kiem_tra_cac_truong_duoc'));
-        // Every new UI request opts into voice-only pitch. Keep legacy DOM/data
-        // keys for integrations and write the explicit alias alongside them.
-        return {...validation.options, tts_change_pitch: validation.options.change_audio_pitch};
+        // Every new UI request opts into voice-only pitch and mirrors pitch_semitones <-> tts_pitch.
+        return {...validation.options, tts_pitch: validation.options.pitch_semitones, tts_change_pitch: validation.options.change_audio_pitch};
     }
     async function save() {
         if ($('editor-save-btn').disabled) return;
@@ -1925,7 +2313,7 @@
             const text = $('editor-tts-preview-text').value.trim();
             if (!text || text.length > 250) throw new Error(t('editor.noi_dung_nghe_thu_can'));
             const data = await request('/api/editor/tts/preview', {method: 'POST', timeoutMs: 30000, body: JSON.stringify({text,
-                voice: options.tts_voice, provider: options.tts_provider, speed: options.tts_speed, pitch: options.tts_pitch, allow_fallback: options.tts_fallback})});
+                voice: options.tts_voice, provider: options.tts_provider, speed: options.tts_speed, pitch: options.pitch_semitones, allow_fallback: options.tts_fallback})});
             const task = data.task || data;
             if (!validTask(task, record.jobId, true)) throw new Error(t('editor.tac_vu_nghe_thu_khong'));
             record.task = task; record.previewTask = true; record.pollFailures = 0; acceptOutput(record, task);
@@ -2131,7 +2519,13 @@
         $('editor-crop-box').addEventListener('lostpointercapture', endDrag);
         window.addEventListener('pointermove', pointerMove); window.addEventListener('pointerup', endDrag); window.addEventListener('pointercancel', endDrag);
         window.addEventListener('blur', endDrag); window.addEventListener('resize', () => { endDrag(); syncOverlay(); });
-        for (const type of ['loadedmetadata', 'loadeddata']) $('editor-video').addEventListener(type, () => { syncOverlay(); syncAudioControls(); syncVideoCueTime(false); });
+        for (const type of ['loadedmetadata', 'loadeddata']) $('editor-video').addEventListener(type, () => {
+            if (pendingVideoSeek && current?.jobId === pendingVideoSeek.jobId && pendingVideoSeek.time > 0) {
+                const target = pendingVideoSeek.time; pendingVideoSeek = null;
+                $('editor-video').currentTime = target;
+            }
+            syncOverlay(); syncAudioControls(); syncVideoCueTime(false);
+        });
         for (const type of ['timeupdate', 'seeked']) $('editor-video').addEventListener(type, () => syncVideoCueTime(true));
         $('editor-srt-add-btn')?.addEventListener('click', insertSrtCue);
         $('editor-srt-save-btn')?.addEventListener('click', () => saveSrt(current));
@@ -2183,6 +2577,54 @@
         });
         document.addEventListener('vietsub:audio-settings-updated', () => {
             loadCapabilities({refreshVoicesStatus: true});
+        });
+        document.addEventListener('vietsub:inspector-change', event => {
+            const panel = String(event?.detail?.panel || '');
+            const match = /^editor-inspector-(frame|audio|subtitle|export)-panel$/.exec(panel);
+            if (match) {
+                activeInspectorTab = match[1];
+                if (current) current.inspectorTab = activeInspectorTab;
+            }
+        });
+        const tabsStrip = $('editor-project-tabs');
+        if (tabsStrip) {
+            tabsStrip.addEventListener('click', event => {
+                const closeBtn = event.target?.closest?.('[data-tab-close-id]') || (event.target?.dataset?.tabCloseId ? event.target : null);
+                if (closeBtn) { closeTab(closeBtn.dataset.tabCloseId); return; }
+                const tabBtn = event.target?.closest?.('[data-tab-job-id]') || (event.target?.dataset?.tabJobId ? event.target : null);
+                if (tabBtn?.dataset?.tabJobId) switchTab(tabBtn.dataset.tabJobId, {focus: true});
+            });
+            tabsStrip.addEventListener('keydown', event => {
+                if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key) || openTabIds.length < 2) return;
+                const activeIdx = openTabIds.indexOf(current?.jobId || '');
+                if (activeIdx < 0) return;
+                event.preventDefault();
+                const nextIdx = event.key === 'Home' ? 0 : event.key === 'End' ? openTabIds.length - 1
+                    : (activeIdx + (event.key === 'ArrowRight' ? 1 : -1) + openTabIds.length) % openTabIds.length;
+                switchTab(openTabIds[nextIdx], {focus: true});
+            });
+        }
+        $('editor-tabs-add-btn')?.addEventListener('click', () => setTabsPickerOpen(!pickerOpen));
+        $('editor-tabs-close-done-btn')?.addEventListener('click', closeFinishedTabs);
+        $('editor-tabs-go-vietsub-btn')?.addEventListener('click', () => {
+            setTabsPickerOpen(false);
+            window.VietSubWorkbench?.focusSource?.();
+        });
+        $('editor-tabs-picker-list')?.addEventListener('click', event => {
+            const item = event.target?.closest?.('[data-picker-job-id]') || (event.target?.dataset?.pickerJobId ? event.target : null);
+            if (item?.dataset?.pickerJobId) openProjectInNewTab(item.dataset.pickerJobId);
+        });
+        document.addEventListener('click', event => {
+            if (!pickerOpen) return;
+            const bar = $('editor-tabs-bar');
+            if (bar && !bar.contains?.(event.target)) setTabsPickerOpen(false);
+        });
+        document.addEventListener('keydown', event => {
+            if (pickerOpen && event.key === 'Escape') {
+                event.preventDefault();
+                setTabsPickerOpen(false);
+                $('editor-tabs-add-btn')?.focus?.({preventScroll: true});
+            }
         });
         $('editor-suggest-hooks-btn')?.addEventListener('click', suggestHooks);
         $('editor-hooks-list')?.addEventListener('click', event => {
@@ -2289,7 +2731,7 @@
         $('editor-draft-btn')?.addEventListener('click', exportDraft);
         $('editor-subtitle-default-style-btn')?.addEventListener('click', applyDefaultSubtitleStyle);
         $('editor-subtitle-apply-all-btn')?.addEventListener('click', applyStyleToAllMainSubtitles);
-        for (const [id, key] of [['editor-speed-range', 'speed'], ['editor-pitch-range', 'pitch_semitones'], ['editor-outline-range', 'outline']]) {
+        for (const [id, key] of [['editor-speed-range', 'speed'], ['editor-tts-speed-range', 'tts_speed'], ['editor-pitch-range', 'pitch_semitones'], ['editor-outline-range', 'outline']]) {
             $(id)?.addEventListener('input', event => setAudioOption(key, Number(event.target.value)));
         }
         $('editor-isolate-vocals')?.addEventListener('change', event => setAudioOption('audio_mode', event.target.checked ? 'instrumental' : 'original'));
@@ -2316,7 +2758,7 @@
         refreshControls(); loadCapabilities();
         if (pendingSnapshot) { const snapshot = pendingSnapshot; pendingSnapshot = null; projectReceived(snapshot); }
     }
-    window.VietSubEditor = {init, projectReceived,
+    window.VietSubEditor = {init, projectReceived, switchTab, closeTab, closeFinishedTabs,
         state: () => ({job_id: current?.jobId || '', options: current ? clone(current.options) : null, dirty: Boolean(current?.dirty),
             task: current?.task ? clone(current.task) : null, loading: Boolean(current?.loading), busy: current?.busy || '',
             revision: current?.revision || 0, loadFailed: Boolean(current?.loadFailed), recoveryRequired: Boolean(current?.recoveryRequired),
@@ -2325,7 +2767,12 @@
             output: current?.output ? clone(current.output) : null, videoOutput: current?.videoOutput ? clone(current.videoOutput) : null,
             srtDirty: Boolean(current?.srtDirty), srtCount: current?.srtCues?.length || 0, srtInvalidCount: current?.srtInvalidCount || 0,
             activeCueIndex: current ? current.activeCueIndex : -1, srtHasBackup: Boolean(current?.srtHasBackup),
-            srtStaleAssets: current?.srtStaleAssets ? {...current.srtStaleAssets} : {edited_video: false, tts_audio: false}}),
+            srtStaleAssets: current?.srtStaleAssets ? {...current.srtStaleAssets} : {edited_video: false, tts_audio: false},
+            tabs: openTabIds.map(id => {
+                const rec = records.get(id);
+                return {job_id: id, title: tabLabel(rec), status: tabStatus(rec), active: current?.jobId === id,
+                    dirty: Boolean(rec?.dirty || rec?.srtDirty), inspector_tab: rec?.inspectorTab || 'frame'};
+            })}),
         helpers: {actionableWarnings, applySubtitleCase, estimatedDuration, defaults, validateOptions, validCrop, containRect, adjustCrop, safeOutputUrl, validTask, draftStorageKey, validatedDraft,
             formatSrtTimestamp, parseSrtTimestamp, findActiveCueIndex, sliceWordsBalanced, srtWindow}};
     window.addEventListener('load', init);

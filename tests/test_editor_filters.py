@@ -347,6 +347,35 @@ class AssTests(unittest.TestCase):
                         self.assertGreater(e1, s1)
                         self.assertLessEqual(e1, s2, f"1-frame overlap detected: {e1} > {s2} in {anim}@{speed}")
 
+    def test_simultaneous_cue_group_stays_parallel_and_never_overlaps_following_cue(self):
+        # Cues 1 & 2 share identical start_ms (simultaneous); cue 3 starts right at their
+        # centisecond boundary (1995ms -> 199cs). BOTH cue 1 and cue 2 must clamp to <= 199cs.
+        self.srt.write_text(
+            "1\n00:00:01,000 --> 00:00:02,005\nDòng song song một\n\n"
+            "2\n00:00:01,000 --> 00:00:02,000\nDòng song song hai\n\n"
+            "3\n00:00:01,995 --> 00:00:03,000\nCâu kế tiếp\n",
+            encoding="utf-8",
+        )
+
+        def to_cs(ts):
+            h, m, rest = ts.split(":")
+            s, cs = rest.split(".")
+            return ((int(h) * 60 + int(m)) * 60 + int(s)) * 100 + int(cs)
+
+        for anim in ("static", "karaoke_highlight", "word_pop"):
+            with self.subTest(animation=anim):
+                text = self.read_ass({"subtitle_animation": anim})
+                events = [row for row in text.splitlines() if row.startswith("Dialogue:")]
+                c1_events = [row for row in events if "một" in row or "Dòng" in row and "hai" not in row]
+                c3_events = [row for row in events if "Câu" in row or "kế" in row or "tiếp" in row]
+                self.assertTrue(c1_events and c3_events)
+                c3_start = min(to_cs(row.split(",", 9)[1]) for row in c3_events)
+                for row in events:
+                    if row in c3_events:
+                        continue
+                    fields = row.split(",", 9)
+                    self.assertLessEqual(to_cs(fields[2]), c3_start, f"Simultaneous cue overlapped cue 3 in {anim}: {row}")
+
     def test_capcut_anton_case_mode_outline_color_and_border_style(self):
         self.srt.write_text("1\n00:00:00,000 --> 00:00:02,000\nđường đi về nhà. ngày mai tươi sáng!\n", encoding="utf-8")
         upper = self.read_ass({

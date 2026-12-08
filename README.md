@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="https://github.com/qvinh8726/VietSub-Studio/actions/workflows/tests.yml"><img alt="Trạng thái CI trên nhánh main" src="https://img.shields.io/github/actions/workflow/status/qvinh8726/VietSub-Studio/tests.yml?branch=main&amp;label=CI"></a>
-  <a href="https://github.com/qvinh8726/VietSub-Studio/releases/latest"><img alt="Phiên bản v3.2.0" src="https://img.shields.io/badge/version-v3.2.0-4c8bf5"></a>
+  <a href="https://github.com/qvinh8726/VietSub-Studio/releases/latest"><img alt="Phiên bản v3.3.0" src="https://img.shields.io/badge/version-v3.3.0-4c8bf5"></a>
   <a href="https://github.com/qvinh8726/VietSub-Studio/releases/latest"><img alt="Bản phát hành mới nhất trên GitHub" src="https://img.shields.io/github/v/release/qvinh8726/VietSub-Studio?display_name=tag&amp;label=latest%20release"></a>
   <img alt="Nền tảng Windows 10 và 11 x64" src="https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0078D4">
   <a href=".github/workflows/tests.yml"><img alt="Python 3.12+" src="https://img.shields.io/badge/Python-3.12%2B-3776ab"></a>
@@ -27,7 +27,7 @@
   <a href="docs/guides/troubleshooting-v3.md">Khắc phục sự cố</a>
 </p>
 
-> **VietSub Studio v3.2.0** nâng cấp toàn diện chất lượng xuất bản: **TTS giữ formant tự nhiên** (chống cắt cụt đuôi audio, tự lọc tiếng cười/thán từ thuần túy), **chuẩn hóa & AI rà soát SRT** (xưng hô, viết hoa, lấp đoạn cuối thiếu), **chống đè sub 1 frame**, **dải blur làm mềm biên**, **bộ tùy chỉnh phụ đề kiểu CapCut với font mặc định Anton (`TT`/`tt`/`Tt`, viền & màu)** và **Local MCP Bridge**, trên nền giao diện desktop **v3.1 Sakuga VFX (100% offline)**, **SQLite WAL + SSE**, **ASR (`faster-whisper`)**, **TTS chính thức (ElevenLabs & Azure AI Speech)** và **FFmpeg 8 & 9**. Xem chi tiết lịch sử thay đổi tại [CHANGELOG.md](CHANGELOG.md).
+> **VietSub Studio v3.3.0** hoàn thiện quy trình sản xuất hàng loạt trong **Auto Edit** với **thanh Tab nhiều Project kiểu trình duyệt** (chuyển tab giữ nguyên trạng thái, polling nền tab đang chạy, mở nhanh bằng `+`, **Đóng tab đã xong**), **bố cục 3 cột tối ưu so sánh song song Video nguồn / Kết quả Auto Edit**, và **hợp nhất điều khiển Cao độ & Tốc độ TTS về một nguồn duy nhất (Single Source of Truth)** — kế thừa trọn vẹn bộ nâng cấp chất lượng xuất bản **v3.2** (**TTS giữ formant tự nhiên**, chống cắt cụt đuôi audio, lọc thán từ, **chuẩn hóa & AI rà soát SRT**, chống đè sub 1 frame, blur làm mềm biên, phụ đề kiểu CapCut với font **Anton**, **Local MCP Bridge**), giao diện desktop **v3.1 Sakuga VFX (100% offline)**, **SQLite WAL + SSE**, **ASR (`faster-whisper`)**, **TTS chính thức (ElevenLabs & Azure AI Speech)** và **FFmpeg 8 & 9**. Xem chi tiết lịch sử thay đổi tại [CHANGELOG.md](CHANGELOG.md).
 
 VietSub Studio gom trọn chuỗi công cụ tải video, bóc phụ đề (OCR hoặc ASR), dịch thuật kèm Từ điển, biên tập FFmpeg/TTS và xếp hàng xuất bản vào một ứng dụng desktop cục bộ trên Windows. Video, phụ đề và thành phẩm được lưu tại máy; dịch thuật, TTS trực tuyến và xuất bản chỉ gửi dữ liệu khi bạn chủ động chọn dùng.
 
@@ -35,7 +35,7 @@ VietSub Studio gom trọn chuỗi công cụ tải video, bóc phụ đề (OCR 
 
 ## Mục lục
 
-- [Điểm mới nổi bật của v3.2.0](#whats-new-v3)
+- [Điểm mới nổi bật của v3.3.0](#whats-new-v3)
 - [Kiến trúc hệ thống & Ba workspace](#architecture)
 - [Tài liệu & Hướng dẫn chi tiết](#docs-index)
 - [So sánh phương thức cài đặt](#install-methods)
@@ -48,10 +48,11 @@ VietSub Studio gom trọn chuỗi công cụ tải video, bóc phụ đề (OCR 
 ---
 
 <a id="whats-new-v3"></a>
-## Điểm mới nổi bật của v3.2.0
+## Điểm mới nổi bật của v3.3.0
 
 | Nhóm nâng cấp | Chi tiết chính |
 |---|---|
+| **Multi-Project Tabs & Hợp nhất TTS Pitch (v3.3)** | Bổ sung **thanh Tab nhiều Project kiểu trình duyệt** ngay đầu Auto Edit (hiển thị tên project, chấm trạng thái trực tiếp `Đang chạy`/`Hoàn tất`/`Lỗi`/`Sẵn sàng`, dấu chưa lưu, nút `×`, nút `+` mở project mới và nút **Đóng tab đã xong**), tự động poll nền cho tab không active đang chạy và bảo toàn trạng thái riêng từng tab khi chuyển đổi; **bố cục 3 cột tối ưu** đặt **Video nguồn** và **Kết quả Auto Edit** song song trên cùng hàng với **Trình sửa SRT** ngay dưới; **hợp nhất Cao độ & Tốc độ TTS** về một cụm điều khiển đồng bộ hai chiều duy nhất (không còn lệch hoặc cộng dồn pitch). |
 | **Chất lượng xuất bản & Phụ đề kiểu CapCut (v3.2)** | Bổ sung font **Anton** đầy đủ dấu tiếng Việt làm mặc định (`capcut`), chip chuyển chữ `Gốc`/`TT`/`tt`/`Tt`, tùy chỉnh **Màu chữ**, **Màu viền**, độ dày **Viền chữ**, **Kiểu viền / nền** (`Viền chữ nổi` / `Hộp nền mờ`), nút **Kiểu mặc định** & **Áp dụng cho tất cả phụ đề chính**; triệt tiêu lỗi đè sub 1 frame sau làm tròn centisecond; làm mềm biên dải `boxblur` bằng smoothstep alpha 1-frame. |
 | **TTS giữ formant, chống cắt đuôi & AI rà SRT (v3.2)** | Pitch mặc định trung tính `0` và ưu tiên FFmpeg `rubberband` (`formant=preserved`) tránh méo giọng/Chipmunk; ưu tiên đọc hết câu thoại qua mượn khoảng lặng + tăng tốc `atempo` (`1.85×`) + giãn nhịp giới hạn, không cắt cụt câu cuối; tự lọc thán từ/tiếng cười thuần túy để giữ âm thanh gốc; thêm **Chuẩn hóa & rà SRT**, **AI rà xưng hô & thoại** (UI + API + CLI `tools/review_srt.py`, mặc định dry-run) và **Local MCP Bridge** cho Auto Edit/Crop/SRT. |
 | **Đại trùng tu UI/UX & Sakuga VFX v3.1 (100% offline)** | Mở rộng Activity Rail (`92px` gọn / `200px` mở rộng) kèm sliding spring pill đồng bộ `0` lệch trên mọi tab & sub-tab (`VietSub`, `Auto Edit`, `Đăng`, `Thiết lập`), tooltip `?` nổi theo viewport không cắt mép, ngăn Thiết lập `680px` gọn mắt (4 badge `Crop OCR`, lưới 2×2 đăng nhập nền tảng, 3 thẻ `VFX Intensity` + nút **Thử hiệu ứng**), bộ **Sakuga VFX / Aura Clash / Rubber Hose** đầy đủ (0% CPU khi idle) và **43+ icon SVG động** không inline style. |

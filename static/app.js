@@ -3007,7 +3007,7 @@
         window.addEventListener('load', () => {
             window.VietSubWorkbench?.init({request: fetchJson, notify: showToast, endCropDrag, updateSteps, refreshProject,
                 projectReceived: (workspace, snapshot) => {
-                    if (Object.hasOwn(workspaceProjects, workspace) && snapshot?.job_id) workspaceProjects[workspace] = snapshot.job_id;
+                    if (Object.hasOwn(workspaceProjects, workspace)) workspaceProjects[workspace] = snapshot?.job_id || '';
                 }});
             byId('preview-form').addEventListener('submit', preparePreview);
             byId('local-video-btn').onclick=chooseLocalVideo;

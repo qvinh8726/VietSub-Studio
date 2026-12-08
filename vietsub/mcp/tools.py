@@ -408,7 +408,7 @@ def _editor_tools(active_backend: McpBackend) -> tuple[ToolSpec, ...]:
     )
 
 
-def create_server(backend: McpBackend | None = None, *, version: str = "3.2.0") -> McpServer:
+def create_server(backend: McpBackend | None = None, *, version: str = "3.3.0") -> McpServer:
     """Build an ``McpServer`` populated with all VietSub Studio tools and resources."""
     active_backend: McpBackend = backend if backend is not None else DirectBackend()
     server = McpServer(name="vietsub-studio", version=version, instructions=SERVER_INSTRUCTIONS)

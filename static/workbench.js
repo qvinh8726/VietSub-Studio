@@ -549,8 +549,7 @@
         workspacePanel(name).setAttribute('aria-busy', String(state === 'loading'));
         $(`${name}-refresh-project`).disabled = state === 'loading' || !projects[name];
     }
-    function projectReceived(name, snapshot, options = {}) {
-        if (!initialized || !projects.hasOwnProperty(name) || !snapshot?.manifest) return;
+    function paintProject(name, snapshot) {
         projects[name] = snapshot;
         const manifest = snapshot.manifest, assets = manifest.assets || {}, metadata = manifest.metadata || {}, source = manifest.source || {};
         const text = (field, value) => {
@@ -584,10 +583,43 @@
         $(`${name}-video-status`).textContent = url ? t('workbench.preview_video_cua_dung_job') : t('workbench.khong_co_video_preview_kha');
         $(`${name}-empty`).hidden = true; $(`${name}-project`).hidden = false;
         projectStatus(name, snapshot.ready === true ? t('workbench.da_nhan_project_chi_chuan') : t('workbench.project_thieu_video_hoac_srt'), snapshot.ready === true ? 'ready' : 'error');
+    }
+    function projectReceived(name, snapshot, options = {}) {
+        if (!initialized || !projects.hasOwnProperty(name) || !snapshot?.manifest) return;
+        paintProject(name, snapshot);
         // Auto Edit owns its draft and task state; never repaint its form from queue polling.
         if (name === 'editor') window.VietSubEditor?.projectReceived(snapshot, options);
         if (name === 'uploader') window.VietSubUploader?.projectReceived(snapshot, options);
         adapter.projectReceived?.(name, snapshot);
+    }
+    function syncProject(name, snapshot) {
+        if (!initialized || !projects.hasOwnProperty(name) || !snapshot?.manifest) return;
+        paintProject(name, snapshot);
+        adapter.projectReceived?.(name, snapshot);
+    }
+    function clearProject(name) {
+        if (!initialized || !projects.hasOwnProperty(name)) return;
+        projects[name] = null;
+        for (const field of ['project-name', 'project-id', 'source', 'video-path', 'srt', 'crop', 'resolution', 'manifest', 'stages', 'title', 'description', 'hashtags']) {
+            const node = $(`${name}-${field}`);
+            if (node) { node.textContent = ''; node.title = ''; }
+        }
+        const player = $(`${name}-video`);
+        if (player) {
+            player.pause?.();
+            delete player.dataset.projectUrl;
+            player.removeAttribute('src');
+            player.load?.();
+            player.hidden = true;
+        }
+        const placeholder = $(`${name}-video-placeholder`);
+        if (placeholder) placeholder.hidden = false;
+        const videoStatus = $(`${name}-video-status`);
+        if (videoStatus) videoStatus.textContent = '';
+        const empty = $(`${name}-empty`);
+        if (empty) empty.hidden = false;
+        projectStatus(name, '', '');
+        adapter.projectReceived?.(name, null);
     }
     function setDrawer(open) {
         clearTimeout(drawerTimer); drawerAnimation?.cancel(); drawerOpen = open;
@@ -967,7 +999,7 @@
         refreshTransport(); refreshMetrics(); motionHelp();
     }
     window.VietSubWorkbench = {init, applySettings, previewChanged, downloadChanged, progressChanged,
-        resultShown, resultHidden, focusSource, refreshTransport, selectWorkspace, selectInspector, selectSettingsTab, projectReceived, projectStatus,
+        resultShown, resultHidden, focusSource, refreshTransport, selectWorkspace, selectInspector, selectSettingsTab, projectReceived, syncProject, clearProject, projectStatus,
         setRunningJobs, setRailExpanded, syncDefaultCropBadges, showFloatingTip, hideFloatingTip,
         workspaceState: () => ({name: workspace, revision: workspaceRevision}),
         helpers: {validLayout, layoutPixels, fitRect, formatTime, frameTime, cropText, projectVideoUrl, positionFloatingTip, parseCropMetrics}};

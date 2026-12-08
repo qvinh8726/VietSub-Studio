@@ -14,9 +14,11 @@ the separate worker process; no aiohttp/ONNX/torch imports reach app startup.
 Edge itself is an unofficial online provider and may become unavailable.
 
 Speed is a tempo multiplier (0.5–2.0, 2.0 means twice as fast); pitch is
-semitones (-12–12). Both are
-applied locally by FFmpeg to all providers, avoiding invented CapCut parameters.
-Pitch uses asetrate/resample plus compensating atempo; it is not formant-aware.
+semitones (-12–12). Both are applied locally by FFmpeg to all providers,
+avoiding invented CapCut parameters. Neutral pitch (0 st) uses pure ``atempo``
+with zero pitch shift; non-zero pitch prefers ``rubberband`` with
+``formant=preserved`` when available and falls back to asetrate/resample +
+compensating atempo otherwise.
 Cached audio is canonical 24 kHz mono PCM WAV, keyed by provider, voice, text,
 speed, pitch and cache-format version; text never appears in cache metadata.
 """
@@ -785,9 +787,11 @@ class TTSService:
         Concurrent providers (all built-ins) take long files: at most 20,000 cues/12h/
         2M text characters, processed in chunks of ``tts_pipeline.CHUNK_CUES`` cues,
         each with its own ``track_timeout``. Legacy serial adapters keep 1000 cues/2h/
-        200k characters. Overlap is clipped at next cue, short cues padded with silence,
-        long cues accelerated <=1.35x then trimmed with a warning. Empty overlap windows
-        are omitted explicitly. A failed or cancelled run never replaces the previous output.
+        200k characters. Speech fitting borrows silence gaps, accelerates via
+        pitch-preserving ``atempo`` up to ``max_fit_speed`` (default 1.85x) with
+        bounded ripple pacing, avoids cutting the final cue, and only applies
+        trim + short tail fade-out on unavoidable collisions. Pure laughter/
+        interjection cues are skipped by default to preserve original audio.
         """
         adapter = self._provider(provider)
         if getattr(adapter, "concurrent_safe", False):

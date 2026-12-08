@@ -241,8 +241,26 @@ class WaveA2RealDomPlaywrightTests(unittest.TestCase):
                             ),
                         )
                         return
-                    if path in ("/api/editor/projects/job-a", "/api/editor/projects/job-b") and method == "GET":
+                    if path in ("/api/editor/projects/job-a", "/api/editor/projects/job-b", "/api/editor/projects/job-c") and method == "GET":
                         jid = path.rsplit("/", 1)[-1]
+                        last_render = (
+                            {
+                                "id": "task-render-c",
+                                "job_id": "job-c",
+                                "action": "render",
+                                "status": "success",
+                                "phase": "done",
+                                "percent": 100,
+                                "fps": 25.0,
+                                "error": "",
+                                "warnings": [],
+                                "output_kind": "video",
+                                "output_url": "/api/editor/jobs/task-render-c/output",
+                                "output_path": "out/job-c/edited.mp4",
+                            }
+                            if jid == "job-c"
+                            else None
+                        )
                         route.fulfill(
                             status=200,
                             content_type="application/json",
@@ -257,7 +275,43 @@ class WaveA2RealDomPlaywrightTests(unittest.TestCase):
                                         "change_audio_pitch": False,
                                     },
                                     "active_task": None,
-                                    "last_render": None,
+                                    "last_render": last_render,
+                                }
+                            ),
+                        )
+                        return
+                    if path == "/api/projects/job-c/handoff" and method == "POST":
+                        route.fulfill(status=200, content_type="application/json", body=json.dumps(make_snapshot("job-c")))
+                        return
+                    if path == "/api/editor/projects/job-c/srt" and method == "GET":
+                        route.fulfill(
+                            status=200,
+                            content_type="application/json",
+                            body=json.dumps(
+                                {
+                                    "job_id": "job-c",
+                                    "cues": [
+                                        {"index": 1, "start_ms": 0, "end_ms": 1800, "text": "Phụ đề C hoàn tất", "raw_text": ""}
+                                    ],
+                                    "has_raw": False,
+                                    "has_backup": False,
+                                    "locked": False,
+                                }
+                            ),
+                        )
+                        return
+                    if path == "/api/queue" and method == "GET" and "status=success" in route.request.url:
+                        route.fulfill(
+                            status=200,
+                            content_type="application/json",
+                            body=json.dumps(
+                                {
+                                    "jobs": [
+                                        {"id": "job-a", "project_name": "Project job-a", "status": "success", "result_ready": True},
+                                        {"id": "job-b", "project_name": "Project job-b", "status": "success", "result_ready": True},
+                                        {"id": "job-c", "project_name": "Project job-c", "status": "success", "result_ready": True},
+                                    ],
+                                    "total": 3,
                                 }
                             ),
                         )
@@ -487,6 +541,9 @@ class WaveA2RealDomPlaywrightTests(unittest.TestCase):
                 page.locator("[data-editor-preset='case_mode'][data-preset-value='lower']").click()
                 lower_sub = page.evaluate("() => document.querySelector('#editor-live-subtitle .editor-live-subtitle-box')?.textContent || ''")
                 self.assertEqual(lower_sub, lower_sub.lower())
+                page.locator("[data-editor-preset='case_mode'][data-preset-value='sentence']").click()
+                sent_sub = page.evaluate("() => document.querySelector('#editor-live-subtitle .editor-live-subtitle-box')?.textContent || ''")
+                self.assertTrue(sent_sub and sent_sub[0].isupper(), sent_sub)
                 page.locator("[data-editor-preset='case_mode'][data-preset-value='original']").click()
 
                 layout_pill = page.evaluate(
@@ -659,6 +716,89 @@ class WaveA2RealDomPlaywrightTests(unittest.TestCase):
                 job_b_opts = page.evaluate("() => VietSubEditor.state().options")
                 self.assertEqual(job_b_opts["watermark_path"], "")
                 self.assertFalse(job_b_opts["watermark_enabled"])
+
+                # =========================================================================
+                # 5. Single TTS pitch source of truth, browser-style Multi-Project Tabs,
+                #    side-by-side Source vs Output comparison, and zero horizontal overflow
+                #    across viewports & vi/en languages.
+                # =========================================================================
+                page.locator("#editor-inspector-audio-tab").click()
+                self.assertEqual(page.locator("#editor-tts-pitch").count(), 0)
+                page.locator("[data-pitch-preset='2']").click()
+                pitch_check = page.evaluate(
+                    """() => {
+                        const panel = document.getElementById('editor-inspector-audio-panel');
+                        const st = VietSubEditor.state().options;
+                        window.VietSubI18n.setLanguage('en');
+                        const enOverflow = panel.scrollWidth > panel.clientWidth + 1;
+                        window.VietSubI18n.setLanguage('vi');
+                        const viOverflow = panel.scrollWidth > panel.clientWidth + 1;
+                        return {
+                            pitch: st.pitch_semitones,
+                            ttsPitch: st.tts_pitch,
+                            numVal: document.getElementById('editor-pitch-semitones').value,
+                            rangeVal: document.getElementById('editor-pitch-range').value,
+                            hasSpeedRange: Boolean(document.getElementById('editor-tts-speed-range')),
+                            enOverflow, viOverflow,
+                        };
+                    }"""
+                )
+                self.assertEqual(pitch_check["pitch"], 2)
+                self.assertEqual(pitch_check["ttsPitch"], 2)
+                self.assertEqual(pitch_check["numVal"], "2")
+                self.assertEqual(pitch_check["rangeVal"], "2")
+                self.assertTrue(pitch_check["hasSpeedRange"])
+                self.assertFalse(pitch_check["enOverflow"], pitch_check)
+                self.assertFalse(pitch_check["viOverflow"], pitch_check)
+
+                # Open 3rd project (job-c with rendered output) via browser-style '+' picker.
+                page.locator("#editor-tabs-add-btn").click()
+                page.wait_for_selector("#editor-tabs-picker-list [data-picker-job-id='job-c']")
+                page.locator("#editor-tabs-picker-list [data-picker-job-id='job-c']").click()
+                page.wait_for_function(
+                    "() => VietSubEditor.state().job_id === 'job-c' && !VietSubEditor.state().loading && !document.getElementById('editor-output').hidden"
+                )
+                self.assertEqual(page.locator("#editor-project-tabs .editor-project-tab").count(), 3)
+
+                # Side-by-side Source Video vs Kết quả Auto Edit with SRT below & zero horizontal overflow.
+                for vw, vh in ((1280, 720), (1440, 900)):
+                    page.set_viewport_size({"width": vw, "height": vh})
+                    page.wait_for_timeout(120)
+                    for lang in ("vi", "en"):
+                        layout = page.evaluate(
+                            """(lang) => {
+                                window.VietSubI18n.setLanguage(lang);
+                                const src = document.querySelector('.editor-preview-column > .handoff-preview').getBoundingClientRect();
+                                const out = document.getElementById('editor-output').getBoundingClientRect();
+                                const srt = document.getElementById('editor-srt-card').getBoundingClientRect();
+                                return {
+                                    srcTop: src.top, srcRight: src.right, srcBottom: src.bottom,
+                                    outTop: out.top, outLeft: out.left, outBottom: out.bottom,
+                                    srtTop: srt.top,
+                                    docScrollW: document.documentElement.scrollWidth,
+                                    winW: window.innerWidth,
+                                };
+                            }""",
+                            lang,
+                        )
+                        self.assertLessEqual(abs(layout["srcTop"] - layout["outTop"]), 4.0, (vw, vh, lang, layout))
+                        self.assertGreaterEqual(layout["outLeft"], layout["srcRight"] - 2.0, (vw, vh, lang, layout))
+                        self.assertGreaterEqual(layout["srtTop"], layout["srcBottom"] - 2.0, (vw, vh, lang, layout))
+                        self.assertLessEqual(layout["docScrollW"], layout["winW"] + 1, (vw, vh, lang, layout))
+                page.evaluate("() => window.VietSubI18n.setLanguage('vi')")
+
+                # Switch back to Tab B -> restores pitch (+2 st), project name, and hides job-c output.
+                page.locator("#editor-project-tabs .editor-tab-select[data-tab-job-id='job-b']").click()
+                page.wait_for_function("() => VietSubEditor.state().job_id === 'job-b'")
+                self.assertEqual(page.evaluate("() => VietSubEditor.state().options.pitch_semitones"), 2)
+                self.assertEqual(page.locator("#editor-project-name").inner_text().strip(), "Project job-b")
+                self.assertTrue(page.locator("#editor-output").is_hidden())
+
+                # Quick-close finished tabs -> closes clean finished job-c, keeps job-a and dirty job-b.
+                self.assertFalse(page.locator("#editor-tabs-close-done-btn").is_hidden())
+                page.locator("#editor-tabs-close-done-btn").click()
+                remaining_tabs = page.evaluate("() => VietSubEditor.state().tabs.map(t => t.job_id)")
+                self.assertEqual(remaining_tabs, ["job-a", "job-b"])
 
                 self.assertEqual(page_errors, [], f"Uncaught page errors: {page_errors}")
                 context.close()

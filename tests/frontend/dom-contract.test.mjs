@@ -182,7 +182,12 @@ test('Auto Edit and Publish Hub retain expanded phase1 facts and add real explic
         'subtitle_animation', 'subtitle_highlight_color', 'subtitle_max_words_per_chunk',
         'banner_text', 'banner_position', 'watermark_enabled', 'watermark_path', 'watermark_opacity', 'watermark_corner', 'reframe',
         'output_height', 'encoder', 'audio_mode', 'audio_format', 'bgm_volume', 'tts_enabled', 'tts_provider', 'tts_voice', 'tts_speed',
-        'tts_pitch', 'tts_fallback', 'speed', 'change_audio_pitch', 'pitch_semitones', 'ducking_enabled'].sort());
+        'tts_fallback', 'speed', 'change_audio_pitch', 'pitch_semitones', 'ducking_enabled'].sort());
+    assert.equal(byId('editor-tts-pitch').length, 0, 'duplicate #editor-tts-pitch control must stay removed (single source of truth)');
+    assert.equal(byId('editor-tts-speed-range').length, 1);
+    for (const id of ['editor-tabs-bar', 'editor-project-tabs', 'editor-tabs-empty', 'editor-tabs-add-btn', 'editor-tabs-close-done-btn', 'editor-tabs-picker', 'editor-tabs-go-vietsub-btn', 'editor-tabs-picker-list']) {
+        assert.equal(byId(id).length, 1, id);
+    }
     for (const id of ['editor-subtitle-default-style-btn', 'editor-subtitle-apply-all-btn', 'editor-srt-normalize-btn', 'editor-srt-ai-review-btn']) {
         assert.equal(byId(id).length, 1, id);
         assert.ok(Object.hasOwn(byId(id)[0].attrs, 'disabled'), `${id} waits for project readiness`);

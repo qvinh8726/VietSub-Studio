@@ -309,6 +309,41 @@ class SrtReviewApiTests(unittest.TestCase):
         self.assertEqual(data["cues"][1]["text"], "Cô cuối cùng đã nói ra sự thật.")
         self.assertEqual(len(data["appended"]), 1)
 
+    def test_video_duration_probe_passes_video_path_before_ffprobe_in_api_and_cli(self):
+        # Regression: probe_media takes (path, ffprobe), never (ffprobe, path).
+        video_file = str(self.project / "demo.mp4")
+        self.raw.unlink()
+        seen_calls = []
+
+        def fake_probe(path, ffprobe):
+            seen_calls.append((path, ffprobe))
+            return {"duration": 312.0}
+
+        with (
+            patch.object(app, "resolve_ffprobe_executable", return_value="fake-ffprobe"),
+            patch("vietsub.editor.renderer.probe_media", side_effect=fake_probe),
+        ):
+            res = self.client.post(self.url, json={"use_ai": False})
+        self.assertEqual(res.status_code, 200, res.get_data(as_text=True))
+        self.assertEqual(seen_calls, [(video_file, "fake-ffprobe")])
+        tail = res.get_json()["diagnostics"]["missing_tail"]
+        self.assertIsNotNone(tail)
+        self.assertEqual(tail["video_duration_ms"], 312000)
+
+        cli_calls = []
+
+        def fake_cli_probe(path, ffprobe):
+            cli_calls.append((path, ffprobe))
+            return {"duration": 312.0}
+
+        with (
+            patch("tools.review_srt.shutil.which", return_value="fake-ffprobe"),
+            patch("vietsub.editor.renderer.probe_media", side_effect=fake_cli_probe),
+        ):
+            duration_ms = review_cli._probe_video_duration_ms(video_file)
+        self.assertEqual(duration_ms, 312000)
+        self.assertEqual(cli_calls, [(video_file, "fake-ffprobe")])
+
 
 if __name__ == "__main__":
     unittest.main()
