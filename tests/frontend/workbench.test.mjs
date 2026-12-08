@@ -762,4 +762,54 @@ test('navigation rail toggle, sliding pill variables, source segmented pill, and
     assert.equal(h.elements['rail-uploader-badge'].hidden, true);
 });
 
+test('floating tooltip math clamps edges and flips above bottom viewport; crop badges & empty CTA stay wired', async () => {
+    const h = harness();
+    h.elements['editor-inspector-frame-tab'].offsetLeft = 6;
+    h.elements['editor-inspector-frame-tab'].offsetTop = 6;
+    h.elements['editor-inspector-frame-tab'].offsetWidth = 140;
+    h.elements['editor-inspector-frame-tab'].offsetHeight = 36;
+    h.elements['editor-inspector-audio-tab'].offsetLeft = 151;
+    h.elements['editor-inspector-audio-tab'].offsetTop = 6;
+    h.elements['editor-inspector-audio-tab'].offsetWidth = 140;
+    h.elements['editor-inspector-audio-tab'].offsetHeight = 36;
+    h.init();
+
+    // 1. Floating tooltip coordinate clamping and vertical flipping
+    const {positionFloatingTip, parseCropMetrics} = h.wb.helpers;
+    const leftClamped = positionFloatingTip({left: 2, right: 18, top: 80, bottom: 96, width: 16, height: 16}, 280, 64, 1280, 720);
+    assert.equal(leftClamped.x, 10);
+    assert.equal(leftClamped.y, 104);
+    assert.equal(leftClamped.origin, 'top center');
+
+    const rightClamped = positionFloatingTip({left: 1255, right: 1271, top: 680, bottom: 696, width: 16, height: 16}, 280, 64, 1280, 720);
+    assert.equal(rightClamped.x, 990);
+    assert.equal(rightClamped.y, 608);
+    assert.equal(rightClamped.origin, 'bottom center');
+
+    // 2. Inspector sliding pill sync
+    h.wb.selectInspector('editor', 'audio', false);
+    assert.equal(h.elements['editor-inspector-tabs'].dataset.pillReady, '1');
+    assert.equal(h.elements['editor-inspector-tabs'].style['--tab-pill-x'], '151px');
+    assert.equal(h.elements['editor-inspector-tabs'].style['--tab-pill-w'], '140px');
+
+    // 3. Crop OCR badge parsing & reset
+    assert.deepEqual({...parseCropMetrics(null)}, {x: 0, y: 0, w: 1, h: 1});
+    h.wb.syncDefaultCropBadges({crop_x: 0.1, crop_y: 0.667, crop_width: 0.8, crop_height: 0.25});
+    assert.equal(h.elements['setting-crop-badge-x'].textContent, '10%');
+    assert.equal(h.elements['setting-crop-badge-y'].textContent, '66.7%');
+    assert.equal(h.elements['setting-crop-badge-w'].textContent, '80%');
+    assert.equal(h.elements['setting-crop-badge-h'].textContent, '25%');
+
+    await h.elements['setting-crop-reset-btn'].emit('click').done;
+    assert.deepEqual(JSON.parse(h.calls.at(-1)[1].body), {crop_coords: null});
+    assert.equal(h.elements['setting-crop-badge-w'].textContent, '100%');
+    assert.equal(h.elements['setting-crop-badge-h'].textContent, '100%');
+
+    // 4. Auto Edit empty-state CTA switches back to VietSub
+    h.wb.selectWorkspace('editor', false);
+    assert.equal(h.wb.workspaceState().name, 'editor');
+    h.elements['editor-empty-back-btn'].emit('click');
+    assert.equal(h.wb.workspaceState().name, 'vietsub');
+});
+
 

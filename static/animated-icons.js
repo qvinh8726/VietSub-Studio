@@ -265,6 +265,125 @@
                 ['path', {d: 'm5.6 5.6 4.8 4.8m0-4.8-4.8 4.8', class: 'ic-x-spin'}],
             ],
         },
+        'frame-mask': {
+            viewBox: '0 0 24 24',
+            parts: [
+                ['rect', {x: '3.5', y: '4.5', width: '17', height: '15', rx: '2.5', class: 'ic-frame'}],
+                ['path', {d: 'M7.5 14.5h9', class: 'ic-bar ic-bar-1', pathLength: '1'}],
+                ['rect', {x: '7', y: '8', width: '10', height: '4', rx: '1', class: 'ic-pop'}],
+            ],
+        },
+        'audio-wave': {
+            viewBox: '0 0 24 24',
+            parts: [
+                ['path', {d: 'M4.5 10v4', class: 'ic-wave ic-wave-1'}],
+                ['path', {d: 'M9.5 6.5v11', class: 'ic-wave ic-wave-2'}],
+                ['path', {d: 'M14.5 4.5v15', class: 'ic-wave ic-wave-3'}],
+                ['path', {d: 'M19.5 8.5v7', class: 'ic-wave ic-wave-4'}],
+            ],
+        },
+        'subtitles-style': {
+            viewBox: '0 0 24 24',
+            parts: [
+                ['rect', {x: '3', y: '5', width: '18', height: '14', rx: '2.5', class: 'ic-frame'}],
+                ['path', {d: 'M7 14h6.5', class: 'ic-bar ic-bar-1', pathLength: '1'}],
+                ['path', {d: 'M16.5 8.2 17.2 10l1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z', class: 'ic-spark-a'}],
+            ],
+        },
+        'export-rocket': {
+            viewBox: '0 0 24 24',
+            parts: [
+                ['path', {d: 'M4.5 14.5V18a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-3.5', class: 'ic-tray'}],
+                ['g', {class: 'ic-arrow-up'}, [
+                    ['path', {d: 'M12 14.5V4'}],
+                    ['path', {d: 'm7.8 8.2 4.2-4.2 4.2 4.2'}],
+                ]],
+            ],
+        },
+        sliders: {
+            viewBox: '0 0 24 24',
+            parts: [
+                ['path', {d: 'M4 7h16M4 12h16M4 17h16', class: 'ic-frame'}],
+                ['circle', {cx: '9', cy: '7', r: '2', class: 'ic-slider-a'}],
+                ['circle', {cx: '15.5', cy: '12', r: '2', class: 'ic-slider-b'}],
+                ['circle', {cx: '10.5', cy: '17', r: '2', class: 'ic-slider-a'}],
+            ],
+        },
+        'translate-book': {
+            viewBox: '0 0 24 24',
+            parts: [
+                ['path', {d: 'M4.5 6.5h9M9 4.5v2c0 3.2-1.8 6-4.5 7.6', class: 'ic-bar ic-bar-1', pathLength: '1'}],
+                ['path', {d: 'M6.8 9.2c1 1.7 2.4 3.2 4.2 4.3', class: 'ic-bar ic-bar-2', pathLength: '1'}],
+                ['path', {d: 'm13.5 19.5 3.2-8.5 3.3 8.5m-5.5-2.6h4.5', class: 'ic-nudge-r'}],
+            ],
+        },
+        'channel-preset': {
+            viewBox: '0 0 24 24',
+            parts: [
+                ['path', {d: 'm12 3.8 8.2 4.2-8.2 4.2L3.8 8z', class: 'ic-layer-top'}],
+                ['path', {d: 'm3.8 12.2 8.2 4.2 8.2-4.2', class: 'ic-layer-mid'}],
+                ['path', {d: 'm3.8 16.4 8.2 4.2 8.2-4.2', class: 'ic-layer-bot'}],
+            ],
+        },
+        'zap-bolt': {
+            viewBox: '0 0 24 24',
+            parts: [
+                ['path', {d: 'M13.2 2.8 5 13.2h6.4L10.6 21.2 19 10.8h-6.4z', class: 'ic-bolt-flash'}],
+            ],
+        },
+        'feather-balance': {
+            viewBox: '0 0 24 24',
+            parts: [
+                ['circle', {cx: '12', cy: '12', r: '8.5', class: 'ic-frame'}],
+                ['path', {d: 'M6.5 13c2-3.5 4.2-3.5 5.5 0s3.5 3.5 5.5 0', class: 'ic-wave-pulse'}],
+            ],
+        },
+        'dot-minimal': {
+            viewBox: '0 0 24 24',
+            parts: [
+                ['circle', {cx: '12', cy: '12', r: '8.2', class: 'ic-frame'}],
+                ['circle', {cx: '12', cy: '12', r: '2.8', class: 'ic-pop'}],
+            ],
+        },
+        'crop-reset': {
+            viewBox: '0 0 24 24',
+            parts: [
+                ['g', {class: 'ic-spin'}, [
+                    ['path', {d: 'M20 11a8 8 0 1 0 1.4 5'}],
+                    ['path', {d: 'M20 4.8V11h-6.2'}],
+                ]],
+                ['rect', {x: '9.2', y: '9.2', width: '5.6', height: '5.6', rx: '1', class: 'ic-pop'}],
+            ],
+        },
+        'arrow-left': {
+            viewBox: '0 0 24 24',
+            parts: [
+                ['path', {d: 'M19 12H5.5m5.5-5.5L5.5 12l5.5 5.5', class: 'ic-nudge-l'}],
+            ],
+        },
+        'draft-capcut': {
+            viewBox: '0 0 24 24',
+            parts: [
+                ['rect', {x: '3.5', y: '5', width: '17', height: '14', rx: '2.5', class: 'ic-frame'}],
+                ['path', {d: 'm9.2 9.5 5.8 2.5-5.8 2.5m0-5v5', class: 'ic-nudge-r'}],
+                ['path', {d: 'M16.2 9v6', class: 'ic-pop'}],
+            ],
+        },
+        'users-account': {
+            viewBox: '0 0 24 24',
+            parts: [
+                ['circle', {cx: '12', cy: '8.5', r: '3.6', class: 'ic-pop'}],
+                ['path', {d: 'M5 19.5c1.2-3.4 3.8-5 7-5s5.8 1.6 7 5', class: 'ic-frame'}],
+            ],
+        },
+        'calendar-send': {
+            viewBox: '0 0 24 24',
+            parts: [
+                ['rect', {x: '3.5', y: '5.5', width: '17', height: '15', rx: '2.5', class: 'ic-frame'}],
+                ['path', {d: 'M8 3.5v3.5M16 3.5v3.5M3.5 10h17', class: 'ic-tray'}],
+                ['path', {d: 'm10.5 15.2 5-2.2-2.2 5-.8-2z', class: 'ic-nudge-r'}],
+            ],
+        },
     };
 
     // Map known control IDs to their kinematic icon name when no inline SVG already lives in HTML.
@@ -281,9 +400,13 @@
         'console-result-tab': 'check-circle',
         'editor-save-btn': 'save',
         'editor-render-btn': 'film-render',
+        'editor-draft-btn': 'draft-capcut',
+        'editor-empty-back-btn': 'arrow-left',
         'editor-srt-save-btn': 'save',
         'editor-suggest-hooks-btn': 'sparkles',
         'editor-refresh-project': 'refresh',
+        'vfx-showcase-btn': 'zap-bolt',
+        'setting-crop-reset-btn': 'crop-reset',
         'uploader-generate-metadata': 'sparkles',
         'uploader-save-metadata': 'save',
         'uploader-queue-submit': 'upload',

@@ -53,11 +53,23 @@
         grid-template-rows 220ms var(--motion-ease);
 }
 
-/* Sliding spring pill on segmented Source Tabs (Dán link / File nội bộ) */
-:root[data-motion="on"] .segmented-pill {
+/* Sliding spring pill on segmented Source Tabs, Inspector Tabs & Settings Tabs */
+:root[data-motion="on"] .segmented-pill,
+:root[data-motion="on"] .inspector-active-pill,
+:root[data-motion="on"] .settings-tab-pill {
     transition: transform 280ms var(--motion-rubber),
+        width 240ms var(--motion-ease),
+        height 240ms var(--motion-ease),
+        opacity 160ms var(--motion-ease),
         box-shadow 220ms var(--motion-ease);
     will-change: transform;
+}
+
+/* Floating fixed tooltip fade + scale pop */
+:root[data-motion="on"] .floating-help-tip {
+    transition: opacity 150ms var(--motion-ease),
+        transform 210ms var(--motion-spring),
+        visibility 150ms linear;
 }
 
 :root[data-motion="on"] .console-body {
@@ -84,39 +96,55 @@
 /* ============================================================================
    2. AURA CLASH REACTIVE BORDERS, MOUSE-TRACKING GLOW & SHEEN SWEEP
    ============================================================================ */
-:root[data-motion="on"]:not([data-vfx-intensity="minimal"]) :is(.btn-primary, .source-load-btn)::after {
+:root[data-motion="on"]:not([data-vfx-intensity="minimal"]) :is(.btn-primary, .source-load-btn, .vfx-showcase-btn, #editor-draft-btn)::after {
     content: "";
     position: absolute;
     inset: 0;
-    background: linear-gradient(112deg, transparent 18%, rgba(255, 255, 255, 0.36) 48%, transparent 72%);
+    background: linear-gradient(112deg, transparent 14%, rgba(255, 255, 255, 0.44) 48%, rgba(56, 232, 255, 0.32) 56%, transparent 74%);
     transform: translateX(-135%);
     pointer-events: none;
 }
 
 @media (hover: hover) and (pointer: fine) {
-    :root[data-motion="on"]:not([data-vfx-intensity="minimal"]) :is(.btn-primary, .source-load-btn):not(:disabled):hover::after {
-        animation: aura-sheen-sweep 480ms var(--motion-ease) 1 forwards;
+    :root[data-motion="on"]:not([data-vfx-intensity="minimal"]) :is(.btn-primary, .source-load-btn, .vfx-showcase-btn, #editor-draft-btn):not(:disabled):hover::after {
+        animation: aura-sheen-sweep 440ms var(--motion-ease) 1 forwards;
     }
 
     :root[data-motion="on"]:not([data-vfx-intensity="minimal"]) [data-aura-hot="1"] {
         background-image: radial-gradient(
-            180px circle at var(--aura-mx, 50%) var(--aura-my, 50%),
+            200px circle at var(--aura-mx, 50%) var(--aura-my, 50%),
+            rgba(56, 232, 255, 0.22),
+            rgba(76, 139, 245, 0.12) 45%,
+            transparent 74%
+        );
+    }
+
+    :root[data-motion="on"][data-vfx-intensity="balanced"] [data-aura-hot="1"] {
+        background-image: radial-gradient(
+            170px circle at var(--aura-mx, 50%) var(--aura-my, 50%),
             rgba(76, 139, 245, 0.14),
-            transparent 72%
+            transparent 70%
         );
     }
 
     :root[data-motion="on"]:not([data-vfx-intensity="minimal"]) .btn-primary[data-aura-hot="1"]:not(:disabled) {
         background-image: radial-gradient(
-            140px circle at var(--aura-mx, 50%) var(--aura-my, 50%),
-            rgba(255, 255, 255, 0.24),
-            transparent 68%
+            165px circle at var(--aura-mx, 50%) var(--aura-my, 50%),
+            rgba(255, 255, 255, 0.36),
+            rgba(56, 232, 255, 0.22) 46%,
+            transparent 70%
         );
+        box-shadow: 0 0 0 1px rgba(56, 232, 255, 0.45), 0 8px 26px -6px rgba(56, 232, 255, 0.55);
     }
 
-    :root[data-motion="on"] :is(.queue-item, .handoff-card, .editor-option-section, .uploader-job, .uploader-profile-card):hover {
+    :root[data-motion="on"] :is(.queue-item, .handoff-card, .editor-option-section, .uploader-job, .uploader-profile-card, .vfx-tier-card, .source-session-row):hover {
         border-color: var(--accent-border);
-        box-shadow: 0 0 0 1px rgba(76, 139, 245, 0.12), 0 6px 18px -10px rgba(76, 139, 245, 0.38);
+        box-shadow: 0 0 0 1px rgba(56, 232, 255, 0.2), 0 8px 22px -10px rgba(76, 139, 245, 0.52);
+    }
+
+    :root[data-motion="on"] :is(.btn-primary, .btn-secondary, .vfx-tier-card, .vfx-demo-chip):not(:disabled):active {
+        transform: scale(0.955, 1.03);
+        transition-duration: 75ms;
     }
 
     :root[data-motion="on"] [data-pitch-preset]:not(:disabled):hover,
@@ -326,6 +354,68 @@
     /* Rail toggle chevron flip */
     :root[data-motion="on"] .rail-toggle-btn:hover .ic-chevron-x {
         animation: ic-nudge-r 340ms var(--motion-spring) 1;
+    }
+
+    /* Audio wave equalizer cascade */
+    :root[data-motion="on"] :is(button, [role="tab"]):hover .anim-icon-audio-wave .ic-wave-1,
+    :root[data-motion="on"] .anim-icon-audio-wave.is-icon-fired .ic-wave-1 {
+        animation: ic-wave-bounce 380ms var(--motion-rubber) 0ms 1;
+    }
+    :root[data-motion="on"] :is(button, [role="tab"]):hover .anim-icon-audio-wave .ic-wave-2,
+    :root[data-motion="on"] .anim-icon-audio-wave.is-icon-fired .ic-wave-2 {
+        animation: ic-wave-bounce 380ms var(--motion-rubber) 60ms 1;
+    }
+    :root[data-motion="on"] :is(button, [role="tab"]):hover .anim-icon-audio-wave .ic-wave-3,
+    :root[data-motion="on"] .anim-icon-audio-wave.is-icon-fired .ic-wave-3 {
+        animation: ic-wave-bounce 380ms var(--motion-rubber) 120ms 1;
+    }
+    :root[data-motion="on"] :is(button, [role="tab"]):hover .anim-icon-audio-wave .ic-wave-4,
+    :root[data-motion="on"] .anim-icon-audio-wave.is-icon-fired .ic-wave-4 {
+        animation: ic-wave-bounce 380ms var(--motion-rubber) 180ms 1;
+    }
+
+    /* Sliders tactile glide */
+    :root[data-motion="on"] :is(button, [role="tab"]):hover .anim-icon-sliders .ic-slider-a,
+    :root[data-motion="on"] .anim-icon-sliders.is-icon-fired .ic-slider-a {
+        animation: ic-nudge-r 360ms var(--motion-spring) 1;
+    }
+    :root[data-motion="on"] :is(button, [role="tab"]):hover .anim-icon-sliders .ic-slider-b,
+    :root[data-motion="on"] .anim-icon-sliders.is-icon-fired .ic-slider-b {
+        animation: ic-nudge-l 360ms var(--motion-spring) 1;
+    }
+
+    /* Zap bolt electric snap & channel layers & subtitles-style */
+    :root[data-motion="on"] :is(button, [role="tab"], [role="radio"]):not(:disabled):hover .ic-bolt-flash,
+    :root[data-motion="on"] .is-icon-fired .ic-bolt-flash {
+        animation: ic-bolt-snap 380ms var(--motion-rubber) 1;
+    }
+    :root[data-motion="on"] :is(button, [role="tab"], [role="radio"]):not(:disabled):hover .ic-wave-pulse,
+    :root[data-motion="on"] .is-icon-fired .ic-wave-pulse {
+        animation: ic-pop 380ms var(--motion-spring) 1;
+    }
+    :root[data-motion="on"] :is(button, [role="tab"]):hover .anim-icon-channel-preset .ic-layer-top,
+    :root[data-motion="on"] .anim-icon-channel-preset.is-icon-fired .ic-layer-top {
+        animation: ic-lift-up 360ms var(--motion-spring) 1;
+    }
+    :root[data-motion="on"] :is(button, [role="tab"]):hover .anim-icon-export-rocket .ic-arrow-up,
+    :root[data-motion="on"] .anim-icon-export-rocket.is-icon-fired .ic-arrow-up {
+        animation: ic-lift-up 420ms var(--motion-rubber) 1;
+    }
+    :root[data-motion="on"] :is(button, [role="tab"]):hover .anim-icon-frame-mask .ic-pop,
+    :root[data-motion="on"] .anim-icon-frame-mask.is-icon-fired .ic-pop,
+    :root[data-motion="on"] :is(button, [role="tab"]):hover .anim-icon-subtitles-style .ic-spark-a,
+    :root[data-motion="on"] .anim-icon-subtitles-style.is-icon-fired .ic-spark-a,
+    :root[data-motion="on"] :is(button, [role="tab"], [role="radio"]):hover .ic-pop,
+    :root[data-motion="on"] .is-icon-fired .ic-pop {
+        animation: ic-pop 380ms var(--motion-rubber) 1;
+    }
+    :root[data-motion="on"] :is(button, [role="tab"]):hover .anim-icon-crop-reset .ic-spin,
+    :root[data-motion="on"] .anim-icon-crop-reset.is-icon-fired .ic-spin {
+        animation: ic-spin-360 520ms var(--motion-ease) 1;
+    }
+    :root[data-motion="on"] :is(button, [role="tab"]):hover .anim-icon-translate-book .ic-bar-1,
+    :root[data-motion="on"] .anim-icon-translate-book.is-icon-fired .ic-bar-1 {
+        animation: ic-draw 380ms var(--motion-ease) 1;
     }
 }
 
@@ -546,6 +636,18 @@
     25% { transform: translateX(-1.8px); }
     50% { transform: translateX(1.8px); }
     75% { transform: translateX(-1px); }
+}
+
+@keyframes ic-wave-bounce {
+    0%, 100% { transform: scaleY(1); }
+    42% { transform: scaleY(1.38); }
+    74% { transform: scaleY(.82); }
+}
+
+@keyframes ic-bolt-snap {
+    0%, 100% { transform: scale(1) rotate(0deg); }
+    35% { transform: scale(1.24) rotate(-8deg); }
+    68% { transform: scale(.94) rotate(5deg); }
 }
 
 /* ============================================================================

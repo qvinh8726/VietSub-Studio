@@ -94,7 +94,10 @@ function harness() {
 test('animated-icons uses zero timers/observers and builds valid CSP-safe SVGs for every catalog icon', () => {
     assert.doesNotMatch(source, /\b(?:setInterval|setTimeout|MutationObserver|ResizeObserver)\s*\(/);
     const h = harness();
-    assert.ok(h.icons.names.length >= 28, 'icon library covers full studio workbench');
+    assert.ok(h.icons.names.length >= 43, 'icon library covers full studio workbench including Edit & Settings');
+    for (const required of ['frame-mask', 'audio-wave', 'subtitles-style', 'export-rocket', 'sliders', 'translate-book', 'channel-preset', 'zap-bolt', 'feather-balance', 'dot-minimal', 'crop-reset', 'arrow-left', 'draft-capcut', 'users-account', 'calendar-send']) {
+        assert.ok(h.icons.names.includes(required), `missing required kinematic icon: ${required}`);
+    }
     for (const name of h.icons.names) {
         const svg = h.icons.create(name);
         assert.ok(svg, name);

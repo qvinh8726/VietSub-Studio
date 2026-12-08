@@ -650,6 +650,8 @@
             try {
                 await fetchJson('/api/settings', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({crop_coords: crop}) });
                 byId('setting-crop').value = JSON.stringify(crop);
+                window.VietSubWorkbench?.syncDefaultCropBadges?.(crop);
+                if (typeof CustomEvent === 'function') document.dispatchEvent?.(new CustomEvent('vietsub:saved', {detail: {target: byId('save-crop-btn')}}));
                 showToast(t('app.da_luu_vung_ocr_lam'));
             } catch (error) { showToast(error.message, 'error'); }
         }
@@ -1339,9 +1341,16 @@
 
         async function removeQueueJob(id, status = 'queued') {
             if (status !== 'queued' && !window.confirm(t('app.xoa_job_nay_khoi_lich'))) return;
-            const effectPoint = window.VietSubVFX?.point([...byId('queue-list').children].find(row => row.dataset.jobId === id));
+            const rowEl = [...byId('queue-list').children].find(row => row.dataset.jobId === id);
+            const effectPoint = window.VietSubVFX?.point(rowEl);
             await runOnce(`remove-${id}`, async () => {
-                try { await fetchJson(`/api/queue/${encodeURIComponent(id)}`, {method: 'DELETE'}); window.VietSubVFX?.smoke(effectPoint); queueRevision = -1; await loadQueue(); }
+                try {
+                    await fetchJson(`/api/queue/${encodeURIComponent(id)}`, {method: 'DELETE'});
+                    if (typeof CustomEvent === 'function' && rowEl) document.dispatchEvent?.(new CustomEvent('vietsub:dissolve', {detail: {target: rowEl}}));
+                    else window.VietSubVFX?.smoke?.(effectPoint);
+                    queueRevision = -1;
+                    await loadQueue();
+                }
                 catch (error) { showToast(error.message, 'error'); }
             });
         }
@@ -1371,7 +1380,11 @@
         async function cancelJob() {
             const button = byId('cancel-btn'); button.disabled = true; setButtonCaption(button, t('app.dang_huy'));
             cancellingJobId = queueJobs.find(job => job.status === 'running')?.id || queueRunningJobId || '';
-            try { await fetchJson('/api/cancel', {method:'POST'}); showToast(t('app.da_gui_yeu_cau_huy')); }
+            try {
+                await fetchJson('/api/cancel', {method:'POST'});
+                if (typeof CustomEvent === 'function') document.dispatchEvent?.(new CustomEvent('vietsub:dissolve', {detail: {target: button}}));
+                showToast(t('app.da_gui_yeu_cau_huy'));
+            }
             catch (error) { cancellingJobId = ''; button.disabled = false; setButtonCaption(button, t('app.huy_job')); showToast(error.message, 'error'); }
         }
 
@@ -1596,6 +1609,7 @@
                 byId('output-help').textContent = t('app.de_trong_se_luu_tai', {default_output_dir: data.default_output_dir, syncWarning});
                 paintVideocrPath(data);
                 byId('setting-crop').value = data.crop_coords ? JSON.stringify(data.crop_coords) : t('app.toan_khung_hinh');
+                window.VietSubWorkbench?.syncDefaultCropBadges?.(data.crop_coords);
                 byId('ocr-lang').value = data.ocr_lang || 'ch';
                 sourceSessionSites = Array.isArray(data.source_session_sites) ? data.source_session_sites : [];
                 sourceCookiesSet = data.source_cookies_set || {};
@@ -1704,7 +1718,10 @@
                 else if (payload.translation_api_key) translationApiKeySet = true;
                 else if (options.clearApiKey) translationApiKeySet = false;
                 updateApiKeyHelp();
-                if (!options.silent) showToast(t('app.da_luu_thiet_lap'));
+                if (!options.silent) {
+                    showToast(t('app.da_luu_thiet_lap'));
+                    if (typeof CustomEvent === 'function') document.dispatchEvent?.(new CustomEvent('vietsub:saved', {detail: {target: byId('settings-drawer')}}));
+                }
                 loadHealth();
             } catch (error) {
                 showToast(error.message, 'error');

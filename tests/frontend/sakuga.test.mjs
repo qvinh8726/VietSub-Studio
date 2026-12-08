@@ -613,11 +613,12 @@ test('full ported Sakuga, Aura Clash, and Rubber Hose gallery primitives execute
     assert.ok(Math.abs(spring.x - 1) < 0.05);
 });
 
-test('contextual studio events (preview-ready, drop, queue-added) trigger Sakuga VFX and auto-stop', () => {
+test('contextual studio events (preview-ready, drop, queue-added, saved) trigger Sakuga VFX and auto-stop', () => {
     const h = harness(); h.start();
     const viewport = h.element('preview-viewport', {tag: 'div'});
     const drop = h.element('local-drop-zone', {tag: 'div'});
     const count = h.element('queue-count', {tag: 'span'});
+    const saveBtn = h.element('editor-save-btn', {tag: 'button'});
     h.document.emit('vietsub:preview-ready', {detail: {target: viewport.id}});
     assert.ok(h.api.pending > 0);
     h.drain(); assert.equal(h.api.pending, 0);
@@ -627,6 +628,29 @@ test('contextual studio events (preview-ready, drop, queue-added) trigger Sakuga
     h.document.emit('vietsub:queue-added', {detail: {target: count.id}});
     assert.ok(h.api.pending > 0);
     h.drain(); assert.equal(h.api.pending, 0);
+    h.document.emit('vietsub:saved', {detail: {target: saveBtn}});
+    assert.ok(h.api.pending > 0);
+    h.drain(); assert.equal(h.api.pending, 0);
+    assert.equal(h.frames.size, 0);
+});
+
+test('showcase combo and single-move demos run above modals (z-index 9999) and settle cleanly', () => {
+    const h = harness(); h.start();
+    h.api.setIntensity('full');
+    const anchor = h.element('vfx-showcase-btn', {tag: 'button'});
+    assert.equal(h.api.showcase('combo', anchor), true);
+    assert.ok(h.api.pending >= 10, 'combo queues multi-stage Sakuga sequence');
+    assert.equal(h.canvases[0].style.zIndex, '9999', 'Sakuga canvas floats above Settings drawer and tooltips');
+    h.drain();
+    assert.equal(h.api.pending, 0);
+    assert.equal(h.canvases[0].hidden, true);
+
+    for (const mode of ['slash', 'bolt', 'impact', 'shatter']) {
+        assert.equal(h.api.showcase(mode, anchor), true, mode);
+        assert.ok(h.api.pending > 0, `${mode} spawns real effects`);
+        h.drain();
+        assert.equal(h.api.pending, 0, `${mode} settles cleanly`);
+    }
     assert.equal(h.frames.size, 0);
 });
 

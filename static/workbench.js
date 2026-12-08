@@ -83,6 +83,152 @@
         tabs.style?.setProperty?.('--rail-pill-h', `${height}px`);
         if (tabs.dataset) tabs.dataset.pillReady = '1';
     }
+    function syncTabPill(containerId, activeTabId) {
+        const container = $(containerId), tab = $(activeTabId);
+        if (!container || !tab) return;
+        const x = tab.offsetLeft, y = tab.offsetTop, w = tab.offsetWidth, h = tab.offsetHeight;
+        if (![x, y, w, h].every(Number.isFinite) || w <= 0 || h <= 0) return;
+        container.style?.setProperty?.('--tab-pill-x', `${x}px`);
+        container.style?.setProperty?.('--tab-pill-y', `${y}px`);
+        container.style?.setProperty?.('--tab-pill-w', `${w}px`);
+        container.style?.setProperty?.('--tab-pill-h', `${h}px`);
+        if (container.dataset) container.dataset.pillReady = '1';
+    }
+    function syncAllTabPills() {
+        syncTabPill('editor-inspector-tabs', `editor-inspector-${inspectorSelection.editor}-tab`);
+        syncTabPill('uploader-inspector-tabs', `uploader-inspector-${inspectorSelection.uploader}-tab`);
+        syncTabPill('settings-tabs', `settings-${settingsTab}-tab`);
+    }
+    function positionFloatingTip(anchorRect, tipWidth, tipHeight, viewW, viewH) {
+        const pad = 10, gap = 8;
+        const w = positive(tipWidth) ? tipWidth : 260;
+        const h = positive(tipHeight) ? tipHeight : 64;
+        const vw = positive(viewW) ? viewW : 1280;
+        const vh = positive(viewH) ? viewH : 720;
+        let top = anchorRect.bottom + gap;
+        let origin = 'top center';
+        if (top + h > vh - pad && anchorRect.top - gap - h >= pad) {
+            top = anchorRect.top - gap - h;
+            origin = 'bottom center';
+        } else {
+            top = clamp(top, pad, Math.max(pad, vh - h - pad));
+        }
+        const rawLeft = anchorRect.left + (anchorRect.width || 0) / 2 - w / 2;
+        const left = clamp(rawLeft, pad, Math.max(pad, vw - w - pad));
+        return {x: Math.round(left), y: Math.round(top), origin};
+    }
+    let activeHelpTrigger = null;
+    function hideFloatingTip() {
+        activeHelpTrigger = null;
+        const tip = $('floating-help-tip');
+        if (!tip) return;
+        tip.classList?.remove('is-visible');
+        tip.setAttribute?.('aria-hidden', 'true');
+    }
+    function showFloatingTip(trigger) {
+        const tip = $('floating-help-tip');
+        if (!tip || !trigger) return;
+        const pop = trigger.querySelector?.('.help-tip-pop');
+        const text = pop?.textContent?.trim();
+        if (!text) { hideFloatingTip(); return; }
+        activeHelpTrigger = trigger;
+        tip.textContent = text;
+        tip.classList?.add('is-visible');
+        tip.setAttribute?.('aria-hidden', 'false');
+        const rect = trigger.getBoundingClientRect?.();
+        if (!rect || (!rect.width && !rect.height && !rect.left && !rect.top)) return;
+        const tipRect = tip.getBoundingClientRect?.();
+        const pos = positionFloatingTip(
+            rect,
+            tipRect?.width || 272,
+            tipRect?.height || 64,
+            window.innerWidth || 1280,
+            window.innerHeight || 720,
+        );
+        tip.style?.setProperty?.('--tip-x', `${pos.x}px`);
+        tip.style?.setProperty?.('--tip-y', `${pos.y}px`);
+        tip.style?.setProperty?.('--tip-origin', pos.origin);
+    }
+    function bindFloatingTooltips() {
+        const tip = $('floating-help-tip');
+        if (!tip) return;
+        if (document.documentElement?.dataset) document.documentElement.dataset.floatingTooltips = '1';
+        document.addEventListener('pointerover', event => {
+            const trigger = event.target?.closest?.('.help-tip');
+            if (trigger) showFloatingTip(trigger);
+        });
+        document.addEventListener('pointerout', event => {
+            if (!activeHelpTrigger) return;
+            const leaving = event.target?.closest?.('.help-tip');
+            if (leaving && leaving === activeHelpTrigger && !leaving.contains?.(event.relatedTarget)) {
+                hideFloatingTip();
+            }
+        });
+        document.addEventListener('focusin', event => {
+            const trigger = event.target?.closest?.('.help-tip');
+            if (trigger) showFloatingTip(trigger);
+        });
+        document.addEventListener('focusout', event => {
+            if (!activeHelpTrigger) return;
+            if (event.target?.closest?.('.help-tip') === activeHelpTrigger) hideFloatingTip();
+        });
+        document.addEventListener('keydown', event => {
+            if (event.key === 'Escape' && activeHelpTrigger) hideFloatingTip();
+        });
+        document.addEventListener('scroll', () => {
+            if (activeHelpTrigger) hideFloatingTip();
+        }, true);
+    }
+    function parseCropMetrics(value) {
+        let obj = value;
+        if (typeof value === 'string') {
+            const trimmed = value.trim();
+            if (trimmed.startsWith('{')) {
+                try { obj = JSON.parse(trimmed); } catch (_) { obj = null; }
+            } else {
+                obj = null;
+            }
+        }
+        if (obj && typeof obj === 'object' && [obj.crop_x, obj.crop_y, obj.crop_width, obj.crop_height].every(v => typeof v === 'number' && Number.isFinite(v))) {
+            return {
+                x: clamp(obj.crop_x, 0, 1),
+                y: clamp(obj.crop_y, 0, 1),
+                w: clamp(obj.crop_width, 0, 1),
+                h: clamp(obj.crop_height, 0, 1),
+            };
+        }
+        return {x: 0, y: 0, w: 1, h: 1};
+    }
+    function formatCropPercent(ratio) {
+        const pct = Math.round(clamp(ratio, 0, 1) * 1000) / 10;
+        return `${Number.isInteger(pct) ? pct : pct.toFixed(1)}%`;
+    }
+    function syncDefaultCropBadges(value) {
+        const m = parseCropMetrics(value);
+        const map = {x: m.x, y: m.y, w: m.w, h: m.h};
+        for (const [k, v] of Object.entries(map)) {
+            const node = $(`setting-crop-badge-${k}`);
+            if (node) node.textContent = formatCropPercent(v);
+        }
+    }
+    async function resetDefaultCrop() {
+        const btn = $('setting-crop-reset-btn');
+        if (btn) btn.disabled = true;
+        try {
+            await adapter.request('/api/settings', {method: 'POST', body: JSON.stringify({crop_coords: null})});
+            const input = $('setting-crop');
+            if (input) input.value = t('app.toan_khung_hinh');
+            syncDefaultCropBadges(null);
+            if (typeof CustomEvent === 'function') {
+                document.dispatchEvent?.(new CustomEvent('vietsub:saved', {detail: {target: btn}}));
+            }
+            adapter.notify(t('workbench.da_dat_lai_crop_mac_dinh'));
+        } catch (error) {
+            adapter.notify(error.message, 'error');
+        } finally {
+            if (btn) btn.disabled = false;
+        }
+    }
     function setRailExpanded(expanded, animate = false) {
         railExpanded = Boolean(expanded);
         const shell = $('workbench-shell');
@@ -134,6 +280,7 @@
             el.setAttribute('aria-valuetext', `${Math.round(value)} pixel`);
         }
         syncRailPill();
+        syncAllTabPills();
         scheduleFit();
     }
     async function flushSavedLayout() {
@@ -195,7 +342,8 @@
         }
         if (animate) {
             const tab = $(`source-${sourceMode}-tab`);
-            window.VietSubVFX?.smoke(tab);
+            if (typeof window.VietSubVFX?.tabChanged === 'function') window.VietSubVFX.tabChanged(tab);
+            else window.VietSubVFX?.smoke?.(tab);
             window.VietSubIcons?.trigger?.(tab);
         }
     }
@@ -226,6 +374,12 @@
             tab.setAttribute('aria-selected', String(selected)); tab.tabIndex = selected ? 0 : -1;
             panel.hidden = !selected; panel.inert = !selected;
         }
+        syncTabPill('settings-tabs', `settings-${name}-tab`);
+        if (previous !== name) {
+            const activeTab = $(`settings-${name}-tab`);
+            window.VietSubVFX?.tabChanged?.(activeTab);
+            window.VietSubIcons?.trigger?.(activeTab);
+        }
         if (moveFocus && drawerOpen) $(`settings-${name}-tab`)?.focus({preventScroll: true});
         return true;
     }
@@ -242,10 +396,14 @@
             tab.setAttribute('aria-selected', String(selected)); tab.tabIndex = selected ? 0 : -1;
             content.hidden = !selected; content.inert = !selected;
         }
+        syncTabPill(`${prefix}-tabs`, `${prefix}-${panel}-tab`);
         if (moveFocus && workspace === name && !drawerOpen) $(`${prefix}-${panel}-tab`).focus({preventScroll: true});
-        if (previous !== panel) document.dispatchEvent(new CustomEvent('vietsub:inspector-change', {
-            detail: {panel: `${prefix}-${panel}-panel`, previous: `${prefix}-${previous}-panel`},
-        }));
+        if (previous !== panel) {
+            window.VietSubIcons?.trigger?.($(`${prefix}-${panel}-tab`));
+            document.dispatchEvent(new CustomEvent('vietsub:inspector-change', {
+                detail: {panel: `${prefix}-${panel}-panel`, previous: `${prefix}-${previous}-panel`},
+            }));
+        }
         return true;
     }
     function bindInspectors() {
@@ -278,6 +436,8 @@
             button.setAttribute('aria-selected', String(selected)); button.tabIndex = selected ? 0 : -1;
         }
         syncRailPill();
+        syncAllTabPills();
+        if (typeof requestAnimationFrame === 'function') requestAnimationFrame(syncAllTabPills);
         if (moveFocus && !drawerOpen) $(`workspace-${name}-tab`).focus({preventScroll: true});
         scheduleFit();
         if (changed) {
@@ -301,6 +461,7 @@
         $('preview-skip-link').addEventListener('click', event => {
             event.preventDefault(); selectWorkspace('vietsub'); $('preview-viewport').focus();
         });
+        $('editor-empty-back-btn')?.addEventListener('click', () => selectWorkspace('vietsub', true));
         for (const name of ['editor', 'uploader']) {
             $(`${name}-back-source`).addEventListener('click', () => selectWorkspace('vietsub', true));
             $(`${name}-refresh-project`).addEventListener('click', () => adapter.refreshProject?.(name, projects[name]?.job_id));
@@ -379,7 +540,10 @@
         if (open) {
             restoreFocus = document.activeElement; drawer.hidden = false;
             $('settings-close-btn').focus();
+            syncTabPill('settings-tabs', `settings-${settingsTab}-tab`);
+            if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => syncTabPill('settings-tabs', `settings-${settingsTab}-tab`));
         } else {
+            hideFloatingTip();
             (canFocus(restoreFocus) ? restoreFocus : $(`workspace-${workspace}-tab`)).focus();
         }
         const motion = document.documentElement.dataset.motion === 'on';
@@ -501,6 +665,7 @@
         if (positive(fps)) details.push(`${Number(fps.toFixed(2))} fps`);
         $('video-metadata').textContent = details.join(' · ') || 'Video preview';
         syncRailPill();
+        syncAllTabPills();
         scheduleFit();
     }
     async function togglePlayback() {
@@ -574,6 +739,19 @@
         const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
         $('motion-help').textContent = reduced ? t('workbench.windows_dang_yeu_cau_giam') : t('workbench.phan_hoi_nhe_khi_thao');
     }
+    function syncVfxTierCards(activeTier = vfxIntensitySaved) {
+        const disabled = !motionSaved || vfxIntensitySaving;
+        const tiers = document.querySelectorAll?.('[data-vfx-tier]') || [];
+        for (const card of tiers) {
+            const active = card.dataset?.vfxTier === activeTier;
+            card.setAttribute('aria-checked', String(active));
+            card.disabled = disabled;
+        }
+        const showcaseBtn = $('vfx-showcase-btn');
+        if (showcaseBtn) showcaseBtn.disabled = !motionSaved;
+        const demos = document.querySelectorAll?.('[data-vfx-demo]') || [];
+        for (const chip of demos) chip.disabled = !motionSaved;
+    }
     function applySettings(data) {
         if (!initialized) return;
         if (!motionSaving) {
@@ -589,6 +767,8 @@
             if (!vfxIntensitySaving) intensitySelect.value = vfxIntensitySaved;
             intensitySelect.disabled = !motionSaved || vfxIntensitySaving;
         }
+        syncVfxTierCards();
+        if (Object.hasOwn(data, 'crop_coords')) syncDefaultCropBadges(data.crop_coords);
         window.VietSubVFX?.setIntensity?.(vfxIntensitySaved);
         if (!layoutDirty && validLayout(data.workbench_layout)) {
             layout = {...data.workbench_layout}; applyLayout(); localSave();
@@ -608,14 +788,17 @@
             motionSaving = false; checkbox.disabled = false;
             const intensitySelect = $('setting-vfx-intensity');
             if (intensitySelect) intensitySelect.disabled = !motionSaved || vfxIntensitySaving;
+            syncVfxTierCards();
             motionHelp();
         }
     }
     async function saveVfxIntensity() {
         const select = $('setting-vfx-intensity');
         if (!select || vfxIntensitySaving) return;
+        const previous = vfxIntensitySaved;
         const next = validVfxIntensity(select.value);
         vfxIntensitySaving = true; select.disabled = true;
+        syncVfxTierCards(next);
         window.VietSubVFX?.setIntensity?.(next);
         const labels = {
             full: t('settings.vfx_full_sakuga'),
@@ -627,12 +810,14 @@
             vfxIntensitySaved = next;
             adapter.notify(t('workbench.da_doi_muc_hieu_ung', {label: labels[next] || next}));
         } catch (error) {
+            vfxIntensitySaved = previous;
             select.value = vfxIntensitySaved;
             window.VietSubVFX?.setIntensity?.(vfxIntensitySaved);
             adapter.notify(error.message, 'error');
         } finally {
             vfxIntensitySaving = false;
             select.disabled = !motionSaved;
+            syncVfxTierCards();
         }
     }
     function init(options) {
@@ -660,6 +845,28 @@
         document.addEventListener('keydown', drawerKeys);
         $('setting-sakuga-vfx').addEventListener('change', saveMotion);
         $('setting-vfx-intensity')?.addEventListener('change', saveVfxIntensity);
+        for (const card of (document.querySelectorAll?.('[data-vfx-tier]') || [])) {
+            card.addEventListener('click', () => {
+                const select = $('setting-vfx-intensity');
+                const tier = card.dataset?.vfxTier;
+                if (!select || !tier || card.disabled) return;
+                select.value = tier;
+                saveVfxIntensity();
+                if (tier !== 'minimal') window.VietSubVFX?.impact?.(card, false);
+            });
+        }
+        $('vfx-showcase-btn')?.addEventListener('click', () => {
+            window.VietSubVFX?.showcase?.('combo', $('vfx-showcase-btn'));
+        });
+        for (const chip of (document.querySelectorAll?.('[data-vfx-demo]') || [])) {
+            chip.addEventListener('click', () => {
+                window.VietSubVFX?.showcase?.(chip.dataset?.vfxDemo || 'combo', chip);
+            });
+        }
+        $('setting-crop-reset-btn')?.addEventListener('click', resetDefaultCrop);
+        bindFloatingTooltips();
+        syncVfxTierCards();
+        syncDefaultCropBadges($('setting-crop')?.value);
         $('settings-panel').addEventListener('change', event => {
             if (event.target.matches('select, input[type="checkbox"]')) window.VietSubVFX?.smoke(event.target);
         });
@@ -680,7 +887,7 @@
         for (const type of ['loadedmetadata', 'loadeddata', 'durationchange', 'timeupdate', 'seeked', 'play', 'pause', 'emptied']) player.addEventListener(type, refreshTransport);
         player.addEventListener('error', () => { mediaFailed = true; refreshTransport(); });
         player.controls = false;
-        window.addEventListener('resize', () => { finishSplit(); adapter.endCropDrag(); applyLayout(); });
+        window.addEventListener('resize', () => { finishSplit(); adapter.endCropDrag(); hideFloatingTip(); applyLayout(); });
         window.addEventListener('blur', () => { finishSplit(); adapter.endCropDrag(); });
         if (typeof ResizeObserver !== 'undefined') {
             resizeObserver = new ResizeObserver(scheduleFit); resizeObserver.observe($('preview-viewport'));
@@ -690,7 +897,7 @@
     }
     window.VietSubWorkbench = {init, applySettings, previewChanged, downloadChanged, progressChanged,
         resultShown, resultHidden, focusSource, refreshTransport, selectWorkspace, selectInspector, selectSettingsTab, projectReceived, projectStatus,
-        setRunningJobs, setRailExpanded,
+        setRunningJobs, setRailExpanded, syncDefaultCropBadges, showFloatingTip, hideFloatingTip,
         workspaceState: () => ({name: workspace, revision: workspaceRevision}),
-        helpers: {validLayout, layoutPixels, fitRect, formatTime, frameTime, cropText, projectVideoUrl}};
+        helpers: {validLayout, layoutPixels, fitRect, formatTime, frameTime, cropText, projectVideoUrl, positionFloatingTip, parseCropMetrics}};
 })();

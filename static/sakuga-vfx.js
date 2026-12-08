@@ -30,10 +30,10 @@
     const rubberRing = (k, life = 14, w = .95, d = 3.4) => (k < 0 || k > life ? 0 : Math.exp(-k / d) * Math.cos(k * w));
     const controls = 'button, [role="button"], [role="tab"], [data-pitch-preset], [data-editor-preset], [data-vfx], summary';
     const excluded = '[data-vfx="off"], [data-editor-handle], .crop-handle, [role="separator"], #settings-backdrop';
-    const auraTargets = '.btn-primary, .source-load-btn, .source-card, .queue-item, .workspace-tab, .handoff-card, .editor-option-section, .local-source-copy';
+    const auraTargets = '.btn-primary, .source-load-btn, .source-card, .queue-item, .workspace-tab, .inspector-tab, .settings-tab, .vfx-tier-card, .handoff-card, .editor-option-section, .local-source-copy, .source-session-row';
     const palette = {
-        fill: '#eceef2', shade: '#4c8bf5', line: '#111214', accent: '#34c785',
-        coral: '#e55b5b', gold: '#e0a83a', cyan: '#38d6ff', violet: '#9d7bff',
+        fill: '#ffffff', shade: '#4c8bf5', line: '#07090f', accent: '#3df5a5',
+        coral: '#ff5268', gold: '#ffd447', cyan: '#38e8ff', violet: '#b47cff', magenta: '#ff4fd8',
     };
     // Traced manga sound-effect vector paths from Sakuga VFX (MIT, Justin Finkelman): [width, height, SVG path].
     const WORDS = {
@@ -104,7 +104,7 @@
         if (!ctx) { canvasFailed = true; return false; }
         canvas = node; canvas.className = 'sakuga-fx';
         canvas.setAttribute('aria-hidden', 'true');
-        Object.assign(canvas.style, {position: 'fixed', inset: '0', width: '100%', height: '100%', pointerEvents: 'none', zIndex: '110'});
+        Object.assign(canvas.style, {position: 'fixed', inset: '0', width: '100%', height: '100%', pointerEvents: 'none', zIndex: '9999'});
         document.body.appendChild(canvas); resize();
         return true;
     }
@@ -150,7 +150,7 @@
         raf = 0;
         if (!active()) { stop(); return; }
         const elapsed = Math.max(0, (now - last) / 1000), dt = Math.min(elapsed, .034); last = now;
-        const wide = isFull() ? .42 : isMinimal() ? .22 : .36;
+        const wide = isFull() ? .58 : isMinimal() ? .24 : .38;
         for (const [el, spring] of motions) {
             if (el.isConnected === false) { restore(el, spring); if (held === el) held = null; continue; }
             if ((el.style.transform || '') !== spring.applied && (el.style.transform || '') !== spring.original) {
@@ -186,26 +186,28 @@
         let spring = springs.get(el);
         if (!spring) {
             if (motions.size >= MAX_MOTIONS) return;
-            const k = isFull() ? 460 : isMinimal() ? 380 : 420;
-            const d = isFull() ? 19 : isMinimal() ? 27 : 23;
+            const k = isFull() ? 490 : isMinimal() ? 380 : 420;
+            const d = isFull() ? 16 : isMinimal() ? 27 : 22;
             spring = new Spring(1, k, d); spring.original = el.style.transform || ''; spring.applied = spring.original;
             springs.set(el, spring);
         }
         spring.to = target; spring.age = 0;
         if (kick) {
-            spring.x = isFull() ? .94 : isMinimal() ? .985 : .97;
-            spring.v = isFull() ? 1.15 : isMinimal() ? .45 : .78;
+            spring.x = isFull() ? .89 : isMinimal() ? .982 : .955;
+            spring.v = isFull() ? 1.72 : isMinimal() ? .48 : .92;
         }
         motions.set(el, spring); start();
     }
 
     // =========================================================================
-    // DRAWING HELPERS (Sakuga 2-tone cel + Aura Clash plasma + safe VM fallback)
+    // DRAWING HELPERS (Sakuga 2-tone cel + Aura Clash additive plasma)
     // =========================================================================
     const hasPath2D = () => typeof Path2D === 'function';
     const hasEllipse = () => typeof ctx?.ellipse === 'function';
     const hasScale = () => typeof ctx?.scale === 'function';
     const hasClip = () => typeof ctx?.clip === 'function';
+    const setAdditive = () => { if (ctx && 'globalCompositeOperation' in ctx) ctx.globalCompositeOperation = 'lighter'; };
+    const fullBoost = (fullVal, balVal, minVal = balVal) => (isFull() ? fullVal : isMinimal() ? minVal : balVal);
 
     function drawStar(x, y, radius, spikes, rotation, inner, jitter) {
         ctx.beginPath();
@@ -231,76 +233,94 @@
         ctx.restore();
     }
     function drawRingStroke(x, y, r0, r1, k, {color = palette.shade, outerColor = palette.cyan, width = 6, aspect = 1, tilt = 0} = {}) {
-        const s = out(k), r = lerp(r0, r1, s), lw = Math.max(.6, width * (1 - k * .88)), a = 1 - k * k;
+        const s = out(k), r = lerp(r0, r1, s), boost = fullBoost(1.38, .92, .7);
+        const lw = Math.max(.8, width * boost * (1 - k * .84)), a = (1 - k * k) * fullBoost(1, .76, .55);
         ctx.save();
         ctx.translate(x, y);
         if (tilt) ctx.rotate(tilt);
         if (aspect !== 1 && hasScale()) ctx.scale(1, aspect);
+        setAdditive();
         ctx.beginPath();
         ctx.arc(0, 0, Math.max(.5, r), 0, TAU);
-        ctx.strokeStyle = outerColor; ctx.globalAlpha = a * .32; ctx.lineWidth = lw * 2.1; ctx.stroke();
-        ctx.strokeStyle = color; ctx.globalAlpha = a * .85; ctx.lineWidth = lw; ctx.stroke();
-        ctx.strokeStyle = palette.fill; ctx.globalAlpha = a * .92; ctx.lineWidth = Math.max(.7, lw * .35); ctx.stroke();
+        ctx.strokeStyle = outerColor; ctx.globalAlpha = a * .52; ctx.lineWidth = lw * 2.5; ctx.stroke();
+        ctx.strokeStyle = color; ctx.globalAlpha = a * .95; ctx.lineWidth = lw; ctx.stroke();
+        ctx.strokeStyle = '#ffffff'; ctx.globalAlpha = a; ctx.lineWidth = Math.max(.9, lw * .42); ctx.stroke();
         ctx.restore();
     }
     function drawBurstCore(x, y, r, k, rotation, pins, jitter, withRing) {
-        const radius = r * out(clamp(k / .36));
-        const hollow = 1 + inn(clamp((k - .35) / .65)) * 1.15;
-        const r0 = radius * .58 * Math.min(1.85, hollow);
-        const alpha = (isMinimal() ? .38 : .78) * (1 - k * .82);
-        // Accent needles (Sakuga pins)
+        const scaleMult = fullBoost(1.42, .95, .7);
+        const radius = r * scaleMult * out(clamp(k / .34));
+        const hollow = 1 + inn(clamp((k - .34) / .66)) * 1.18;
+        const r0 = radius * .54 * Math.min(1.85, hollow);
+        const alpha = fullBoost(1, .8, .45) * (1 - k * .78);
+        // Accent needles (Sakuga electric gold/magenta pins)
         if (!isMinimal()) {
-            ctx.save(); ctx.globalAlpha = alpha * .92; ctx.fillStyle = palette.gold;
-            ctx.beginPath();
-            for (const n of pins) {
-                const l = radius * n.l;
+            ctx.save(); setAdditive(); ctx.globalAlpha = alpha;
+            for (let idx = 0; idx < pins.length; idx++) {
+                const n = pins[idx], l = radius * n.l * fullBoost(1.22, .95);
                 if (l <= r0) continue;
+                ctx.fillStyle = isFull() && idx % 3 === 0 ? palette.magenta : idx % 2 === 0 ? palette.gold : palette.cyan;
+                ctx.beginPath();
                 ctx.moveTo(x + Math.cos(n.a - n.w) * r0, y + Math.sin(n.a - n.w) * r0);
                 ctx.lineTo(x + Math.cos(n.a) * l, y + Math.sin(n.a) * l);
                 ctx.lineTo(x + Math.cos(n.a + n.w) * r0, y + Math.sin(n.a + n.w) * r0);
-                ctx.closePath();
+                ctx.closePath(); ctx.fill();
             }
-            ctx.fill(); ctx.restore();
+            ctx.restore();
         }
-        // Shadow-tone starburst
-        ctx.globalAlpha = alpha * .9;
-        drawStar(x, y, radius * 1.22, 10, rotation + .15, clamp(.38 * hollow, .3, .95), jitter);
-        ctx.fillStyle = palette.shade; ctx.fill();
-        ctx.strokeStyle = palette.line; ctx.lineWidth = 1; ctx.stroke();
-        // Foreground light starburst
-        drawStar(x, y, radius * .86, 10, rotation, clamp(.3 + k * .55, .28, .92), jitter);
-        ctx.fillStyle = palette.fill; ctx.fill();
-        ctx.strokeStyle = palette.line; ctx.lineWidth = .85; ctx.stroke();
-        if (withRing && !isMinimal()) drawRingStroke(x, y, r * .45, r * 2.4, k, {color: palette.shade, outerColor: palette.cyan, width: 4.5});
+        // Cel-shaded shadow-tone jagged starburst
+        ctx.globalAlpha = alpha * .96;
+        drawStar(x, y, radius * 1.30, 10, rotation + .16, clamp(.36 * hollow, .28, .94), jitter);
+        ctx.fillStyle = isFull() ? palette.cyan : palette.shade; ctx.fill();
+        ctx.strokeStyle = palette.line; ctx.lineWidth = isFull() ? 2.2 : 1.1; ctx.stroke();
+        // Foreground hot white starburst
+        drawStar(x, y, radius * .92, 10, rotation, clamp(.28 + k * .56, .26, .92), jitter);
+        ctx.fillStyle = '#ffffff'; ctx.fill();
+        ctx.strokeStyle = palette.line; ctx.lineWidth = isFull() ? 1.4 : .9; ctx.stroke();
+        if (withRing && !isMinimal()) drawRingStroke(x, y, r * .5, r * fullBoost(3.1, 2.2), k, {color: palette.cyan, outerColor: palette.magenta, width: 5.5});
     }
     function drawCrescentRibbon(x, y, length, ang, bend, thick, k, col, midCol) {
-        const head = out(clamp(k / .42)), tail = inn(clamp((k - .20) / .80));
+        const head = out(clamp(k / .38)), tail = inn(clamp((k - .18) / .82));
         if (head - tail < .015) return;
-        const fade = k < .62 ? 1 : 1 - (k - .62) / .38;
+        const fade = k < .64 ? 1 : 1 - (k - .64) / .36;
+        const lenScale = fullBoost(1.38, .96, .75), bendS = bend * fullBoost(1.35, .95, .8), thickS = thick * fullBoost(1.4, .95, .75);
+        const L = length * lenScale;
         ctx.save();
         ctx.translate(x, y); ctx.rotate(ang);
-        const half = length / 2, xTail = -half + length * tail, xHead = -half + length * head;
-        // Core quadratic curve (also satisfies classic Sakuga slash contract)
-        ctx.globalAlpha = fade * (isMinimal() ? .45 : .88);
-        ctx.beginPath();
-        ctx.moveTo(xTail, 2.5);
-        ctx.quadraticCurveTo(0, bend, xHead, -1);
-        ctx.quadraticCurveTo(0, bend * .38, xTail, 2.5);
-        ctx.fillStyle = col; ctx.fill();
-        ctx.strokeStyle = palette.fill; ctx.lineWidth = .9; ctx.stroke();
-        if (!isMinimal()) {
-            // Luminous inner plasma core
-            ctx.globalAlpha = fade * .95;
+        const half = L / 2, xTail = -half + L * tail, xHead = -half + L * head;
+        // Outer additive neon aura pass
+        if (isFull()) {
+            ctx.save(); setAdditive();
+            ctx.globalAlpha = fade * .62;
             ctx.beginPath();
-            ctx.moveTo(lerp(xTail, xHead, .18), 1.4);
-            ctx.quadraticCurveTo(0, bend * .76, xHead, -.8);
-            ctx.quadraticCurveTo(0, bend * .52, lerp(xTail, xHead, .18), 1.4);
+            ctx.moveTo(xTail, 4);
+            ctx.quadraticCurveTo(0, bendS * 1.24, xHead, -2);
+            ctx.quadraticCurveTo(0, bendS * .24, xTail, 4);
             ctx.fillStyle = midCol; ctx.fill();
-            // Blazing white blade tip glint
+            ctx.restore();
+        }
+        // Core crescent ribbon with crisp cel outline
+        ctx.globalAlpha = fade * fullBoost(1, .86, .5);
+        ctx.beginPath();
+        ctx.moveTo(xTail, 3.2);
+        ctx.quadraticCurveTo(0, bendS, xHead, -1.2);
+        ctx.quadraticCurveTo(0, bendS * .34, xTail, 3.2);
+        ctx.fillStyle = col; ctx.fill();
+        ctx.strokeStyle = isFull() ? palette.line : '#ffffff'; ctx.lineWidth = isFull() ? 1.8 : 1; ctx.stroke();
+        if (!isMinimal()) {
+            // Blazing additive plasma core + star glint tip
+            ctx.save(); setAdditive();
             ctx.globalAlpha = fade;
-            ctx.fillStyle = palette.fill;
-            drawStar4(xHead, -1, thick * .52 * fade, thick * .13 * fade, .3);
-            ctx.fill();
+            ctx.beginPath();
+            ctx.moveTo(lerp(xTail, xHead, .14), 1.6);
+            ctx.quadraticCurveTo(0, bendS * .78, xHead, -1);
+            ctx.quadraticCurveTo(0, bendS * .52, lerp(xTail, xHead, .14), 1.6);
+            ctx.fillStyle = '#ffffff'; ctx.fill();
+            ctx.fillStyle = palette.gold;
+            drawStar4(xHead, -1.2, thickS * .72 * fade, thickS * .18 * fade, .35); ctx.fill();
+            ctx.fillStyle = '#ffffff';
+            drawStar4(xHead, -1.2, thickS * .46 * fade, thickS * .12 * fade, .35); ctx.fill();
+            ctx.restore();
         }
         ctx.restore();
     }
@@ -330,39 +350,43 @@
         return [{pts: main, level: 0}, ...branches];
     }
     function drawBoltPaths(paths, x1, y1, x2, y2, k, width, midCol, outerCol) {
-        const a = k < .14 ? 1 : k < .25 ? .28 : k < .40 ? .95 : k < .56 ? .42 : k < .68 ? .78 : Math.max(0, (1 - (k - .68) / .32) * .72);
+        const a = k < .15 ? 1 : k < .24 ? .35 : k < .42 ? 1 : k < .56 ? .48 : k < .70 ? .88 : Math.max(0, (1 - (k - .70) / .30) * .82);
         if (a <= .01) return;
+        const wBoost = width * fullBoost(1.45, 1, .8);
+        ctx.save();
+        setAdditive();
         const pass = (color, multW, alphaMult) => {
             ctx.strokeStyle = color;
             for (const {pts, level} of paths) {
-                const lvScale = level === 0 ? 1 : level === 1 ? .52 : .32;
-                ctx.globalAlpha = clamp(a * alphaMult * (level === 0 ? 1 : .8), 0, 1);
-                ctx.lineWidth = Math.max(.5, width * lvScale * multW);
+                const lvScale = level === 0 ? 1 : level === 1 ? .58 : .36;
+                ctx.globalAlpha = clamp(a * alphaMult * (level === 0 ? 1 : .85), 0, 1);
+                ctx.lineWidth = Math.max(.7, wBoost * lvScale * multW);
                 ctx.beginPath();
                 ctx.moveTo(pts[0][0], pts[0][1]);
                 for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
                 ctx.stroke();
             }
         };
-        pass(outerCol, 3.4, .22);
-        pass(midCol, 1.5, .75);
-        pass('#ffffff', .65, 1);
-        if (k < .62) {
-            const fs = (1 - k / .62) * a;
+        pass(outerCol, 4.2, .38);
+        pass(midCol, 1.85, .92);
+        pass('#ffffff', .78, 1);
+        if (k < .66) {
+            const fs = (1 - k / .66) * a;
             for (const [ax, ay] of [[x1, y1], [x2, y2]]) {
-                ctx.globalAlpha = fs * .72; ctx.fillStyle = midCol;
-                drawStar4(ax, ay, 8 * fs + 2.5, 2 * fs + .7, .2); ctx.fill();
+                ctx.globalAlpha = fs * .88; ctx.fillStyle = midCol;
+                drawStar4(ax, ay, 13 * fs + 3.5, 3 * fs + 1, .2); ctx.fill();
                 ctx.globalAlpha = fs; ctx.fillStyle = '#ffffff';
-                drawStar4(ax, ay, 4.8 * fs + 1.5, 1.1 * fs + .4, .2); ctx.fill();
+                drawStar4(ax, ay, 7.5 * fs + 2, 1.6 * fs + .6, .2); ctx.fill();
             }
         }
+        ctx.restore();
     }
-    function bakeWord(name, fc, oc) {
+    function bakeWord(name, fc, oc, glowCol) {
         const spec = WORDS[name];
         if (!spec || !hasPath2D() || typeof ctx?.drawImage !== 'function') return null;
-        const key = `${name}:${fc}:${oc}`;
+        const key = `${name}:${fc}:${oc}:${glowCol}`;
         if (bakedWords.has(key)) return bakedWords.get(key);
-        const [w, h, d] = spec, pad = 22, e = w * .036;
+        const [w, h, d] = spec, pad = 34, e = w * .048;
         let off = null, ox = null;
         try {
             off = document.createElement('canvas'); off.width = w + pad * 2; off.height = h + pad * 2;
@@ -371,70 +395,77 @@
         if (!ox) return null;
         const p = new Path2D(d);
         ox.translate(pad, pad); ox.lineJoin = 'round';
-        ox.strokeStyle = ox.fillStyle = oc; ox.lineWidth = e * 2; ox.stroke(p); ox.fill(p);
+        // Outer cel neon halo + bold dark manga ink outline + vibrant foreground fill
+        ox.strokeStyle = glowCol; ox.lineWidth = e * 3.1; ox.stroke(p);
+        ox.strokeStyle = ox.fillStyle = oc; ox.lineWidth = e * 1.9; ox.stroke(p); ox.fill(p);
         ox.fillStyle = fc; ox.fill(p);
         bakedWords.set(key, off);
         return off;
     }
     function drawWordSfx(name, x, y, k, t, size, rot, spring, state) {
-        const off = bakeWord(name, palette.fill, palette.shade);
+        const off = bakeWord(name, '#ffffff', palette.line, name === 'don' ? palette.gold : name === 'kachi' ? palette.cyan : palette.magenta);
         if (!off) return;
-        const sc = spring.step(Math.max(0, t - state.lastT)) * (1 - inn(clamp((k - .82) / .18))) * (size / WORDS[name][0]);
+        const sc = spring.step(Math.max(0, t - state.lastT)) * (1 - inn(clamp((k - .80) / .20))) * ((size * 1.48) / WORDS[name][0]);
         state.lastT = t;
         if (sc <= .005) return;
         ctx.save();
-        ctx.globalAlpha = clamp(1 - inn(clamp((k - .75) / .25)), 0, 1) * .92;
-        ctx.translate(x + Math.sin(t * 31) * .7, y + Math.cos(t * 27) * .7);
-        ctx.rotate(rot + Math.sin(t * 6) * .025);
+        ctx.globalAlpha = clamp(1 - inn(clamp((k - .76) / .24)), 0, 1);
+        ctx.translate(x + Math.sin(t * 38) * 1.4, y + Math.cos(t * 32) * 1.4);
+        ctx.rotate(rot + Math.sin(t * 7) * .035);
         ctx.drawImage(off, -off.width / 2 * sc, -off.height / 2 * sc, off.width * sc, off.height * sc);
         ctx.restore();
     }
     function drawImpactFrameOverlay(x, y, rMax, k, speedLines, rays) {
-        if (k < .22) {
-            const invert = k < .11, R = rMax * (.82 + .22 * (k / .22));
+        const R0 = rMax * fullBoost(1.38, 1, .8);
+        if (k < .24) {
+            const invert = k < .12, R = R0 * (.84 + .26 * (k / .24));
             ctx.save();
             ctx.translate(x, y);
             if (hasClip()) {
                 ctx.beginPath(); ctx.arc(0, 0, R, 0, TAU); ctx.clip();
-                ctx.globalAlpha = .82;
-                ctx.fillStyle = invert ? '#f4f6fc' : '#0b0c12';
+                ctx.globalAlpha = .94;
+                ctx.fillStyle = invert ? '#ffffff' : '#06070c';
                 ctx.fillRect(-R, -R, R * 2, R * 2);
-                ctx.fillStyle = invert ? '#0b0c12' : '#f4f6fc';
+                ctx.fillStyle = invert ? '#06070c' : '#ffffff';
                 for (const sl of speedLines) {
                     const rIn = R * sl.inR;
                     ctx.beginPath();
-                    ctx.moveTo(Math.cos(sl.a - sl.w) * R * 1.05, Math.sin(sl.a - sl.w) * R * 1.05);
+                    ctx.moveTo(Math.cos(sl.a - sl.w) * R * 1.08, Math.sin(sl.a - sl.w) * R * 1.08);
                     ctx.lineTo(Math.cos(sl.a) * rIn, Math.sin(sl.a) * rIn);
-                    ctx.lineTo(Math.cos(sl.a + sl.w) * R * 1.05, Math.sin(sl.a + sl.w) * R * 1.05);
+                    ctx.lineTo(Math.cos(sl.a + sl.w) * R * 1.08, Math.sin(sl.a + sl.w) * R * 1.08);
                     ctx.closePath(); ctx.fill();
                 }
             }
-            // Luminous elemental ring slicing over the impact frame
-            ctx.globalAlpha = .92;
-            ctx.strokeStyle = palette.cyan; ctx.lineWidth = 4.2;
-            ctx.beginPath(); ctx.arc(0, 0, R * .62, 0, TAU); ctx.stroke();
-            ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.5; ctx.stroke();
+            // Electric ring slicing over the impact frame
+            setAdditive();
+            ctx.globalAlpha = 1;
+            ctx.strokeStyle = invert ? palette.magenta : palette.cyan; ctx.lineWidth = 6.2;
+            ctx.beginPath(); ctx.arc(0, 0, R * .66, 0, TAU); ctx.stroke();
+            ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2.2; ctx.stroke();
             ctx.restore();
             return;
         }
-        // Chromatic refractive glass shockwave aftermath
-        const pk = (k - .22) / .78, ease = out(pk), fade = (1 - pk) ** 1.2;
-        const bubR = rMax * (.42 + .78 * ease);
+        // Chromatic refractive glass shockwave aftermath (cyan + magenta + gold split)
+        const pk = (k - .24) / .76, ease = out(pk), fade = (1 - pk) ** 1.1;
+        const bubR = R0 * (.46 + .92 * ease);
         ctx.save();
         ctx.translate(x, y);
-        const rimW = Math.max(1, 5.5 - 4.2 * pk);
-        ctx.globalAlpha = fade * .62; ctx.strokeStyle = palette.violet; ctx.lineWidth = rimW * .8;
-        ctx.beginPath(); ctx.arc(2 * (1 - pk * .5), 1.4 * (1 - pk * .5), Math.max(2, bubR - 2), 0, TAU); ctx.stroke();
-        ctx.globalAlpha = fade * .88; ctx.strokeStyle = palette.cyan; ctx.lineWidth = rimW;
+        setAdditive();
+        const rimW = Math.max(1.4, 8.5 - 6.5 * pk);
+        ctx.globalAlpha = fade * .85; ctx.strokeStyle = palette.magenta; ctx.lineWidth = rimW * .9;
+        ctx.beginPath(); ctx.arc(3.5 * (1 - pk * .5), 2.2 * (1 - pk * .5), Math.max(2, bubR - 2.5), 0, TAU); ctx.stroke();
+        ctx.globalAlpha = fade * .85; ctx.strokeStyle = palette.gold; ctx.lineWidth = rimW * .75;
+        ctx.beginPath(); ctx.arc(-3 * (1 - pk * .5), -1.8 * (1 - pk * .5), Math.max(2, bubR + 2), 0, TAU); ctx.stroke();
+        ctx.globalAlpha = fade; ctx.strokeStyle = palette.cyan; ctx.lineWidth = rimW;
         ctx.beginPath(); ctx.arc(0, 0, bubR, 0, TAU); ctx.stroke();
-        ctx.globalAlpha = fade * .9; ctx.strokeStyle = '#ffffff'; ctx.lineWidth = Math.max(.8, rimW * .35);
-        ctx.beginPath(); ctx.arc(0, 0, bubR - .5, -Math.PI * .82, -Math.PI * .22); ctx.stroke();
-        ctx.beginPath(); ctx.arc(0, 0, bubR - .5, Math.PI * .16, Math.PI * .66); ctx.stroke();
-        if (pk < .5) {
-            const rk = pk / .5;
+        ctx.globalAlpha = fade; ctx.strokeStyle = '#ffffff'; ctx.lineWidth = Math.max(1.1, rimW * .4);
+        ctx.beginPath(); ctx.arc(0, 0, bubR - .5, -Math.PI * .84, -Math.PI * .18); ctx.stroke();
+        ctx.beginPath(); ctx.arc(0, 0, bubR - .5, Math.PI * .14, Math.PI * .68); ctx.stroke();
+        if (pk < .58) {
+            const rk = pk / .58;
             for (const r of rays) {
-                const r0 = rMax * (.24 + .46 * rk), r1 = rMax * r.len * (.68 + .35 * rk), hw = r.w * (1 - rk * .72);
-                ctx.globalAlpha = (1 - rk) * .58; ctx.fillStyle = r.col;
+                const r0 = R0 * (.22 + .5 * rk), r1 = R0 * r.len * (.74 + .4 * rk), hw = r.w * (1 - rk * .68);
+                ctx.globalAlpha = (1 - rk) * .88; ctx.fillStyle = r.col;
                 ctx.beginPath();
                 ctx.moveTo(Math.cos(r.a - hw) * r0, Math.sin(r.a - hw) * r0);
                 ctx.lineTo(Math.cos(r.a) * r1, Math.sin(r.a) * r1);
@@ -448,59 +479,60 @@
     // =========================================================================
     // FULL SAKUGA + AURA CLASH GALLERY PRIMITIVES
     // =========================================================================
-    function burst(x, y, r = 14) {
+    function burst(x, y, r = 16, {delay = 0} = {}) {
         if (![x, y, r].every(Number.isFinite)) return;
         const rotation = rnd(0, TAU);
-        r = clamp(r, 4, 48);
-        const jitter = Array.from({length: 20}, (_, i) => i % 2 ? rnd(.85, 1.15) : rnd(.82, 1.16));
-        const pins = Array.from({length: 8}, (_, i) => ({a: i / 8 * TAU + rnd(.35), l: rnd(1.25, 1.72), w: rnd(.032, .058)}));
-        add(.34, k => drawBurstCore(x, y, r, k, rotation, pins, jitter, isFull()));
+        r = clamp(r, 4, 68);
+        const jitter = Array.from({length: 20}, (_, i) => i % 2 ? rnd(.84, 1.16) : rnd(.80, 1.18));
+        const pins = Array.from({length: isFull() ? 10 : 8}, (_, i) => ({a: i / (isFull() ? 10 : 8) * TAU + rnd(.32), l: rnd(1.3, 1.85), w: rnd(.034, .062)}));
+        add(.38, k => drawBurstCore(x, y, r, k, rotation, pins, jitter, isFull()), delay);
     }
-    function slash(x, y, length = 48, {ang = -.18, bend = -9, thick = 10, col = palette.shade, midCol = palette.cyan} = {}) {
+    function slash(x, y, length = 54, {ang = -.18, bend = -11, thick = 12, col = palette.cyan, midCol = palette.magenta, delay = 0} = {}) {
         if (![x, y, length].every(Number.isFinite)) return;
-        length = clamp(length, 12, 140);
-        add(.32, k => drawCrescentRibbon(x, y, length, ang, bend, thick, k, col, midCol));
+        length = clamp(length, 14, 220);
+        add(.34, k => drawCrescentRibbon(x, y, length, ang, bend, thick, k, col, midCol), delay);
     }
-    function sparks(target, count = 4, {debris = false} = {}) {
+    function sparks(target, count = 4, {debris = false, delay = 0} = {}) {
         if (!active()) return;
         const c = point(target); if (!c) return;
         count = Number.isFinite(count) ? clamp(Math.floor(count), 1, 12) : 4;
-        const colors = [palette.shade, palette.accent, palette.gold, palette.cyan, palette.fill];
+        const colors = [palette.cyan, palette.gold, palette.magenta, palette.accent, palette.shade, '#ffffff'];
         for (let i = 0; i < count; i++) {
-            const a = rnd(-Math.PI + .15, -.15), velocity = rnd(isFull() ? 48 : 30, isFull() ? 115 : 64);
-            const size = rnd(1.6, isFull() ? 3.2 : 2.3), spin = rnd(-6, 6);
+            const a = rnd(-Math.PI + .15, -.15), velocity = rnd(isFull() ? 68 : 34, isFull() ? 168 : 72);
+            const size = rnd(2.0, isFull() ? 4.2 : 2.6), spin = rnd(-7, 7);
             const isCube = debris && isFull() && i % 3 === 0;
             const col = colors[i % colors.length];
-            add(.48, (k, t) => {
-                const drag = (1 - Math.exp(-t * 3.2)) / 3.2;
+            add(.50, (k, t) => {
+                const drag = (1 - Math.exp(-t * 3.0)) / 3.0;
                 const px = c.x + Math.cos(a) * velocity * drag;
-                const py = c.y + Math.sin(a) * velocity * drag + 88 * t * t;
-                const fade = k < .55 ? 1 : 1 - (k - .55) / .45;
+                const py = c.y + Math.sin(a) * velocity * drag + 96 * t * t;
+                const fade = k < .56 ? 1 : 1 - (k - .56) / .44;
                 if (isCube) {
-                    const s = size * 1.65 * (1 - k * .5);
-                    ctx.globalAlpha = fade * .85;
+                    const s = size * 1.75 * (1 - k * .48);
+                    ctx.globalAlpha = fade * .95;
                     ctx.translate(px, py); ctx.rotate(a + spin * t);
-                    ctx.fillStyle = palette.line; ctx.fillRect(-s * .5, -s * .5, s, s * .75);
-                    ctx.fillStyle = col; ctx.fillRect(-s * .5, -s * .5, s, s * .32);
+                    ctx.fillStyle = palette.line; ctx.fillRect(-s * .55, -s * .55, s * 1.1, s * .85);
+                    ctx.fillStyle = col; ctx.fillRect(-s * .45, -s * .45, s * .9, s * .42);
                     return;
                 }
                 if (isFull()) {
-                    const vx = Math.cos(a) * velocity * Math.exp(-t * 3.2), vy = Math.sin(a) * velocity * Math.exp(-t * 3.2) + 176 * t;
-                    const tx = px - vx * .042, ty = py - vy * .042;
-                    ctx.strokeStyle = col; ctx.globalAlpha = fade * .88; ctx.lineWidth = size * (1 - k * .45);
+                    setAdditive();
+                    const vx = Math.cos(a) * velocity * Math.exp(-t * 3.0), vy = Math.sin(a) * velocity * Math.exp(-t * 3.0) + 192 * t;
+                    const tx = px - vx * .055, ty = py - vy * .055;
+                    ctx.strokeStyle = col; ctx.globalAlpha = fade * .95; ctx.lineWidth = size * 1.25 * (1 - k * .42);
                     ctx.beginPath(); ctx.moveTo(tx, ty); ctx.lineTo(px, py); ctx.stroke();
-                    ctx.strokeStyle = palette.fill; ctx.globalAlpha = fade; ctx.lineWidth = Math.max(.7, size * .4);
+                    ctx.strokeStyle = '#ffffff'; ctx.globalAlpha = fade; ctx.lineWidth = Math.max(.9, size * .52);
                     ctx.beginPath(); ctx.moveTo((tx + px) * .5, (ty + py) * .5); ctx.lineTo(px, py); ctx.stroke();
                 } else {
-                    ctx.globalAlpha = .62 * (1 - k);
+                    ctx.globalAlpha = .72 * (1 - k);
                     ctx.fillStyle = col;
                     ctx.translate(px, py); ctx.rotate(a + t * 3.2);
                     ctx.fillRect(-size, -size / 2, size * 2, size);
                 }
-            });
+            }, delay);
         }
     }
-    function smoke(target, {size = 6.5, donutRing = false} = {}) {
+    function smoke(target, {size = 7.5, donutRing = false, delay = 0} = {}) {
         if (!active()) return;
         const c = point(target); if (!c) return;
         if (target?.getBoundingClientRect) {
@@ -508,41 +540,41 @@
             if (now - (smoked.get(target) ?? -Infinity) < 60) return;
             smoked.set(target, now);
         }
-        const n = isFull() ? 6 : 4;
+        const sMult = fullBoost(1.32, 1, .78), sz = size * sMult;
+        const n = isFull() ? 7 : 4;
         const lobes = Array.from({length: n}, (_, i) => ({
-            a: i / n * TAU + rnd(0, .4), r: rnd(size * .55, size), d: rnd(3.5, size * 1.25), sp: rnd(.7, 1.25),
+            a: i / n * TAU + rnd(0, .4), r: rnd(sz * .58, sz), d: rnd(4, sz * 1.3), sp: rnd(.7, 1.25),
         }));
-        lobes.unshift({a: 0, r: size * .9, d: 0, sp: 1});
-        add(.46, (k, t) => {
+        lobes.unshift({a: 0, r: sz * .95, d: 0, sp: 1});
+        add(.50, (k, t) => {
             const grow = back(clamp(t / .16)), die = 1 - inn(clamp((k - .52) / .48));
             const scale = Math.max(0, grow * die);
             if (scale < .02) return;
-            ctx.globalAlpha = (isMinimal() ? .24 : .46) * (1 - k * .4);
+            ctx.globalAlpha = fullBoost(.76, .52, .26) * (1 - k * .38);
             ctx.beginPath();
             for (const l of lobes) {
                 const r = Math.max(.4, l.r * scale);
                 const x = c.x + Math.cos(l.a + t * l.sp) * l.d * (.5 + out(k) * .95);
-                const y = c.y + Math.sin(l.a + t * l.sp) * l.d * (.5 + out(k) * .95) - 14 * out(k);
+                const y = c.y + Math.sin(l.a + t * l.sp) * l.d * (.5 + out(k) * .95) - 18 * out(k);
                 ctx.moveTo(x + r, y); ctx.arc(x, y, r, 0, TAU);
             }
-            ctx.fillStyle = palette.shade; ctx.fill();
-            ctx.strokeStyle = palette.fill; ctx.lineWidth = .85; ctx.stroke();
-            // Cumulus inner highlight arcs (Sakuga two-tone detail)
+            ctx.fillStyle = isFull() ? '#d7e6ff' : palette.shade; ctx.fill();
+            ctx.strokeStyle = isFull() ? palette.line : '#ffffff'; ctx.lineWidth = isFull() ? 1.8 : .9; ctx.stroke();
             if (isFull()) {
-                ctx.strokeStyle = palette.fill; ctx.globalAlpha = .34 * (1 - k); ctx.lineWidth = .8;
+                ctx.strokeStyle = '#ffffff'; ctx.globalAlpha = .72 * (1 - k); ctx.lineWidth = 1.2;
                 ctx.beginPath();
                 for (const l of lobes) {
-                    const r = l.r * scale * .7;
+                    const r = l.r * scale * .68;
                     if (r < 2) continue;
                     const x = c.x + Math.cos(l.a + t * l.sp) * l.d * (.5 + out(k) * .95) - r * .16;
-                    const y = c.y + Math.sin(l.a + t * l.sp) * l.d * (.5 + out(k) * .95) - 14 * out(k) - r * .16;
+                    const y = c.y + Math.sin(l.a + t * l.sp) * l.d * (.5 + out(k) * .95) - 18 * out(k) - r * .16;
                     ctx.moveTo(x + Math.cos(-2.7) * r, y + Math.sin(-2.7) * r);
                     ctx.arc(x, y, r, -2.7, -.5);
                 }
                 ctx.stroke();
             }
-            if (donutRing && isFull()) drawRingStroke(c.x, c.y - 6 * out(k), size, size * 2.6, k, {color: palette.fill, outerColor: palette.shade, width: 2.2, aspect: .48, tilt: -.2});
-        });
+            if (donutRing && isFull()) drawRingStroke(c.x, c.y - 8 * out(k), sz, sz * 2.8, k, {color: palette.cyan, outerColor: palette.shade, width: 3.0, aspect: .48, tilt: -.2});
+        }, delay);
     }
     function puff(x, y, opts) { smoke({x, y}, opts); }
     function donut(x, y, {r = 16, vx = 22, vy = -38, life = .72, tilt = -.22} = {}) {
@@ -572,102 +604,111 @@
         add(life, k => drawRingStroke(x, y, r0, r1, k, {color, outerColor, width, aspect, tilt}), delay);
     }
     function ring(x, y, opts) { shockwave(x, y, opts); }
-    function speedLines(x1, y1, x2, y2, {n = 8, spread = 18, life = .26, color = palette.cyan} = {}) {
+    function speedLines(x1, y1, x2, y2, {n = 9, spread = 22, life = .28, color = palette.cyan, delay = 0} = {}) {
         if (![x1, y1, x2, y2].every(Number.isFinite) || isMinimal()) return;
         const dx = x2 - x1, dy = y2 - y1, len = Math.hypot(dx, dy) || 1;
         const nx = -dy / len, ny = dx / len;
-        const strokes = Array.from({length: n}, () => ({off: rnd(-spread, spread), s0: rnd(0, .25), s1: rnd(.72, 1.08), w: rnd(1.1, 2.4)}));
+        const count = isFull() ? Math.max(n, 10) : n;
+        const strokes = Array.from({length: count}, (_, i) => ({
+            off: rnd(-spread, spread), s0: rnd(0, .22), s1: rnd(.74, 1.12), w: rnd(1.5, isFull() ? 3.4 : 2.2),
+            col: isFull() && i % 3 === 0 ? palette.gold : color,
+        }));
         add(life, k => {
             const fade = 1 - k;
+            ctx.save(); setAdditive();
             for (const l of strokes) {
-                const u0 = l.s0 + (l.s1 - l.s0) * clamp(k * .9), u1 = clamp(l.s1 + k * .15, 0, 1.15);
+                const u0 = l.s0 + (l.s1 - l.s0) * clamp(k * .9), u1 = clamp(l.s1 + k * .15, 0, 1.18);
                 const sx = x1 + dx * u0 + nx * l.off, sy = y1 + dy * u0 + ny * l.off;
                 const ex = x1 + dx * u1 + nx * l.off, ey = y1 + dy * u1 + ny * l.off;
-                ctx.globalAlpha = fade * .78; ctx.strokeStyle = color; ctx.lineWidth = l.w * (1 - k * .45);
+                ctx.globalAlpha = fade * .92; ctx.strokeStyle = l.col; ctx.lineWidth = l.w * (1 - k * .4);
                 ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(ex, ey); ctx.stroke();
-                ctx.globalAlpha = fade * .9; ctx.strokeStyle = palette.fill; ctx.lineWidth = Math.max(.6, l.w * .4);
-                ctx.beginPath(); ctx.moveTo(lerp(sx, ex, .45), lerp(sy, ey, .45)); ctx.lineTo(ex, ey); ctx.stroke();
+                ctx.globalAlpha = fade; ctx.strokeStyle = '#ffffff'; ctx.lineWidth = Math.max(.8, l.w * .45);
+                ctx.beginPath(); ctx.moveTo(lerp(sx, ex, .4), lerp(sy, ey, .4)); ctx.lineTo(ex, ey); ctx.stroke();
             }
-        });
+            ctx.restore();
+        }, delay);
     }
-    function bolt(x1, y1, x2, y2, {life = .28, width = 2.2, jag = .24, midCol = palette.cyan, outerCol = palette.shade} = {}) {
-        if (![x1, y1, x2, y2].every(Number.isFinite) || !isFull()) return;
-        let paths = buildFractalBolt(x1, y1, x2, y2, jag, 4), lastRe = 0;
+    function bolt(x1, y1, x2, y2, {life = .32, width = 2.6, jag = .26, midCol = palette.cyan, outerCol = palette.magenta, delay = 0, force = false} = {}) {
+        if (![x1, y1, x2, y2].every(Number.isFinite) || (!isFull() && !force)) return;
+        let paths = buildFractalBolt(x1, y1, x2, y2, jag, 5), lastRe = 0;
         add(life, (k, t) => {
-            if (t - lastRe > .075 && k > .2 && k < .72 && Math.random() < .6) {
-                paths = buildFractalBolt(x1, y1, x2, y2, jag * 1.06, 3); lastRe = t;
+            if (t - lastRe > .07 && k > .18 && k < .74 && Math.random() < .65) {
+                paths = buildFractalBolt(x1, y1, x2, y2, jag * 1.08, 4); lastRe = t;
             }
             drawBoltPaths(paths, x1, y1, x2, y2, k, width, midCol, outerCol);
-        });
+        }, delay);
     }
-    function impactFrame(x, y, {rMax = 88, spikes = 22, life = .42} = {}) {
-        if (![x, y, rMax].every(Number.isFinite) || !isFull()) return;
-        const speedL = Array.from({length: 40}, (_, i) => ({a: i / 40 * TAU + rnd(-.02, .02), inR: rnd(.32, .62), w: rnd(.012, .036)}));
+    function impactFrame(x, y, {rMax = 96, spikes = 26, life = .46, delay = 0, force = false} = {}) {
+        if (![x, y, rMax].every(Number.isFinite) || (!isFull() && !force)) return;
+        const speedL = Array.from({length: 44}, (_, i) => ({a: i / 44 * TAU + rnd(-.02, .02), inR: rnd(.28, .58), w: rnd(.014, .038)}));
         const rays = Array.from({length: spikes}, (_, i) => ({
-            a: i / spikes * TAU + rnd(-.06, .06), len: rnd(.58, 1.04), w: rnd(.025, .065),
-            col: [palette.cyan, palette.shade, palette.gold, palette.accent][i % 4],
+            a: i / spikes * TAU + rnd(-.06, .06), len: rnd(.62, 1.08), w: rnd(.028, .068),
+            col: [palette.cyan, palette.magenta, palette.gold, palette.accent][i % 4],
         }));
-        add(life, k => drawImpactFrameOverlay(x, y, rMax, k, speedL, rays));
+        add(life, k => drawImpactFrameOverlay(x, y, rMax, k, speedL, rays), delay);
     }
-    function auraCharge(target, {life = .34} = {}) {
+    function auraCharge(target, {life = .38, delay = 0} = {}) {
         if (!active() || !isFull()) return;
         const c = point(target); if (!c) return;
-        const hw = Math.max(24, c.w * .5), hh = Math.max(14, c.h * .5);
+        const hw = Math.max(28, c.w * .52), hh = Math.max(16, c.h * .52);
         add(life, k => {
-            const pull = 1 - k ** 1.45, alpha = Math.sin(k * Math.PI) * .72;
+            const pull = 1 - k ** 1.4, alpha = Math.sin(k * Math.PI) * .92;
             if (alpha <= .01) return;
-            ctx.save(); ctx.translate(c.x, c.y);
+            ctx.save(); ctx.translate(c.x, c.y); setAdditive();
             for (let i = 0; i < 3; i++) {
-                const pad = (8 + i * 11) * (.25 + .75 * pull);
-                const rx = hw + pad, ry = hh + pad * .8;
-                ctx.globalAlpha = alpha * (1 - i * .26);
-                ctx.strokeStyle = i % 2 ? palette.violet : palette.cyan;
-                ctx.lineWidth = Math.max(1, 2.2 - i * .45);
+                const pad = (10 + i * 13) * (.22 + .78 * pull);
+                const rx = hw + pad, ry = hh + pad * .82;
+                ctx.globalAlpha = alpha * (1 - i * .22);
+                ctx.strokeStyle = i === 0 ? palette.cyan : i === 1 ? palette.magenta : palette.gold;
+                ctx.lineWidth = Math.max(1.4, 3.2 - i * .6);
                 if (hasEllipse()) {
-                    ctx.beginPath(); ctx.ellipse(0, 0, rx, ry, 0, Math.PI * .66, Math.PI * 1.34); ctx.stroke();
-                    ctx.beginPath(); ctx.ellipse(0, 0, rx, ry, 0, -Math.PI * .34, Math.PI * .34); ctx.stroke();
+                    ctx.beginPath(); ctx.ellipse(0, 0, rx, ry, 0, Math.PI * .64, Math.PI * 1.36); ctx.stroke();
+                    ctx.beginPath(); ctx.ellipse(0, 0, rx, ry, 0, -Math.PI * .36, Math.PI * .36); ctx.stroke();
                 } else {
                     const r = (rx + ry) * .5;
-                    ctx.beginPath(); ctx.arc(0, 0, r, Math.PI * .66, Math.PI * 1.34); ctx.stroke();
-                    ctx.beginPath(); ctx.arc(0, 0, r, -Math.PI * .34, Math.PI * .34); ctx.stroke();
+                    ctx.beginPath(); ctx.arc(0, 0, r, Math.PI * .64, Math.PI * 1.36); ctx.stroke();
+                    ctx.beginPath(); ctx.arc(0, 0, r, -Math.PI * .36, Math.PI * .36); ctx.stroke();
                 }
             }
             ctx.restore();
-        });
+        }, delay);
     }
-    function splash(x, y, {w = 28, h = 20, life = .52} = {}) {
+    function splash(x, y, {w = 34, h = 26, life = .54, delay = 0} = {}) {
         if (![x, y].every(Number.isFinite) || isMinimal()) return;
-        const n = 5, ts = Array.from({length: n}, (_, i) => ({
-            u: i / (n - 1) - .5, h: h * rnd(.6, 1.05) * (1 - Math.abs(i / (n - 1) - .5) * .65), lean: rnd(-.35, .35), d: rnd(0, .12),
+        const n = 6, ts = Array.from({length: n}, (_, i) => ({
+            u: i / (n - 1) - .5, h: h * rnd(.65, 1.15) * (1 - Math.abs(i / (n - 1) - .5) * .6), lean: rnd(-.35, .35), d: rnd(0, .12),
         }));
-        const drops = Array.from({length: 5}, () => ({a: -Math.PI / 2 + rnd(-1, 1), v: rnd(70, 145), r0: rnd(1.8, 3.2)}));
+        const drops = Array.from({length: 7}, () => ({a: -Math.PI / 2 + rnd(-1.1, 1.1), v: rnd(85, 175), r0: rnd(2.2, 4.0)}));
         add(life, (k, t) => {
-            ctx.globalAlpha = .72 * (1 - k * .65);
-            ctx.beginPath(); ctx.moveTo(x - w * .58, y);
+            ctx.globalAlpha = .92 * (1 - k * .6);
+            ctx.beginPath(); ctx.moveTo(x - w * .62, y);
             for (const s of ts) {
-                const kk = clamp((k - s.d) / .8), up = Math.sin(kk * Math.PI) * s.h * (1 - kk * .25);
-                const bx = x + s.u * w, half = w / n * .6, tx = bx + (s.u * 1.5 + s.lean) * up * .45;
+                const kk = clamp((k - s.d) / .8), up = Math.sin(kk * Math.PI) * s.h * (1 - kk * .22);
+                const bx = x + s.u * w, half = w / n * .62, tx = bx + (s.u * 1.5 + s.lean) * up * .45;
                 ctx.quadraticCurveTo(bx - half, y - up * .25, tx, y - up);
                 ctx.quadraticCurveTo(bx + half * .5, y - up * .3, bx + half, y);
             }
-            ctx.lineTo(x + w * .58, y); ctx.closePath();
+            ctx.lineTo(x + w * .62, y); ctx.closePath();
             ctx.fillStyle = palette.cyan; ctx.fill();
-            ctx.strokeStyle = palette.fill; ctx.lineWidth = 1.1; ctx.stroke();
+            ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.6; ctx.stroke();
             for (const d of drops) {
-                const px = x + Math.cos(d.a) * d.v * t, py = y - 4 + Math.sin(d.a) * d.v * t + 360 * t * t;
+                const px = x + Math.cos(d.a) * d.v * t, py = y - 4 + Math.sin(d.a) * d.v * t + 380 * t * t;
                 const r = d.r0 * (1 - inn(clamp((k - .55) / .45)));
-                if (r > .4) { ctx.beginPath(); ctx.arc(px, py, r, 0, TAU); ctx.fillStyle = palette.fill; ctx.fill(); }
+                if (r > .4) { ctx.beginPath(); ctx.arc(px, py, r, 0, TAU); ctx.fillStyle = '#ffffff'; ctx.fill(); }
             }
-        });
+        }, delay);
     }
-    function kira(x, y, {r = 11, life = .42, col = palette.gold, delay = 0} = {}) {
+    function kira(x, y, {r = 13, life = .44, col = palette.gold, delay = 0} = {}) {
         if (![x, y, r].every(Number.isFinite)) return;
+        const rr = r * fullBoost(1.38, 1, .8);
         add(life, (k, t) => {
-            const s = r * Math.sin(k * Math.PI) ** .6;
+            const s = rr * Math.sin(k * Math.PI) ** .55;
             if (s < .5) return;
-            ctx.globalAlpha = .9 * Math.sin(k * Math.PI);
-            ctx.fillStyle = col; drawStar4(x, y, s * 1.18, s * .22, .25 + t * 1.2); ctx.fill();
-            ctx.fillStyle = palette.fill; drawStar4(x, y, s * .78, s * .13, .25 + t * 1.2); ctx.fill();
+            ctx.save(); setAdditive();
+            ctx.globalAlpha = Math.sin(k * Math.PI);
+            ctx.fillStyle = col; drawStar4(x, y, s * 1.28, s * .25, .25 + t * 1.4); ctx.fill();
+            ctx.fillStyle = '#ffffff'; drawStar4(x, y, s * .84, s * .15, .25 + t * 1.4); ctx.fill();
+            ctx.restore();
         }, delay);
     }
     function glint(x, y, opts) { kira(x, y, opts); }
@@ -702,12 +743,12 @@
             ctx.stroke();
         });
     }
-    function shards(target, {n = 6, speed = 135, size = 4.2, life = .58, dir = -Math.PI / 2, arc = Math.PI, grav = 320} = {}) {
+    function shards(target, {n = 8, speed = 155, size = 5.2, life = .60, dir = -Math.PI / 2, arc = Math.PI * 1.2, grav = 320, delay = 0} = {}) {
         if (!active() || isMinimal()) return;
         const c = point(target); if (!c) return;
-        const items = Array.from({length: clamp(Math.floor(n), 1, 10)}, () => ({
-            a: dir + rnd(-arc, arc) / 2, v: speed * rnd(.5, 1.15), s: size * rnd(.65, 1.35), spin: rnd(-7, 7),
-            col: [palette.cyan, palette.shade, palette.fill][Math.floor(rnd(0, 3))],
+        const items = Array.from({length: clamp(Math.floor(n), 1, 12)}, () => ({
+            a: dir + rnd(-arc, arc) / 2, v: speed * rnd(.5, 1.2), s: size * rnd(.7, 1.4), spin: rnd(-8, 8),
+            col: [palette.cyan, palette.magenta, palette.gold, '#ffffff'][Math.floor(rnd(0, 4))],
         }));
         add(life, (k, t) => {
             for (const p of items) {
@@ -715,88 +756,130 @@
                 const sc = p.s * (1 - inn(clamp((k - .58) / .42)));
                 if (sc < .4) continue;
                 ctx.save(); ctx.translate(px, py); ctx.rotate(p.spin * t + p.a);
-                ctx.globalAlpha = .88 * (1 - k * .5);
+                ctx.globalAlpha = .95 * (1 - k * .45);
                 ctx.beginPath();
-                ctx.moveTo(-1.3 * sc, .1 * sc); ctx.lineTo(-.5 * sc, -.7 * sc);
-                ctx.lineTo(1.2 * sc, -.4 * sc); ctx.lineTo(1.4 * sc, .2 * sc); ctx.lineTo(.3 * sc, .75 * sc);
+                ctx.moveTo(-1.35 * sc, .1 * sc); ctx.lineTo(-.5 * sc, -.75 * sc);
+                ctx.lineTo(1.25 * sc, -.42 * sc); ctx.lineTo(1.45 * sc, .22 * sc); ctx.lineTo(.32 * sc, .78 * sc);
                 ctx.closePath();
                 ctx.fillStyle = p.col; ctx.fill();
-                ctx.strokeStyle = palette.line; ctx.lineWidth = .9; ctx.stroke();
+                ctx.strokeStyle = palette.line; ctx.lineWidth = 1.2; ctx.stroke();
                 ctx.restore();
             }
-        });
+        }, delay);
     }
-    function hexShatter(target, {radius = 28, life = .52} = {}) {
-        if (!active() || isMinimal()) return;
+    function hexShatter(target, {radius = 36, life = .58, delay = 0, force = false} = {}) {
+        if (!active() || (isMinimal() && !force)) return;
         const c = point(target); if (!c) return;
-        const items = Array.from({length: 10}, (_, i) => {
-            const a = i / 10 * TAU + rnd(-.15, .15);
+        const items = Array.from({length: 12}, (_, i) => {
+            const a = i / 12 * TAU + rnd(-.15, .15);
             return {
-                a, vx: Math.cos(a) * rnd(75, 175), vy: Math.sin(a) * rnd(75, 175) - rnd(15, 48),
-                rot: rnd(-9, 9), sz: rnd(4, 8), tint: i % 3 === 0 ? palette.cyan : i % 3 === 1 ? palette.shade : palette.violet,
+                a, vx: Math.cos(a) * rnd(95, 220), vy: Math.sin(a) * rnd(95, 220) - rnd(20, 58),
+                rot: rnd(-10, 10), sz: rnd(5.5, 10.5), tint: i % 3 === 0 ? palette.cyan : i % 3 === 1 ? palette.magenta : palette.gold,
             };
         });
         add(life, (k, t) => {
-            if (k < .24) {
-                const p = k / .24;
-                ctx.save(); ctx.translate(c.x, c.y);
+            if (k < .22) {
+                const p = k / .22;
+                ctx.save(); ctx.translate(c.x, c.y); setAdditive();
                 ctx.beginPath();
                 for (let i = 0; i < 6; i++) {
-                    const a = i / 6 * TAU - Math.PI / 6, px = Math.cos(a) * radius * (.92 + .12 * p), py = Math.sin(a) * radius * (.92 + .12 * p);
+                    const a = i / 6 * TAU - Math.PI / 6, px = Math.cos(a) * radius * (.92 + .16 * p), py = Math.sin(a) * radius * (.92 + .16 * p);
                     if (!i) ctx.moveTo(px, py); else ctx.lineTo(px, py);
                 }
                 ctx.closePath();
-                ctx.globalAlpha = .34; ctx.fillStyle = palette.cyan; ctx.fill();
-                ctx.globalAlpha = .88; ctx.strokeStyle = palette.fill; ctx.lineWidth = 1.8; ctx.stroke();
+                ctx.globalAlpha = .52; ctx.fillStyle = palette.cyan; ctx.fill();
+                ctx.globalAlpha = 1; ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2.6; ctx.stroke();
                 ctx.restore();
                 return;
             }
-            const pk = (k - .24) / .76, fade = pk < .55 ? 1 : 1 - (pk - .55) / .45;
-            const drag = (1 - Math.exp(-t * 3.6)) / 3.6;
+            const pk = (k - .22) / .78, fade = pk < .55 ? 1 : 1 - (pk - .55) / .45;
+            const drag = (1 - Math.exp(-t * 3.4)) / 3.4;
             for (const s of items) {
-                const sx = c.x + s.vx * drag, sy = c.y + s.vy * drag + 160 * t * t;
+                const sx = c.x + s.vx * drag, sy = c.y + s.vy * drag + 185 * t * t;
                 ctx.save(); ctx.translate(sx, sy); ctx.rotate(s.rot * t);
-                ctx.globalAlpha = fade * .88; ctx.fillStyle = s.tint;
-                ctx.beginPath(); ctx.moveTo(-s.sz, 0); ctx.lineTo(0, -s.sz * .7); ctx.lineTo(s.sz, .15 * s.sz); ctx.lineTo(-.1 * s.sz, s.sz * .65); ctx.closePath();
-                ctx.fill(); ctx.strokeStyle = palette.fill; ctx.lineWidth = .9; ctx.stroke();
+                ctx.globalAlpha = fade * .95; ctx.fillStyle = s.tint;
+                ctx.beginPath(); ctx.moveTo(-s.sz, 0); ctx.lineTo(0, -s.sz * .72); ctx.lineTo(s.sz, .15 * s.sz); ctx.lineTo(-.1 * s.sz, s.sz * .68); ctx.closePath();
+                ctx.fill(); ctx.strokeStyle = palette.line; ctx.lineWidth = 1.2; ctx.stroke();
                 ctx.restore();
             }
-        });
+        }, delay);
     }
-    function sfx(name, x, y, {size = 54, rot = -.12, life = .78} = {}) {
-        if (![x, y, size].every(Number.isFinite) || !isFull() || !WORDS[name]) return;
-        const sp = new Spring(.25, 520, 17); sp.to = 1;
+    function sfx(name, x, y, {size = 64, rot = -.12, life = .82, delay = 0, force = false} = {}) {
+        if (![x, y, size].every(Number.isFinite) || (!isFull() && !force) || !WORDS[name]) return;
+        const sp = new Spring(.22, 540, 16); sp.to = 1;
         const state = {lastT: 0};
-        add(life, (k, t) => drawWordSfx(name, x, y, k, t, size, rot, sp, state));
+        add(life, (k, t) => drawWordSfx(name, x, y, k, t, size, rot, sp, state), delay);
     }
+    // Single pending entry (preserves sakuga.test.mjs contract) combining hexShatter + shards + coral shockwave + dissolve particles.
     function dissolve(target) {
         if (!active()) return;
         const c = point(target); if (!c) return;
-        const fragments = Array.from({length: isFull() ? 11 : 7}, () => ({
-            x: rnd(-Math.min(c.w / 2, 60), Math.min(c.w / 2, 60)), y: rnd(-6, 6), v: rnd(14, 34), r: rnd(1.8, 3.6), spin: rnd(-5, 5),
+        const fragments = Array.from({length: isFull() ? 14 : 8}, () => ({
+            x: rnd(-Math.min(c.w / 2, 68), Math.min(c.w / 2, 68)), y: rnd(-8, 8), v: rnd(18, 46), r: rnd(2.2, 4.6), spin: rnd(-6, 6),
         }));
-        add(.48, (k, t) => {
-            ctx.globalAlpha = .62 * (1 - k);
+        const hexShards = isFull() ? Array.from({length: 10}, (_, i) => {
+            const a = i / 10 * TAU + rnd(-.15, .15);
+            return {
+                vx: Math.cos(a) * rnd(85, 195), vy: Math.sin(a) * rnd(85, 195) - rnd(16, 48),
+                rot: rnd(-9, 9), sz: rnd(4.5, 8.5), col: i % 3 === 0 ? palette.coral : i % 3 === 1 ? palette.magenta : palette.cyan,
+            };
+        }) : [];
+        const hexR = 28;
+        add(.54, (k, t) => {
+            // Core dissolve fragments (fillRect contract)
+            ctx.globalAlpha = .82 * (1 - k);
             for (let i = 0; i < fragments.length; i++) {
-                const f = fragments[i], r = f.r * (1 - k * .65);
-                ctx.fillStyle = i % 3 === 0 ? palette.coral : i % 3 === 1 ? palette.shade : palette.cyan;
-                ctx.fillRect(c.x + f.x * (1 + k * .32), c.y + f.y - f.v * out(k), r, r);
+                const f = fragments[i], r = f.r * (1 - k * .58);
+                ctx.fillStyle = i % 3 === 0 ? palette.coral : i % 3 === 1 ? palette.magenta : palette.cyan;
+                ctx.fillRect(c.x + f.x * (1 + k * .42), c.y + f.y - f.v * out(k), r, r);
             }
-            if (isFull() && k < .32) {
-                ctx.globalAlpha = .45 * (1 - k / .32);
-                ctx.strokeStyle = palette.coral; ctx.lineWidth = 1.4;
-                ctx.beginPath(); ctx.arc(c.x, c.y, 12 + out(k / .32) * 24, 0, TAU); ctx.stroke();
+            if (!isFull()) return;
+            if (k < .22) {
+                const p = k / .22;
+                ctx.save(); ctx.translate(c.x, c.y); setAdditive();
+                ctx.beginPath();
+                for (let i = 0; i < 6; i++) {
+                    const a = i / 6 * TAU - Math.PI / 6, px = Math.cos(a) * hexR * (.9 + .18 * p), py = Math.sin(a) * hexR * (.9 + .18 * p);
+                    if (!i) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+                }
+                ctx.closePath();
+                ctx.globalAlpha = .45; ctx.fillStyle = palette.coral; ctx.fill();
+                ctx.globalAlpha = .95; ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2.2; ctx.stroke();
+                ctx.restore();
+            } else {
+                const pk = (k - .22) / .78, fade = pk < .55 ? 1 : 1 - (pk - .55) / .45;
+                const drag = (1 - Math.exp(-t * 3.5)) / 3.5;
+                for (const s of hexShards) {
+                    const sx = c.x + s.vx * drag, sy = c.y + s.vy * drag + 165 * t * t;
+                    ctx.save(); ctx.translate(sx, sy); ctx.rotate(s.rot * t);
+                    ctx.globalAlpha = fade * .92; ctx.fillStyle = s.col;
+                    ctx.beginPath(); ctx.moveTo(-s.sz, 0); ctx.lineTo(0, -s.sz * .7); ctx.lineTo(s.sz, .15 * s.sz); ctx.lineTo(-.1 * s.sz, s.sz * .65); ctx.closePath();
+                    ctx.fill(); ctx.strokeStyle = palette.line; ctx.lineWidth = 1.1; ctx.stroke();
+                    ctx.restore();
+                }
             }
+            if (k < .45) drawRingStroke(c.x, c.y, 10, 52, k / .45, {color: palette.coral, outerColor: palette.magenta, width: 4.5});
         });
     }
     function impact(el, quiet = false) {
         if (!active() || !usable(el)) return;
         const c = point(el); if (!c) return;
         springTo(el, 1, true);
-        if (quiet) return;
+        if (quiet) {
+            if (isFull()) {
+                kira(c.x + c.w * .36, c.y - c.h * .32, {r: 10, col: palette.cyan});
+                ticks(c.x, c.y, {n: 4, r: Math.min(c.w * .34, 18), len: 8, dir: -.6, life: .28});
+            }
+            return;
+        }
         const edge = {x: c.x + c.w / 2 - 5, y: c.y - c.h / 2 + 5};
-        burst(edge.x, edge.y, isFull() ? 15 : 11);
-        slash(c.x, c.y + c.h / 2 - 2, Math.min(c.w * .62, 72));
+        burst(edge.x, edge.y, isFull() ? 19 : 12);
+        slash(c.x, c.y + c.h / 2 - 2, Math.min(Math.max(c.w * .78, 60), 118), {col: palette.cyan, midCol: palette.magenta});
+        if (isFull()) {
+            const x1 = c.x - Math.min(c.w * .45, 76), x2 = c.x + Math.min(c.w * .48, 82);
+            bolt(x1, c.y + 6, x2, c.y - 8, {life: .28, width: 2.3});
+            sparks(edge, 4, {debris: true});
+        }
     }
 
     // =========================================================================
@@ -842,9 +925,12 @@
             const from = point(prevBtn), to = point(el);
             if (from && to) {
                 const ang = Math.atan2(to.y - from.y, to.x - from.x);
-                const dist = clamp(Math.hypot(to.x - from.x, to.y - from.y), 24, 130);
-                slash((from.x + to.x) * .5, (from.y + to.y) * .5, dist, {ang, bend: -12, thick: 9, col: palette.shade, midCol: palette.cyan});
-                if (isFull()) { speedLines(from.x, from.y, to.x, to.y, {n: 5, spread: 10, life: .22}); kira(to.x + to.w * .32, to.y - to.h * .28, {r: 10}); }
+                const dist = clamp(Math.hypot(to.x - from.x, to.y - from.y), 36, 175);
+                slash((from.x + to.x) * .5, (from.y + to.y) * .5, dist, {ang, bend: -16, thick: 12, col: palette.cyan, midCol: palette.magenta});
+                if (isFull()) {
+                    speedLines(from.x, from.y, to.x, to.y, {n: 8, spread: 14, life: .24});
+                    kira(to.x + to.w * .34, to.y - to.h * .28, {r: 14, col: palette.gold});
+                }
             }
         }
     }
@@ -856,27 +942,34 @@
         if (!active() || !visible(el) || !el.dataset) return;
         el.dataset.vfxStep = state; signals.add(el);
     }
-    // Composite celebration: 1 impact/burst + 1 slash/lightning/sfx + 4 rich sparks = exactly 6 pending entries.
-    function celebrateAt(c, {r = 16, sparkCount = 4, sfxWord = 'don'} = {}) {
+    // Composite celebration: 1 impact/burst + 1 slash/lightning/kira/sfx + 4 rich sparks = exactly 6 pending entries.
+    function celebrateAt(c, {r = 18, sparkCount = 4, sfxWord = 'don'} = {}) {
         const bx = c.x + Math.min(c.w / 2, 48), by = c.y;
-        const rot = rnd(0, TAU), jitter = Array.from({length: 20}, (_, i) => i % 2 ? rnd(.85, 1.15) : rnd(.82, 1.16));
-        const pins = Array.from({length: 8}, (_, i) => ({a: i / 8 * TAU + rnd(.35), l: rnd(1.3, 1.8), w: rnd(.032, .058)}));
-        const speedL = Array.from({length: 36}, (_, i) => ({a: i / 36 * TAU, inR: rnd(.34, .6), w: rnd(.012, .034)}));
-        const rays = Array.from({length: 18}, (_, i) => ({a: i / 18 * TAU, len: rnd(.6, 1.04), w: rnd(.025, .058), col: [palette.cyan, palette.shade, palette.gold, palette.accent][i % 4]}));
-        const boltPaths = isFull() ? buildFractalBolt(c.x - 36, c.y + 12, bx + 20, by - 18, .25, 3) : null;
-        const wordSpring = new Spring(.25, 520, 17), wordState = {lastT: 0};
-        // Entry 1: Sakuga burst + Full-mode 2-frame B&W impact flash & refractive shockwave
-        add(.46, k => {
-            if (isFull()) drawImpactFrameOverlay(bx, by, r * 3.8, k, speedL, rays);
+        const rot = rnd(0, TAU), jitter = Array.from({length: 20}, (_, i) => i % 2 ? rnd(.84, 1.16) : rnd(.80, 1.18));
+        const pins = Array.from({length: 10}, (_, i) => ({a: i / 10 * TAU + rnd(.32), l: rnd(1.35, 1.9), w: rnd(.034, .062)}));
+        const speedL = Array.from({length: 44}, (_, i) => ({a: i / 44 * TAU, inR: rnd(.28, .58), w: rnd(.014, .038)}));
+        const rays = Array.from({length: 24}, (_, i) => ({a: i / 24 * TAU, len: rnd(.62, 1.08), w: rnd(.028, .066), col: [palette.cyan, palette.magenta, palette.gold, palette.accent][i % 4]}));
+        const boltPaths = isFull() ? buildFractalBolt(c.x - 58, c.y + 18, bx + 36, by - 26, .28, 4) : null;
+        const wordSpring = new Spring(.22, 540, 16), wordState = {lastT: 0};
+        // Entry 1: Full-mode 2-frame B&W impact flash & chromatic shockwave + bold 2-tone Sakuga burst
+        add(.50, k => {
+            if (isFull()) drawImpactFrameOverlay(bx, by, r * 4.4, k, speedL, rays);
             drawBurstCore(bx, by, r, clamp(k * 1.25), rot, pins, jitter, true);
         });
-        // Entry 2: Crescent slash + Full-mode fractal lightning + manga SFX lettering
-        add(.58, (k, t) => {
-            if (k < .65) drawCrescentRibbon(c.x, c.y + 4, Math.min(Math.max(c.w * .7, 56), 110), -.18, -12, 12, k / .65, palette.accent, palette.gold);
-            if (boltPaths && k < .55) drawBoltPaths(boltPaths, c.x - 36, c.y + 12, bx + 20, by - 18, k / .55, 2.2, palette.cyan, palette.shade);
-            if (isFull() && sfxWord && WORDS[sfxWord]) drawWordSfx(sfxWord, clamp(bx + 10, 44, window.innerWidth - 44), Math.max(36, by - 28), k, t, 54, -.12, wordSpring, wordState);
+        // Entry 2: Vivid crescent slash + Full-mode branching fractal lightning + kira + bold manga SFX lettering
+        add(.68, (k, t) => {
+            if (k < .65) drawCrescentRibbon(c.x, c.y + 4, Math.min(Math.max(c.w * .82, 72), 135), -.18, -14, 14, k / .65, palette.cyan, palette.magenta);
+            if (boltPaths && k < .58) drawBoltPaths(boltPaths, c.x - 58, c.y + 18, bx + 36, by - 26, k / .58, 2.8, palette.cyan, palette.magenta);
+            if (isFull() && k > .12 && k < .78) {
+                const kk = (k - .12) / .66, ks = 16 * Math.sin(kk * Math.PI) ** .6;
+                ctx.save(); setAdditive(); ctx.globalAlpha = Math.sin(kk * Math.PI);
+                ctx.fillStyle = palette.gold; drawStar4(bx - 24, by - 22, ks * 1.2, ks * .22, t * 2); ctx.fill();
+                ctx.fillStyle = '#ffffff'; drawStar4(bx - 24, by - 22, ks * .75, ks * .13, t * 2); ctx.fill();
+                ctx.restore();
+            }
+            if (isFull() && sfxWord && WORDS[sfxWord]) drawWordSfx(sfxWord, clamp(bx + 12, 64, window.innerWidth - 64), Math.max(48, by - 34), k, t, 64, -.12, wordSpring, wordState);
         });
-        // Entries 3..6: 4 motion-stretched sparks + debris cubes
+        // Entries 3..6: 4 luminous motion-stretched sparks + rotating debris cubes
         sparks(c, sparkCount, {debris: true});
     }
     function pipeline({jobId, step, status, resultReady, translatedSrt} = {}) {
@@ -916,19 +1009,101 @@
     }
     function previewReady(target) {
         if (!active()) return;
-        const c = point(target || $('preview-viewport')); if (!c) return;
-        if (isMinimal()) { kira(c.x, c.y, {r: 12}); return; }
-        shockwave(c.x, c.y, {r0: 18, r1: Math.min(c.w, c.h) * .32, color: palette.shade, outerColor: palette.cyan, width: 5});
-        speedLines(c.x - 60, c.y, c.x + 60, c.y, {n: 6, spread: 24, life: .28});
-        kira(c.x + c.w * .24, c.y - c.h * .22, {r: 14, col: palette.gold});
+        const el = $(target || 'preview-viewport'), c = point(el); if (!c) return;
+        if (isMinimal()) { kira(c.x, c.y, {r: 13}); return; }
+        shockwave(c.x, c.y, {r0: 18, r1: Math.min(c.w, c.h) * .36, color: palette.cyan, outerColor: palette.magenta, width: 6});
+        speedLines(c.x - 85, c.y, c.x + 85, c.y, {n: 10, spread: 34, life: .30});
+        kira(c.x + c.w * .24, c.y - c.h * .22, {r: 16, col: palette.gold});
+        if (isFull()) {
+            impactFrame(c.x, c.y, {rMax: Math.min(115, Math.min(c.w, c.h) * .38), life: .44});
+            auraCharge(el, {life: .42});
+            sfx('shu', clamp(c.x, 72, window.innerWidth - 72), Math.max(58, c.y - 24), {size: 68});
+        }
     }
     function fileDropped(target) {
         if (!active()) return;
         const c = point(target || $('local-drop-zone')); if (!c) return;
-        hexShatter(c, {radius: 26});
-        shockwave(c.x, c.y, {r0: 8, r1: 58, color: palette.accent, outerColor: palette.cyan, width: 5});
-        sparks(c, 5, {debris: true});
-        if (isFull()) bolt(c.x - 42, c.y - 14, c.x + 42, c.y + 14, {life: .26});
+        splash(c.x, c.y + 6, {w: 44, h: 30});
+        smoke(c, {size: 11, donutRing: true});
+        shockwave(c.x, c.y, {r0: 10, r1: 72, color: palette.accent, outerColor: palette.cyan, width: 6});
+        shockwave(c.x, c.y, {r0: 16, r1: 96, color: palette.magenta, outerColor: palette.gold, width: 4, delay: .07});
+        sparks(c, 6, {debris: true});
+        if (isFull()) bolt(c.x - 56, c.y - 18, c.x + 56, c.y + 18, {life: .30});
+    }
+    function saved(target, word = 'kachi') {
+        if (!active()) return;
+        const el = $(target), c = point(el) || {x: window.innerWidth * .5, y: window.innerHeight * .45, w: 120, h: 40};
+        if (isMinimal()) { kira(c.x, c.y, {r: 11}); return; }
+        burst(c.x, c.y, 16);
+        sparks(c, 4, {debris: true});
+        if (isFull()) {
+            impactFrame(c.x, c.y, {rMax: 78, life: .40});
+            if (el?.getBoundingClientRect) auraCharge(el, {life: .38});
+            sfx(word, clamp(c.x, 68, window.innerWidth - 68), Math.max(52, c.y - 34), {size: 58});
+        }
+    }
+    // Interactive Sakuga Showcase (zero timers: sequenced cleanly via rAF delay parameter)
+    function showcase(mode = 'combo', anchor = null) {
+        if (!active()) return false;
+        const src = point(anchor);
+        const cx = clamp(src ? Math.min(src.x, window.innerWidth * .54) : window.innerWidth * .48, 130, Math.max(140, window.innerWidth - 130));
+        const cy = clamp(src ? Math.max(120, Math.min(src.y, window.innerHeight * .58)) : window.innerHeight * .46, 120, Math.max(130, window.innerHeight - 120));
+        const origin = {x: cx, y: cy, w: 140, h: 52};
+        if (mode === 'slash') {
+            slash(cx, cy, 175, {ang: -.28, bend: -26, thick: 16, col: palette.cyan, midCol: palette.magenta});
+            speedLines(cx - 110, cy + 28, cx + 110, cy - 28, {n: 12, spread: 30, life: .30});
+            kira(cx + 82, cy - 26, {r: 18, col: palette.gold});
+            return true;
+        }
+        if (mode === 'bolt') {
+            bolt(cx - 130, cy - 42, cx + 130, cy + 36, {life: .42, width: 3.2, jag: .28, force: true});
+            bolt(cx - 105, cy + 44, cx + 115, cy - 38, {life: .38, width: 2.4, jag: .26, midCol: palette.gold, outerCol: palette.magenta, delay: .08, force: true});
+            sparks(origin, 6, {debris: true});
+            return true;
+        }
+        if (mode === 'impact') {
+            impactFrame(cx, cy, {rMax: 125, spikes: 30, life: .52, force: true});
+            burst(cx, cy, 26);
+            sfx('don', cx, Math.max(66, cy - 46), {size: 76, force: true});
+            return true;
+        }
+        if (mode === 'shatter') {
+            hexShatter(origin, {radius: 52, life: .62, force: true});
+            shards(origin, {n: 10, speed: 180, size: 6.5});
+            shockwave(cx, cy, {r0: 14, r1: 110, color: palette.coral, outerColor: palette.magenta, width: 6});
+            return true;
+        }
+        // Full sequenced combo: Slash -> Bolt -> Impact Frame -> Burst + DON -> Hex Shatter + Splash + KACHI
+        if (isMinimal()) {
+            kira(cx, cy, {r: 16, col: palette.gold});
+            kira(cx + 28, cy - 18, {r: 12, col: palette.cyan, delay: .14});
+            return true;
+        }
+        // Phase 1 (0.00s): Crescent Slash + Speedlines + Kira
+        slash(cx, cy, 175, {ang: -.26, bend: -26, thick: 16, col: palette.cyan, midCol: palette.magenta});
+        speedLines(cx - 120, cy + 28, cx + 120, cy - 28, {n: 12, spread: 32, life: .30});
+        kira(cx + 84, cy - 26, {r: 18, col: palette.gold});
+        // Phase 2 (0.24s): Dual Aura Clash Lightning + Shockwave
+        if (isFull()) {
+            const bx1 = src ? src.x : cx - 135, by1 = src ? src.y : cy - 38;
+            bolt(bx1, by1, cx, cy, {life: .38, width: 3.2, delay: .22, force: true});
+            bolt(cx - 110, cy + 44, cx + 120, cy - 42, {life: .36, width: 2.5, midCol: palette.gold, outerCol: palette.magenta, delay: .28, force: true});
+        }
+        shockwave(cx, cy, {r0: 14, r1: 105, color: palette.cyan, outerColor: palette.magenta, width: 6.5, delay: .24});
+        // Phase 3 (0.48s): 2-Frame B&W Impact Frame + Giant Burst + Sparks + Manga "DON!"
+        if (isFull()) {
+            impactFrame(cx, cy, {rMax: 132, spikes: 32, life: .52, delay: .46, force: true});
+            sfx('don', cx, Math.max(66, cy - 52), {size: 80, delay: .50, force: true});
+        }
+        burst(cx, cy, 28, {delay: .48});
+        sparks(origin, 8, {debris: true, delay: .48});
+        // Phase 4 (0.94s): Hex Shatter + Shards + Splash Crown + Smoke Puff + "KACHI!"
+        hexShatter(origin, {radius: 48, life: .58, delay: .94, force: true});
+        shards(origin, {n: 8, speed: 175, size: 5.8, delay: .96});
+        splash(cx, cy + 16, {w: 52, h: 34, delay: .96});
+        smoke(origin, {size: 11, donutRing: true, delay: .98});
+        if (isFull()) sfx('kachi', clamp(cx + 58, 72, window.innerWidth - 72), Math.min(window.innerHeight - 66, cy + 44), {size: 62, rot: .08, delay: 1.0, force: true});
+        return true;
     }
 
     function refresh() {
@@ -986,9 +1161,9 @@
             if (!active() || e.button !== 0 || e.isPrimary === false) return;
             const el = e.target.closest?.(controls);
             if (!usable(el)) return;
-            release(); held = el; springTo(el, isFull() ? .965 : .985);
-            if (isFull() && el.matches?.('.btn-primary, .source-load-btn, [data-vfx="impact"], #prepare-btn, #add-queue-btn, #start-queue-btn')) {
-                auraCharge(el, {life: .3});
+            release(); held = el; springTo(el, isFull() ? .945 : .982);
+            if (isFull() && el.matches?.('.btn-primary, .source-load-btn, [data-vfx="impact"], #prepare-btn, #add-queue-btn, #start-queue-btn, #editor-render-btn, #editor-draft-btn, #editor-save-btn, #uploader-queue-submit, #vfx-showcase-btn')) {
+                auraCharge(el, {life: .34});
             }
         }, true);
         listen(document, 'pointerup', release);
@@ -997,7 +1172,7 @@
             const el = e.target.closest?.(controls);
             if (!el) return;
             if (!e.defaultPrevented && usable(el)) {
-                const primary = el.matches?.('.btn-primary, .source-load-btn, [data-vfx="impact"], #prepare-btn, #editor-draft-btn, #uploader-queue-submit');
+                const primary = el.matches?.('.btn-primary, .source-load-btn, [data-vfx="impact"], #prepare-btn, #add-queue-btn, #start-queue-btn, #editor-render-btn, #editor-draft-btn, #editor-save-btn, #uploader-queue-submit, #vfx-showcase-btn');
                 impact(el, !primary);
             }
             if (el.getAttribute?.('role') === 'tab') Promise.resolve().then(() => { if (initialized && generation === lifecycle) tabChanged(el); });
@@ -1033,9 +1208,19 @@
         });
         listen(document, 'vietsub:preview-ready', e => previewReady(e.detail?.target));
         listen(document, 'vietsub:drop', e => fileDropped(e.detail?.target));
+        listen(document, 'vietsub:saved', e => saved(e.detail?.target, e.detail?.word || 'kachi'));
         listen(document, 'vietsub:queue-added', e => {
-            const c = point(e.detail?.target || $('queue-count'));
-            if (c && active()) { burst(c.x, c.y, 13); sparks(c, 4); if (isFull()) kira(c.x, c.y - 10, {r: 12}); }
+            const el = $(e.detail?.target || 'queue-count'), c = point(el);
+            if (!c || !active()) return;
+            burst(c.x, c.y, isFull() ? 18 : 13);
+            sparks(c, 5, {debris: true});
+            if (isFull()) {
+                impactFrame(c.x, c.y, {rMax: 84, life: .42});
+                if (el?.getBoundingClientRect) auraCharge(el, {life: .36});
+                sfx('pon', clamp(c.x - 18, 68, window.innerWidth - 68), Math.max(54, c.y + 34), {size: 62});
+            } else {
+                kira(c.x, c.y - 10, {r: 12});
+            }
         });
         listen(document, 'animationend', e => {
             if (!['sakuga-step-beam', 'sakuga-step-settle'].includes(e.animationName) || !signals.has(e.target)) return;
@@ -1065,7 +1250,7 @@
         init, destroy, setEnabled, setIntensity, getIntensity,
         impact, smoke, puff, donut, dissolve, sparks, shards, burst, slash,
         shockwave, ring, speedLines, bolt, impactFrame, auraCharge, splash,
-        kira, glint, ticks, wob, hexShatter, sfx, previewReady, fileDropped,
+        kira, glint, ticks, wob, hexShatter, sfx, previewReady, fileDropped, saved, showcase,
         reveal, complete, pipeline, point, stop, Spring, rubberRing,
         get active() { return active(); },
         get intensity() { return intensity; },
