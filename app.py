@@ -948,15 +948,28 @@ def validate_workbench_layout(value):
     return dict(value)
 
 
+VFX_INTENSITY_CHOICES = ("full", "balanced", "minimal")
+
+
+def validate_vfx_intensity(value):
+    """Validate the Sakuga VFX intensity level."""
+    if not isinstance(value, str) or value not in VFX_INTENSITY_CHOICES:
+        raise ValueError("Mức hiệu ứng VFX chỉ nhận: full, balanced hoặc minimal.")
+    return value
+
+
 def workbench_settings_fields(config):
     """Expose safe preferences without rewriting malformed or older saved settings."""
     enabled = config.get("sakuga_vfx_enabled", True)
+    raw_intensity = config.get("vfx_intensity", "full")
+    intensity = raw_intensity if isinstance(raw_intensity, str) and raw_intensity in VFX_INTENSITY_CHOICES else "full"
     try:
         layout = validate_workbench_layout(config.get("workbench_layout"))
     except ValueError:
         layout = None
     return {
         "sakuga_vfx_enabled": enabled if type(enabled) is bool else True,
+        "vfx_intensity": intensity,
         "workbench_layout": layout,
     }
 
@@ -982,6 +995,7 @@ def load_app_config(strict=False):
         "crop_coords": None,
         "edge_background": True,
         "sakuga_vfx_enabled": True,
+        "vfx_intensity": "full",
         "workbench_layout": None,
         "browser_kind": browser_source.DEFAULT_KIND,
         "browser_path": "",

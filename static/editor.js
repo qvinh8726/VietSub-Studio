@@ -1751,7 +1751,10 @@
                 if (current === record) writeForm();
             }
             record.loadFailed = false; record.recoveryRequired = false; persistDraft(record);
-            if (current === record) notify(record.dirty ? t('editor.da_luu_cau_hinh_truoc') : t('editor.da_luu_cau_hinh_auto'));
+            if (current === record) {
+                notify(record.dirty ? t('editor.da_luu_cau_hinh_truoc') : t('editor.da_luu_cau_hinh_auto'));
+                if (typeof CustomEvent === 'function') document.dispatchEvent?.(new CustomEvent('vietsub:saved', {detail: {target: $('editor-save-btn')}}));
+            }
         });
     }
     async function launch(action) {
@@ -1937,7 +1940,11 @@
             if (!validTask(task, record.jobId, record.previewTask) || task.id !== id) throw new Error(t('editor.phan_hoi_huy_tac_vu'));
             if (record.task?.id !== id) return;
             record.task = task;
-            if (current === record) { paintTask(); startPolling(record); notify(task.status === 'cancelled' ? t('editor.da_huy_tac_vu') : t('editor.da_yeu_cau_huy_dang')); }
+            if (current === record) {
+                paintTask(); startPolling(record);
+                if (typeof CustomEvent === 'function') document.dispatchEvent?.(new CustomEvent('vietsub:dissolve', {detail: {target: $('editor-cancel-btn')}}));
+                notify(task.status === 'cancelled' ? t('editor.da_huy_tac_vu') : t('editor.da_yeu_cau_huy_dang'));
+            }
         });
     }
     async function uploadWatermark() {

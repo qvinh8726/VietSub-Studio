@@ -58,6 +58,7 @@ class WorkbenchSettingsTests(unittest.TestCase):
     def test_first_run_get_returns_defaults_without_creating_a_config_file(self):
         settings = self.get_settings()
         self.assertIs(settings["sakuga_vfx_enabled"], True)
+        self.assertEqual(settings["vfx_intensity"], "full")
         self.assertIsNone(settings["workbench_layout"])
         self.assertFalse(self.config_path.exists())
 
@@ -109,6 +110,24 @@ class WorkbenchSettingsTests(unittest.TestCase):
         self.assertNotIn("opaque-api-ciphertext", public)
         self.assertNotIn("opaque-cookie-ciphertext", public)
         self.assertNotIn("translation_api_keys_protected", public)
+
+    def test_vfx_intensity_round_trips_validates_and_falls_back_safely(self):
+        for level in ("full", "balanced", "minimal"):
+            with self.subTest(level=level):
+                response = self.client.post("/api/settings", json={"vfx_intensity": level})
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.get_json()["vfx_intensity"], level)
+                self.assertEqual(self.get_settings()["vfx_intensity"], level)
+                self.assertEqual(app.load_app_config(strict=True)["vfx_intensity"], level)
+        before = self.config_path.read_bytes()
+        for invalid in ("extreme", "", None, 1, True, [], {}):
+            with self.subTest(invalid=invalid):
+                response = self.client.post("/api/settings", json={"vfx_intensity": invalid})
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(self.config_path.read_bytes(), before)
+        raw = self.write_config({"vfx_intensity": "corrupt-tier"})
+        self.assertEqual(self.get_settings()["vfx_intensity"], "full")
+        self.assertEqual(self.config_path.read_bytes(), raw)
 
     def test_non_boolean_motion_values_reject_the_entire_update_without_disk_changes(self):
         before = self.write_config({"sakuga_vfx_enabled": False, "workbench_layout": LAYOUT, "ocr_lang": "ch"})
@@ -517,7 +536,7 @@ class WorkbenchStaticSecurityTests(unittest.TestCase):
 
     def test_scripts_fonts_and_licenses_are_served_locally_with_the_existing_csp(self):
         assets = (
-            "app.js", "editor.js", "editor-THIRD-PARTY.txt", "style.css", "sakuga-vfx.js", "workbench.js", "fonts.css", "sakuga-LICENSE.txt",
+            "app.js", "editor.js", "editor-THIRD-PARTY.txt", "style.css", "sakuga-vfx.js", "animated-icons.js", "workbench.js", "fonts.css", "sakuga-LICENSE.txt",
             "fonts/be-vietnam-pro-regular.ttf", "fonts/be-vietnam-pro-medium.ttf",
             "fonts/be-vietnam-pro-semibold.ttf", "fonts/be-vietnam-pro-bold.ttf",
             "fonts/noto-sans-sc.ttf", "fonts/jetbrains-mono.ttf",

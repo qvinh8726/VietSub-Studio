@@ -820,6 +820,8 @@
         paintedQueueSignature = signature;
         const rows = [], focused = document.activeElement?.dataset?.uploaderFocus;
         $('uploader-queue-count').textContent = String(jobs.length);
+        const activeUploadCount = jobs.filter(task => activeQueue.has(task.status) || task.status === 'awaiting_user_submit').length;
+        window.VietSubWorkbench?.setRunningJobs?.('uploader', activeUploadCount);
         for (const task of jobs) {
             const row = node('article', '', 'uploader-job'); row.dataset.status = task.status;
             const head = node('div', '', 'uploader-job-head');

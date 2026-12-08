@@ -1277,6 +1277,331 @@ class Phase3E2EDomPlaywrightTests(unittest.TestCase):
 
         self._assert_clean_console()
 
+    def test_round2_floating_tooltips_edit_settings_and_sakuga_showcase(self) -> None:
+        motion_ctx = self.browser.new_context(
+            viewport={"width": 1280, "height": 720},
+            reduced_motion="no-preference",
+        )
+        self.addCleanup(motion_ctx.close)
+        page = motion_ctx.new_page()
+        page_errors: list[str] = []
+        console_errors: list[str] = []
+        page.on("pageerror", lambda err: page_errors.append(str(err)))
+        page.on(
+            "console",
+            lambda msg: console_errors.append(msg.text) if msg.type == "error" else None,
+        )
+
+        self.config_path.write_text(
+            json.dumps(
+                {
+                    "crop_coords": {
+                        "crop_x": 0.05,
+                        "crop_y": 0.72,
+                        "crop_width": 0.9,
+                        "crop_height": 0.2,
+                    }
+                }
+            ),
+            encoding="utf-8",
+        )
+        fixtures = _default_api_fixtures()
+        fixtures["/api/sources/sessions"] = {
+            "browser_connected": True,
+            "sites": {
+                "bilibili": {"label": "Bilibili", "logged_in": True},
+                "douyin": {"label": "Douyin", "logged_in": False},
+                "kuaishou": {"label": "Kuaishou", "logged_in": False},
+                "xiaohongshu": {"label": "Xiaohongshu", "logged_in": True},
+            },
+        }
+
+        def route_api(route) -> None:
+            path = urlsplit(route.request.url).path
+            if path == "/api/events":
+                route.fulfill(status=200, content_type="text/event-stream", body=": keep-alive\n\n")
+                return
+            if path in fixtures and route.request.method == "GET":
+                route.fulfill(status=200, content_type="application/json", body=json.dumps(fixtures[path]))
+                return
+            route.continue_()
+
+        page.route("**/api/**", route_api)
+        page.goto(self.base_url, wait_until="load")
+        page.wait_for_selector("html[lang='vi'][data-i18n-pending='false'][data-app-ready='1']", state="attached")
+        page.wait_for_function("() => document.documentElement.dataset.motion === 'on'")
+
+        # 1. Floating tooltip in Nguồn sidebar must never clip or overflow viewport edges at 1280x720.
+        tip_trigger = page.locator("#source-link-panel .help-tip").first
+        tip_trigger.hover()
+        page.wait_for_selector("#floating-help-tip.is-visible", state="visible")
+        tip_box = page.evaluate(
+            """() => {
+                const tip = document.getElementById('floating-help-tip');
+                const sidebar = document.getElementById('sidebar');
+                const tr = tip.getBoundingClientRect();
+                const sr = sidebar.getBoundingClientRect();
+                return {
+                    left: tr.left, right: tr.right, top: tr.top, bottom: tr.bottom,
+                    width: tr.width, height: tr.height,
+                    vw: window.innerWidth, vh: window.innerHeight,
+                    text: tip.textContent.trim(),
+                    sidebarRight: sr.right,
+                    position: getComputedStyle(tip).position,
+                };
+            }"""
+        )
+        self.assertEqual(tip_box["position"], "fixed")
+        self.assertGreater(len(tip_box["text"]), 10)
+        self.assertGreaterEqual(tip_box["left"], 8)
+        self.assertLessEqual(tip_box["right"], tip_box["vw"] - 8)
+        self.assertGreaterEqual(tip_box["top"], 8)
+        self.assertLessEqual(tip_box["bottom"], tip_box["vh"] - 8)
+        page.keyboard.press("Escape")
+
+        # 2. Auto Edit: 4 uniform-height inspector tabs with sliding pill + polished empty state CTA.
+        page.locator("#workspace-editor-tab").click()
+        page.wait_for_selector("#workspace-editor:not([hidden])", state="visible")
+        edit_metrics = page.evaluate(
+            """() => {
+                const tabs = [...document.querySelectorAll('#editor-inspector-tabs .inspector-tab')];
+                const heights = tabs.map(el => Math.round(el.getBoundingClientRect().height));
+                const placeholder = document.getElementById('editor-video-placeholder');
+                const backBtn = document.getElementById('editor-empty-back-btn');
+                return {
+                    count: tabs.length,
+                    minH: Math.min(...heights),
+                    maxH: Math.max(...heights),
+                    pillReady: document.getElementById('editor-inspector-tabs').dataset.pillReady,
+                    emptyVisible: !placeholder.hidden && placeholder.getBoundingClientRect().height > 60,
+                    backVisible: backBtn.getBoundingClientRect().height >= 26,
+                };
+            }"""
+        )
+        self.assertEqual(edit_metrics["count"], 4)
+        self.assertLessEqual(edit_metrics["maxH"] - edit_metrics["minH"], 1, f"Uneven inspector tabs: {edit_metrics}")
+        self.assertEqual(edit_metrics["pillReady"], "1")
+        self.assertTrue(edit_metrics["emptyVisible"])
+        self.assertTrue(edit_metrics["backVisible"])
+        page.locator("#editor-empty-back-btn").click()
+        page.wait_for_selector("#workbench:not([hidden])", state="visible")
+
+        # 3. Settings modal: widened drawer, segmented pill, 4 crop badges + collapsed JSON, 2x2 sessions, VFX showcase.
+        page.locator("#settings-open-btn").click()
+        page.wait_for_selector("#settings-drawer:not([hidden])", state="visible")
+        page.wait_for_selector("#source-sessions .source-session-row", state="attached")
+        settings_metrics = page.evaluate(
+            """() => {
+                const drawer = document.getElementById('settings-drawer');
+                const tabs = document.getElementById('settings-tabs');
+                const cropAdv = document.getElementById('setting-crop-advanced');
+                const sessions = [...document.querySelectorAll('#source-sessions .source-session-row')];
+                const cols = new Set(sessions.map(el => Math.round(el.getBoundingClientRect().left)));
+                const tiers = [...document.querySelectorAll('#vfx-intensity-cards .vfx-tier-card')];
+                return {
+                    drawerWidth: Math.round(drawer.getBoundingClientRect().width),
+                    tabsPillReady: tabs.dataset.pillReady,
+                    cropOpen: cropAdv.open,
+                    cropBadges: ['x', 'y', 'w', 'h'].map(k => document.getElementById(`setting-crop-badge-${k}`).textContent),
+                    sessionCount: sessions.length,
+                    sessionCols: cols.size,
+                    tierCount: tiers.length,
+                };
+            }"""
+        )
+        self.assertGreaterEqual(settings_metrics["drawerWidth"], 640)
+        self.assertEqual(settings_metrics["tabsPillReady"], "1")
+        self.assertFalse(settings_metrics["cropOpen"], "Raw JSON crop field should start collapsed")
+        self.assertEqual(settings_metrics["cropBadges"], ["5%", "72%", "90%", "20%"])
+        self.assertEqual(settings_metrics["sessionCount"], 4)
+        self.assertEqual(settings_metrics["sessionCols"], 2, "Source sessions must render as a 2x2 grid")
+        self.assertEqual(settings_metrics["tierCount"], 3)
+
+        # 4. Clicking 'Thử hiệu ứng' (Showcase) activates Sakuga VFX canvas above modal (z-index 9999) and settles to idle.
+        page.locator("#vfx-showcase-btn").click()
+        vfx_live = page.evaluate(
+            """() => {
+                const canvas = document.querySelector('canvas.sakuga-fx');
+                return {
+                    pending: window.VietSubVFX.pending,
+                    exists: Boolean(canvas),
+                    hidden: canvas ? canvas.hidden : true,
+                    zIndex: canvas ? Number(getComputedStyle(canvas).zIndex) : 0,
+                    drawerZ: Number(getComputedStyle(document.getElementById('settings-drawer')).zIndex),
+                    width: canvas ? canvas.width : 0,
+                };
+            }"""
+        )
+        self.assertTrue(vfx_live["exists"])
+        self.assertFalse(vfx_live["hidden"])
+        self.assertGreater(vfx_live["pending"], 5)
+        self.assertGreater(vfx_live["zIndex"], vfx_live["drawerZ"])
+        self.assertGreater(vfx_live["width"], 0)
+        page.wait_for_function("() => window.VietSubVFX.pending === 0", timeout=5000)
+        self.assertTrue(page.evaluate("() => document.querySelector('canvas.sakuga-fx').hidden"))
+
+        self.assertEqual(page_errors, [], f"Unexpected pageerror(s): {page_errors}")
+        self.assertEqual(console_errors, [], f"Unexpected console.error(s): {console_errors}")
+
+    def _assert_pill_aligned(self, page, pill_sel: str, tab_sel: str, label: str) -> None:
+        metrics = page.evaluate(
+            """([pillSel, tabSel]) => {
+                const pill = document.querySelector(pillSel);
+                const tab = document.querySelector(tabSel);
+                if (!pill || !tab) return {missing: true};
+                const pr = pill.getBoundingClientRect();
+                const tr = tab.getBoundingClientRect();
+                return {
+                    missing: false,
+                    dx: Math.abs(pr.left - tr.left),
+                    dy: Math.abs(pr.top - tr.top),
+                    dw: Math.abs(pr.width - tr.width),
+                    dh: Math.abs(pr.height - tr.height),
+                    overflowX: document.documentElement.scrollWidth - window.innerWidth,
+                    pr: {l: pr.left, t: pr.top, w: pr.width, h: pr.height},
+                    tr: {l: tr.left, t: tr.top, w: tr.width, h: tr.height},
+                };
+            }""",
+            [pill_sel, tab_sel],
+        )
+        self.assertFalse(metrics.get("missing"), f"[{label}] Missing pill/tab: {pill_sel} / {tab_sel}")
+        for axis in ("dx", "dy", "dw", "dh"):
+            self.assertLessEqual(
+                metrics[axis],
+                2.0,
+                f"[{label}] Pill drift {axis}={metrics[axis]:.2f}px > 2px (pill={metrics['pr']}, tab={metrics['tr']})",
+            )
+        self.assertLessEqual(metrics["overflowX"], 1, f"[{label}] Unexpected horizontal overflow: {metrics['overflowX']}px")
+
+    def test_round3_transition_audit_pills_and_alignment(self) -> None:
+        motion_ctx = self.browser.new_context(
+            viewport={"width": 1280, "height": 720},
+            reduced_motion="no-preference",
+        )
+        self.addCleanup(motion_ctx.close)
+        page = motion_ctx.new_page()
+        page_errors: list[str] = []
+        console_errors: list[str] = []
+        page.on("pageerror", lambda err: page_errors.append(str(err)))
+        page.on(
+            "console",
+            lambda msg: console_errors.append(msg.text) if msg.type == "error" else None,
+        )
+
+        fixtures = _default_api_fixtures()
+
+        def route_api(route) -> None:
+            path = urlsplit(route.request.url).path
+            if path == "/api/events":
+                route.fulfill(status=200, content_type="text/event-stream", body=": keep-alive\n\n")
+                return
+            if path in fixtures and route.request.method == "GET":
+                route.fulfill(status=200, content_type="application/json", body=json.dumps(fixtures[path]))
+                return
+            route.continue_()
+
+        page.route("**/api/**", route_api)
+        page.goto(self.base_url, wait_until="load")
+        page.wait_for_selector("html[lang='vi'][data-i18n-pending='false'][data-app-ready='1']", state="attached")
+        page.wait_for_function("() => document.documentElement.dataset.motion === 'on'")
+        page.wait_for_timeout(350)
+
+        # 1. VietSub: source sub-tabs + rail expand/collapse ("Thu gọn") + dock collapse/expand.
+        self._assert_pill_aligned(page, "#workspace-rail-pill", "#workspace-vietsub-tab", "vietsub-init-rail")
+        self._assert_pill_aligned(page, "#source-tab-pill", "#source-link-tab", "vietsub-init-source")
+        page.locator("#source-local-tab").click()
+        page.wait_for_timeout(380)
+        self._assert_pill_aligned(page, "#source-tab-pill", "#source-local-tab", "vietsub-local-source")
+        page.locator("#rail-toggle-btn").click()
+        page.wait_for_timeout(380)
+        self._assert_pill_aligned(page, "#workspace-rail-pill", "#workspace-vietsub-tab", "vietsub-rail-expanded")
+        self._assert_pill_aligned(page, "#source-tab-pill", "#source-local-tab", "vietsub-rail-expanded-source")
+        page.locator("#rail-toggle-btn").click()
+        page.wait_for_timeout(380)
+        self._assert_pill_aligned(page, "#workspace-rail-pill", "#workspace-vietsub-tab", "vietsub-rail-collapsed")
+        self._assert_pill_aligned(page, "#source-tab-pill", "#source-local-tab", "vietsub-rail-collapsed-source")
+        page.locator("#console-toggle-btn").click()
+        page.wait_for_timeout(340)
+        self._assert_pill_aligned(page, "#workspace-rail-pill", "#workspace-vietsub-tab", "vietsub-dock-collapsed")
+        page.locator("#console-toggle-btn").click()
+        page.wait_for_timeout(340)
+
+        # 2. Edit (Auto Edit): all 4 inspector tabs + rail expand/collapse while on non-first tab.
+        page.locator("#workspace-editor-tab").click()
+        page.wait_for_timeout(380)
+        self._assert_pill_aligned(page, "#workspace-rail-pill", "#workspace-editor-tab", "editor-init-rail")
+        for tab_name in ("audio", "subtitle", "export", "frame", "export"):
+            page.locator(f"#editor-inspector-{tab_name}-tab").click()
+            page.wait_for_timeout(380)
+            self._assert_pill_aligned(page, "#editor-inspector-pill", f"#editor-inspector-{tab_name}-tab", f"editor-tab-{tab_name}")
+        for state_label in ("editor-rail-expanded", "editor-rail-collapsed"):
+            page.locator("#rail-toggle-btn").click()
+            page.wait_for_timeout(380)
+            self._assert_pill_aligned(page, "#workspace-rail-pill", "#workspace-editor-tab", f"{state_label}-rail")
+            self._assert_pill_aligned(page, "#editor-inspector-pill", "#editor-inspector-export-tab", f"{state_label}-insp")
+
+        # 3. Uploader (Đăng): both inspector tabs + rail toggle.
+        page.locator("#workspace-uploader-tab").click()
+        page.wait_for_timeout(380)
+        self._assert_pill_aligned(page, "#workspace-rail-pill", "#workspace-uploader-tab", "uploader-init-rail")
+        page.locator("#uploader-inspector-publish-tab").click()
+        page.wait_for_timeout(380)
+        self._assert_pill_aligned(page, "#uploader-inspector-pill", "#uploader-inspector-publish-tab", "uploader-publish")
+        page.locator("#rail-toggle-btn").click()
+        page.wait_for_timeout(380)
+        self._assert_pill_aligned(page, "#uploader-inspector-pill", "#uploader-inspector-publish-tab", "uploader-rail-exp")
+        page.locator("#rail-toggle-btn").click()
+        page.wait_for_timeout(380)
+        self._assert_pill_aligned(page, "#uploader-inspector-pill", "#uploader-inspector-publish-tab", "uploader-rail-col")
+
+        # 4. Settings modal: all 3 tabs pill alignment.
+        page.locator("#settings-open-btn").click()
+        page.wait_for_timeout(340)
+        for stab in ("general", "translation", "presets", "general"):
+            page.locator(f"#settings-{stab}-tab").click()
+            page.wait_for_timeout(360)
+            self._assert_pill_aligned(page, "#settings-tab-pill", f"#settings-{stab}-tab", f"settings-tab-{stab}")
+        page.locator("#settings-close-btn").click()
+        page.wait_for_timeout(240)
+
+        # 5. Resize 1280x720 -> 1920x1080 on Edit/Export: uniform select widths, balanced empty stage, pill lock.
+        page.locator("#workspace-editor-tab").click()
+        page.wait_for_timeout(360)
+        page.set_viewport_size({"width": 1920, "height": 1080})
+        page.wait_for_timeout(420)
+        self._assert_pill_aligned(page, "#workspace-rail-pill", "#workspace-editor-tab", "1920-rail")
+        self._assert_pill_aligned(page, "#editor-inspector-pill", "#editor-inspector-export-tab", "1920-insp")
+        wide_check = page.evaluate(
+            """() => {
+                const h = document.getElementById('editor-output-height').getBoundingClientRect();
+                const e = document.getElementById('editor-encoder').getBoundingClientRect();
+                const col = document.querySelector('.editor-preview-column').getBoundingClientRect();
+                const card = document.querySelector('.editor-preview-column > .handoff-preview').getBoundingClientRect();
+                return {
+                    selectWidthDiff: Math.abs(h.width - e.width),
+                    heightW: h.width,
+                    encoderW: e.width,
+                    cardFillRatio: card.height / Math.max(1, col.height),
+                };
+            }"""
+        )
+        self.assertLessEqual(wide_check["selectWidthDiff"], 1.0, f"Output height & encoder widths differ: {wide_check}")
+        self.assertGreaterEqual(wide_check["cardFillRatio"], 0.92, f"Empty stage left dark void on 1920x1080: {wide_check}")
+
+        # Toggle rail at 1920x1080 and resize back to 1280x720.
+        page.locator("#rail-toggle-btn").click()
+        page.wait_for_timeout(380)
+        self._assert_pill_aligned(page, "#workspace-rail-pill", "#workspace-editor-tab", "1920-rail-expanded")
+        self._assert_pill_aligned(page, "#editor-inspector-pill", "#editor-inspector-export-tab", "1920-rail-expanded-insp")
+        page.locator("#rail-toggle-btn").click()
+        page.set_viewport_size({"width": 1280, "height": 720})
+        page.wait_for_timeout(420)
+        self._assert_pill_aligned(page, "#workspace-rail-pill", "#workspace-editor-tab", "back-1280-rail")
+        self._assert_pill_aligned(page, "#editor-inspector-pill", "#editor-inspector-export-tab", "back-1280-insp")
+
+        self.assertEqual(page_errors, [], f"Unexpected pageerror(s): {page_errors}")
+        self.assertEqual(console_errors, [], f"Unexpected console.error(s): {console_errors}")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -26,13 +26,32 @@ CROP = {"crop_x": .04, "crop_y": .64, "crop_width": .92, "crop_height": .30}
 
 WORKSPACE_LAYOUT = """() => {
     const issues = [];
+    const shell = document.getElementById('workbench-shell');
+    const expanded = shell && shell.dataset.railExpanded === 'true';
     const rail = document.querySelector('.activity-rail').getBoundingClientRect();
-    if (rail.width !== 48) issues.push('rail width differs from 48px');
+    if (expanded) {
+        if (Math.abs(rail.width - 200) > 1) issues.push('expanded rail width differs from 200px: ' + rail.width);
+    } else if (rail.width < 84 || rail.width > 96) {
+        issues.push('compact rail width outside 84..96px: ' + rail.width);
+    }
+    for (const tab of document.querySelectorAll('#workspace-tabs .workspace-tab')) {
+        const tabRect = tab.getBoundingClientRect();
+        const label = tab.querySelector('.workspace-tab-label');
+        if (label) {
+            const labelRect = label.getBoundingClientRect();
+            if (labelRect.left - tabRect.left < 4 || tabRect.right - labelRect.right < 4) {
+                issues.push(tab.id + ' label touches tab border');
+            }
+            if (label.scrollWidth > label.clientWidth + 1) {
+                issues.push(tab.id + ' label overflows horizontally');
+            }
+        }
+    }
     const names = ['workspace-vietsub-tab','workspace-editor-tab','workspace-uploader-tab',
-        'workspace-editor','workspace-uploader','editor-back-source','uploader-back-source'];
+        'rail-toggle-btn','workspace-editor','workspace-uploader','editor-back-source','uploader-back-source'];
     for (const id of names) {
         const el = document.getElementById(id);
-        if (!el.getClientRects().length) continue;
+        if (!el || !el.getClientRects().length) continue;
         const r = el.getBoundingClientRect();
         if (r.left < 0 || r.top < 0 || r.right > innerWidth+1 || r.bottom > innerHeight+1)
             issues.push(id + ' outside viewport');
@@ -120,9 +139,17 @@ def run(output):
                         page.evaluate("document.fonts.ready")
                         page.wait_for_function("() => document.querySelector('#result-editor-btn') && !document.querySelector('#result-editor-btn').disabled")
                         page.locator("#sidebar-resizer").dblclick(); page.locator("#console-resizer").dblclick()
-                        assert page.locator(".activity-rail").bounding_box()["width"] == 48
+                        rail_width = page.locator(".activity-rail").bounding_box()["width"]
+                        assert 84 <= rail_width <= 96 and rail_width == 92, rail_width
                         assert not page.evaluate(OVERFLOW)
                         assert not page.evaluate(WORKSPACE_LAYOUT)
+                        # Verify expandable 200px navigation rail mode stays overflow-free.
+                        page.locator("#rail-toggle-btn").click()
+                        assert abs(page.locator(".activity-rail").bounding_box()["width"] - 200) <= 1
+                        assert not page.evaluate(OVERFLOW)
+                        assert not page.evaluate(WORKSPACE_LAYOUT)
+                        page.locator("#rail-toggle-btn").click()
+                        assert page.locator(".activity-rail").bounding_box()["width"] == 92
                         # Real local preview/crop and state must survive workspace navigation.
                         page.locator("#source-local-tab").click()
                         page.locator("#local-video-input").set_input_files(str(source))
@@ -211,7 +238,7 @@ def run(output):
                         assert not failures, failures
                         csp_errors = page.evaluate("window.qaCsp")
                         assert not csp_errors, csp_errors
-                        records.append({"viewport": label, "rail_css_px": 48, "workspace_switch_no_reload": True,
+                        records.append({"viewport": label, "rail_css_px": 92, "workspace_switch_no_reload": True,
                                         "state_preserved": True, "real_handoff": True, "keep_srt": True,
                                         "console_errors": len(local_errors), "csp_errors": len(csp_errors),
                                         "http_errors": len(failures)})

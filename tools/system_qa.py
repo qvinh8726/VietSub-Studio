@@ -115,8 +115,13 @@ def run(output):
                         page.wait_for_function("() => !VietSubEditor.state().dirty")
                         saved = manifest.snapshot(result)['editor_options']
                         assert saved['speed'] == 1.5 and saved['change_audio_pitch'] is True and saved['pitch_semitones'] == 2
+                        prev_task_id = page.evaluate("() => VietSubEditor.state().task?.id || ''")
                         page.locator('#editor-audio-preview').click()
-                        page.wait_for_function("() => VietSubEditor.state().task?.action === 'audio_preview' && ['success','error'].includes(VietSubEditor.state().task?.status)", timeout=30000)
+                        page.wait_for_function(
+                            "prev => { const t = VietSubEditor.state().task; return Boolean(t && t.id !== prev && t.action === 'audio_preview' && ['success','error'].includes(t.status)); }",
+                            arg=prev_task_id,
+                            timeout=30000,
+                        )
                         state = page.evaluate('VietSubEditor.state()'); assert state['task']['status'] == 'success', state['task']
                         duration = renderer.probe_media(state['task']['output_path'], ffprobe)['duration']
                         assert abs(duration-3) < .08, duration

@@ -50,6 +50,30 @@ def emit(progress: ProgressCallback | None, **value: Any) -> None:
         progress(value)
 
 
+def _stop_process_tree(process: subprocess.Popen[bytes]) -> None:
+    if os.name == "nt":
+        taskkill = os.path.join(os.environ.get("SystemRoot") or r"C:\Windows", "System32", "taskkill.exe")
+        try:
+            subprocess.run(
+                [taskkill, "/PID", str(process.pid), "/T", "/F"],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=10,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError):
+            pass
+    if process.poll() is None:
+        process.terminate()
+        try:
+            process.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait(timeout=3)
+
+
 def run_process(argv: Sequence[str], *, label: str, cancel: object = None, timeout: float = 3600.0,
                 on_tick: Callable[[], None] | None = None, env: Mapping[str, str] | None = None) -> tuple[int, str]:
     """Run ``argv`` without a shell; returns its exit code and the tail of its stderr.
@@ -80,12 +104,7 @@ def run_process(argv: Sequence[str], *, label: str, cancel: object = None, timeo
                     raise AsrTimeout(f"{label} vượt quá thời gian cho phép.")
         finally:
             if process.poll() is None:
-                process.terminate()
-                try:
-                    process.wait(timeout=3)
-                except subprocess.TimeoutExpired:
-                    process.kill()
-                    process.wait(timeout=3)
+                _stop_process_tree(process)
         if on_tick is not None:
             on_tick()
         size = stderr.seek(0, os.SEEK_END)

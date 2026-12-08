@@ -1,6 +1,16 @@
 MIT License
 
-Copyright (c) 2026 Justin Finkelman
+VietSub Studio offline VFX, motion physics and kinematic icon adapters port and
+adapt geometry, spring physics and animation recipes from the following
+open-source projects:
+
+1. Sakuga VFX — https://github.com/finktheartist/sakuga-vfx
+2. Aura Clash UI — https://github.com/finktheartist/aura-clash-ui
+3. Rubber Hose UI — https://github.com/finktheartist/rubber-hose-ui
+   Copyright (c) 2026 Justin Finkelman
+
+4. PulsoIcon kinematic motion patterns — https://pulsoicon.com/
+5. Echo UI tactile surface & motion tokens — https://echo-ui.com/
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
