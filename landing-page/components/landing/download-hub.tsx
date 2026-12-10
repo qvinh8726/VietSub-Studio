@@ -43,6 +43,7 @@ async function copyText(text: string): Promise<boolean> {
     area.select();
     const ok = document.execCommand("copy");
     document.body.removeChild(area);
+    window.getSelection()?.removeAllRanges();
     return ok;
   } catch {
     return false;
@@ -84,7 +85,6 @@ export function DownloadHub() {
         <Clapperboard size={28} strokeWidth={1.4} />
         <Sparkles size={17} />
       </div>
-      <p className="kicker">DOWNLOAD HUB · VIETSUB STUDIO v{VERSION}</p>
       <h2 id="final-title">
         Tải VietSub Studio v{VERSION}.
         <br />

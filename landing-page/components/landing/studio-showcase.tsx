@@ -468,14 +468,14 @@ function VietSubPanel({ enabled, id }: PanelProps) {
         </div>
       </div>
       <div className="studio-controls">
-        <div className="studio-step-label">
-          <span>01</span> TỪ VIDEO ĐẾN TIẾNG VIỆT
-        </div>
-        <h3>
+        <h2>
           Quét chữ hoặc nghe thoại.
           <br />
           <span>Dịch song song chuẩn thuật ngữ.</span>
-        </h3>
+        </h2>
+        <div className="studio-step-label">
+          <span>01</span> TỪ VIDEO ĐẾN TIẾNG VIỆT
+        </div>
         <p className="studio-panel-intro">
           Chọn nguồn video, bật VideOCR hoặc ASR cục bộ faster-whisper rồi để
           Studio dịch song song theo Từ điển Glossary.
@@ -737,14 +737,14 @@ function AutoEditPanel({ enabled, reduced, id }: PanelProps) {
         </div>
       </div>
       <div className="studio-controls">
-        <div className="studio-step-label">
-          <span>02</span> SRT ẢO HÓA &amp; LỒNG TIẾNG CHÍNH THỨC
-        </div>
-        <h3>
+        <h2>
           Sửa SRT mượt mà.
           <br />
           <span>Giọng đọc tự nhiên.</span>
-        </h3>
+        </h2>
+        <div className="studio-step-label">
+          <span>02</span> SRT ẢO HÓA &amp; LỒNG TIẾNG CHÍNH THỨC
+        </div>
         <p className="studio-panel-intro">
           Che chữ gốc, biên tập trên trình sửa SRT ảo hóa, chọn TTS chính thức
           và xuất bản dựng FFmpeg NVENC.
@@ -939,11 +939,11 @@ function PublishPanel({ id }: PanelProps) {
               Bản nháp mẫu
             </span>
           </div>
-          <h4>
+          <p className="studio-publish-art-title">
             Một chuyến đi.
             <br />
             <span>Nhiều điểm chạm.</span>
-          </h4>
+          </p>
           <div
             className="studio-posters"
             aria-label="Các bản xem trước minh họa theo kênh đã chọn"
@@ -991,14 +991,14 @@ function PublishPanel({ id }: PanelProps) {
         </div>
       </div>
       <div className="studio-controls studio-publish-controls">
-        <div className="studio-step-label">
-          <span>03</span> ĐƯA CÂU CHUYỆN ĐI XA HƠN
-        </div>
-        <h3>
+        <h2>
           Cùng nội dung.
           <br />
           <span>Đúng nơi bạn muốn.</span>
-        </h3>
+        </h2>
+        <div className="studio-step-label">
+          <span>03</span> ĐƯA CÂU CHUYỆN ĐI XA HƠN
+        </div>
         <p className="studio-panel-intro">
           Chọn nhiều hồ sơ độc lập, quản lý hàng đợi SQLite bền vững và lên lịch
           cục bộ. Bạn luôn là người duyệt đăng.

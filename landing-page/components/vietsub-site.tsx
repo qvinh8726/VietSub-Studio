@@ -54,8 +54,10 @@ const SOFTWARE_JSON_LD = {
 function DownloadNote() {
   return (
     <p className="download-note">
-      Windows 10/11 x64 <span>·</span> Installer (.exe) <span>·</span> Portable
-      (.zip) <span>·</span> winget <span>·</span> Mã nguồn mở MIT
+      Windows 10/11 x64 <span aria-hidden="true">·</span> Installer (.exe){" "}
+      <span aria-hidden="true">·</span> Portable (.zip){" "}
+      <span aria-hidden="true">·</span> winget{" "}
+      <span aria-hidden="true">·</span> Mã nguồn mở MIT
     </p>
   );
 }
@@ -156,9 +158,6 @@ export default function VietSubSite() {
         >
           <div className="wrap">
             <Reveal className="section-head centered">
-              <p className="kicker">
-                <span /> TỪ NGUỒN VIDEO ĐẾN BẢN DỰNG HOÀN CHỈNH
-              </p>
               <h2 id="pipeline-title">
                 Một quy trình liền mạch.
                 <br />
@@ -167,7 +166,7 @@ export default function VietSubSite() {
               <p className="section-body">
                 Nối gọn từ tải nguồn, bóc băng bằng OCR hoặc ASR cục bộ, dịch AI
                 song song, biên tập SRT ảo hóa, lồng tiếng chính thức đến render
-                FFmpeg và xuất bản.
+                FFmpeg và xuất&nbsp;bản.
               </p>
             </Reveal>
             <PipelineBeam />
@@ -190,9 +189,6 @@ export default function VietSubSite() {
           <div className="wrap">
             <Reveal className="section-head split-head">
               <div>
-                <p className="kicker">
-                  <span /> NÂNG CẤP TOÀN DIỆN CHO v{VERSION}
-                </p>
                 <h2 id="features-title">
                   Mạnh ở kiến trúc lõi.
                   <br />
@@ -202,7 +198,7 @@ export default function VietSubSite() {
               <p className="section-body">
                 ASR cục bộ, TTS chính thức bảo mật DPAPI, trình sửa SRT ảo hóa,
                 SQLite + SSE, giao diện song ngữ VI/EN cùng hệ sinh thái mở rộng
-                MCP &amp; Plugin SDK.
+                MCP &amp; Plugin&nbsp;SDK.
               </p>
             </Reveal>
             <BentoGrid />
@@ -212,14 +208,13 @@ export default function VietSubSite() {
         <section className="platform-section" aria-labelledby="platform-title">
           <div className="wrap">
             <Reveal className="platform-head">
-              <p className="kicker">NGUỒN VIDEO, CÔNG NGHỆ &amp; ĐIỂM ĐẾN</p>
               <h2 id="platform-title">
                 Linh hoạt đầu vào.{" "}
                 <span className="serif-note">Chủ động đầu ra.</span>
               </h2>
               <p>
                 Hỗ trợ link nền tảng quen thuộc lẫn tệp MP4/MKV cục bộ, cùng hệ
-                công nghệ v3.0 tối ưu cho Windows.
+                công nghệ v3.0 tối ưu cho&nbsp;Windows.
               </p>
             </Reveal>
           </div>
@@ -238,17 +233,14 @@ export default function VietSubSite() {
         >
           <div className="wrap faq-layout">
             <Reveal className="faq-intro">
-              <p className="kicker">
-                <span /> TRƯỚC KHI CÀI ĐẶT
-              </p>
               <h2 id="faq-title">
                 Những câu hỏi <br />
                 <span className="serif-note">thường gặp về v3.0.</span>
               </h2>
               <p className="section-body">
                 Công cụ mã nguồn mở minh bạch bắt đầu từ mô tả đúng sự thật. Đây
-                là cách VietSub Studio v{VERSION} vận hành trên máy Windows của
-                bạn.
+                là cách VietSub Studio v{VERSION} vận hành trên máy Windows
+                của&nbsp;bạn.
               </p>
               <a
                 href={`${REPO_URL}#readme`}

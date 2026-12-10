@@ -66,8 +66,8 @@ export function PipelineBeam() {
                   <span className="workflow-number">0{i + 1}</span>
                 </div>
                 <div className="workflow-copy">
-                  <p className="workflow-label">{step.label}</p>
                   <h3>{step.title}</h3>
+                  <p className="workflow-label">{step.label}</p>
                   <p>{step.body}</p>
                   <span className="workflow-detail">{step.note}</span>
                 </div>

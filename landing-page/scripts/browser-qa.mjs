@@ -65,7 +65,7 @@ try {
       assert.equal(response.status(), 200);
       await page.evaluate(() => document.fonts.ready);
       await page.waitForFunction(() => Boolean(window.SakugaFX));
-      assert.match(await page.title(), /v3\.0\.0/);
+      assert.match(await page.title(), /v3\.3\.0/);
       const tabs = page.getByRole("tab");
       assert.equal(await tabs.count(), 3);
       const snapshots = [];
@@ -266,7 +266,7 @@ try {
       });
       if (reduced) {
         const animationNames = await page
-          .locator(".aurora,.mq-track,.liquid-beam")
+          .locator(".aurora,.liquid-beam")
           .evaluateAll((elements) =>
             elements.map((element) => getComputedStyle(element).animationName),
           );
@@ -282,22 +282,10 @@ try {
         await page.keyboard.press("Escape");
         assert.equal(await page.locator("#mobile-nav").isVisible(), false);
       }
-      const pauseMarquee = page.locator(".mq-pause");
-      await pauseMarquee.click();
-      assert.equal(await pauseMarquee.getAttribute("aria-pressed"), "true");
-      await pauseMarquee.press("Space");
-      assert.equal(await pauseMarquee.getAttribute("aria-pressed"), "false");
-      if (!reduced) {
-        const motionState = await page
-          .locator(".mq-track")
-          .first()
-          .evaluate((element) => getComputedStyle(element).animationPlayState);
-        assert.equal(
-          motionState,
-          "running",
-          "Keyboard resume must work while pause button retains focus",
-        );
-      }
+      // Static grouped ecosystem replaces the old auto-scrolling marquee.
+      assert.equal(await page.locator(".mq-pause").count(), 0);
+      assert.equal(await page.locator(".mq-track").count(), 0);
+      assert.ok((await page.locator(".ecosystem-groups .mq-item").count()) >= 20);
       await revealPage(page);
       await noOverflow(page);
       const filename = `landing-${width}${reduced ? "-reduced-motion" : ""}.png`;
