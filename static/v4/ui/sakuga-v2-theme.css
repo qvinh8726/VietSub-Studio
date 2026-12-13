@@ -1,0 +1,674 @@
+/* VietSub Studio v4.1.0 — Sakuga VFX v2 Dark Studio Theme, Overflow Audit & Layout Styles.
+ * Preserves 100% of v3.3 neutral studio surfaces and existing v3.3 motion/icon effects.
+ * Zero inline styles; strictly CSP `style-src 'self'` compliant.
+ */
+
+:root {
+    --sk-bg: #111214;
+    --sk-card: #1d2029;
+    --sk-ink: #eef0ff;
+    --sk-dim: #9ca3c9;
+    --sk-soft: #5a4fd8;
+    --sk-pri: #7c6bff;
+    --sk-pri-ink: #ffffff;
+    --sk-on-pri: #ffffff;
+    --sk-acc: #ff4fa8;
+    --sk-track: #2d3242;
+    --sk-r: 11px;
+    --sk-bw: 2.4px;
+    --sk-sh: 4px 4px 0 rgba(90, 79, 216, 0.55);
+    --sk-btn-sh: var(--sk-sh);
+    --sk-btn-line: var(--sk-ink);
+    --sk-alt-sh: var(--sk-sh);
+    --sk-alt-line: var(--sk-ink);
+    --sk-tick: var(--sk-ink);
+    --sk-fill: var(--sk-acc);
+}
+
+/* Dedicated Sakuga VFX v2 foreground overlay canvas (isolated from v3.3 canvas.sakuga-fx) */
+canvas.sakuga-v2-fx {
+    position: fixed;
+    inset: 0;
+    width: 100vw;
+    height: 100vh;
+    pointer-events: none;
+    z-index: 2147483000;
+}
+
+:root[data-sakuga-v2="off"] canvas.sakuga-v2-fx {
+    display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    canvas.sakuga-v2-fx {
+        display: none;
+    }
+}
+
+/* ============================================================================
+   OVERFLOW AUDIT — Prevent clipping of behind-control bursts, splashes & clouds
+   ============================================================================ */
+.v4-studio-root {
+    overflow: visible;
+}
+
+.v4-shell-header,
+.v4-header-left,
+.v4-header-right,
+.v4-tabs-bar,
+.v4-tabs-bar-actions,
+.v4-panel,
+.v4-panel-toolbar,
+.v4-toolbar-group,
+.v4-info-card,
+.v4-audio-switches,
+.v4-switch-card,
+.v4-voice-card,
+.v4-voice-controls-grid,
+.v4-voice-sliders-grid,
+.v4-qc-summary,
+.v4-qc-hero,
+.v4-batch-config-box,
+.v4-batch-item,
+.v4-drawer-head,
+.v4-drawer-foot,
+.sk-stage-slot,
+.sk-lab-card,
+.sk-lab-grid,
+.sk-v3-companion-card {
+    overflow: visible;
+}
+
+.v4-inspector-column {
+    overflow: visible;
+}
+
+.v4-inspector-body {
+    overflow-y: auto;
+    overflow-x: visible;
+    padding: 12px 14px 28px;
+}
+
+.v4-drawer {
+    overflow: visible;
+}
+
+.v4-drawer-body {
+    overflow-y: auto;
+    overflow-x: visible;
+    padding: 16px 18px 28px;
+}
+
+/* Keep 4-tab Studio v4 Inspector responsive */
+.v4-inspector-tabs {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px 10px;
+}
+
+.v4-inspector-tabs-legacy {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 4px;
+}
+
+/* ============================================================================
+   COMPACT DESKTOP STUDIO ADAPTERS FOR SAKUGA v2 WEB COMPONENTS
+   ============================================================================ */
+.sk-inline-wrap {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    overflow: visible;
+    vertical-align: middle;
+}
+
+.sk-btn-compact {
+    --sk-r: 9px;
+    --sk-bw: 2px;
+    --sk-sh: 3px 3px 0 rgba(90, 79, 216, 0.5);
+    font-size: 12px;
+}
+
+.sk-btn-compact::part(button) {
+    padding: 6px 13px;
+    font-size: 12px;
+    min-height: 32px;
+}
+
+.sk-hold-compact {
+    --sk-r: 10px;
+    --sk-bw: 2px;
+    transform-origin: center;
+}
+
+/* Compact Agent Status Pill for Studio v4 Header (hides built-in demo nav buttons) */
+sakuga-agent-status.sk-agent-header::part(controls) {
+    display: none;
+}
+
+sakuga-agent-status.sk-agent-header {
+    --sk-bw: 2px;
+    --sk-sh: 3px 3px 0 rgba(90, 79, 216, 0.45);
+    font-size: 12px;
+}
+
+/* 43-frame Painted Toggle: compact scale on dense studio cards while preserving full splash */
+.sk-toggle-slot {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 62px;
+    height: 34px;
+    flex: 0 0 62px;
+    overflow: visible;
+}
+
+.sk-toggle-slot > sakuga-toggle {
+    margin: 0;
+    transform: scale(0.54);
+    transform-origin: center center;
+    filter: drop-shadow(0 0 6px rgba(155, 149, 255, 0.28));
+}
+
+.sk-toggle-full {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 36px 22px 12px;
+    overflow: visible;
+}
+
+.sk-toggle-full > sakuga-toggle {
+    margin: 0;
+    filter: drop-shadow(0 0 8px rgba(155, 149, 255, 0.3));
+}
+
+/* Dark Studio readability helpers inside Sakuga switches/sliders/selects */
+.v4-switch-card-sakuga {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 9px 11px;
+    border-radius: 9px;
+    border: 1px solid var(--v4-border);
+    background: var(--v4-surface-2);
+    overflow: visible;
+}
+
+.v4-switch-card-sakuga .v4-switch-copy {
+    min-width: 0;
+    flex: 1 1 auto;
+}
+
+.sk-slider-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 4px 2px 8px;
+    overflow: visible;
+}
+
+.sk-slider-wrap > sakuga-slider {
+    width: 100%;
+    --sk-bw: 2px;
+}
+
+.sk-select-wrap {
+    display: block;
+    position: relative;
+    z-index: 6;
+    overflow: visible;
+}
+
+.sk-select-wrap > sakuga-select {
+    width: 100%;
+    --sk-bw: 2px;
+    --sk-sh: 3px 3px 0 rgba(90, 79, 216, 0.45);
+}
+
+.sk-segmented-wrap {
+    display: inline-flex;
+    align-items: center;
+    overflow: visible;
+}
+
+.sk-segmented-wrap > sakuga-segmented {
+    --sk-bw: 2px;
+    --sk-sh: 3px 3px 0 rgba(90, 79, 216, 0.45);
+}
+
+.sk-tabs-wrap {
+    display: flex;
+    justify-content: flex-start;
+    overflow: visible;
+    padding: 4px 2px;
+}
+
+.sk-tabs-wrap > sakuga-tabs {
+    --sk-bw: 2px;
+    --sk-sh: 3px 3px 0 rgba(90, 79, 216, 0.42);
+}
+
+.sk-progress-wrap {
+    display: block;
+    padding: 12px 6px 8px;
+    overflow: visible;
+}
+
+.sk-progress-wrap > sakuga-progress {
+    width: 100%;
+}
+
+.sk-star-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 8px 6px 4px;
+    overflow: visible;
+}
+
+.sk-dial-card {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 14px 14px 10px;
+    border-radius: 10px;
+    border: 1px solid var(--v4-border-strong);
+    background: linear-gradient(155deg, rgba(124, 107, 255, 0.11), rgba(29, 32, 41, 0.92));
+    overflow: visible;
+}
+
+.sk-dial-copy {
+    flex: 1 1 160px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.sk-dial-copy strong {
+    font-size: 12.5px;
+    color: var(--v4-text-1);
+}
+
+.sk-dial-copy small {
+    font-size: 11px;
+    color: var(--v4-text-2);
+}
+
+.sk-dial-badge {
+    display: inline-flex;
+    align-items: center;
+    align-self: flex-start;
+    margin-top: 4px;
+    padding: 3px 8px;
+    border-radius: 999px;
+    background: rgba(255, 79, 168, 0.16);
+    border: 1px solid rgba(255, 79, 168, 0.42);
+    color: #ff95cc;
+    font: 700 11px/1.2 var(--v4-mono);
+}
+
+/* Global Ctrl+K Command Palette Overlay */
+.sk-cmd-trigger-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    min-height: 24px;
+    padding: 2px 7px;
+    border-radius: 999px;
+    border: 1px solid rgba(124, 107, 255, 0.45);
+    background: rgba(124, 107, 255, 0.14);
+    color: #dfe2ff;
+    font: 600 11px/1.2 var(--body, "Be Vietnam Pro", sans-serif);
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+@media (max-width: 1180px) {
+    .sk-cmd-trigger-label {
+        display: none;
+    }
+}
+
+.sk-cmd-trigger-btn:hover {
+    background: rgba(255, 79, 168, 0.22);
+    border-color: rgba(255, 79, 168, 0.65);
+    color: #ffffff;
+}
+
+.sk-cmd-trigger-kbd {
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: rgba(17, 18, 20, 0.72);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    font: 700 10px/1.3 var(--mono, "JetBrains Mono", monospace);
+    color: #ff8dc7;
+}
+
+.sk-cmd-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 1200;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+    background: rgba(9, 10, 16, 0.66);
+    backdrop-filter: blur(4px);
+}
+
+.sk-cmd-overlay[hidden] {
+    display: none;
+}
+
+.sk-cmd-dialog-box {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+    padding: 24px 28px 20px;
+    border-radius: 16px;
+    border: 1px solid rgba(124, 107, 255, 0.45);
+    background: rgba(22, 24, 32, 0.96);
+    box-shadow: 0 28px 72px rgba(0, 0, 0, 0.78);
+    overflow: visible;
+}
+
+.sk-cmd-overlay-head {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+}
+
+.sk-cmd-overlay-head strong {
+    font-size: 13px;
+    color: #eef0ff;
+}
+
+.sk-cmd-close-btn {
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    border-radius: 6px;
+    background: rgba(255, 255, 255, 0.06);
+    color: #d6daea;
+    padding: 3px 9px;
+    font-size: 12px;
+    cursor: pointer;
+}
+
+.sk-cmd-close-btn:hover {
+    background: rgba(255, 79, 168, 0.25);
+    color: #ffffff;
+}
+
+/* Studio v4 Toast Host */
+.v4-sakuga-toast-host {
+    position: fixed;
+    right: 18px;
+    bottom: 20px;
+    z-index: 420;
+    pointer-events: none;
+    overflow: visible;
+}
+
+.v4-sakuga-toast-host > sakuga-toast {
+    pointer-events: auto;
+}
+
+/* Studio v4 Module Cards (Swipe Deck, AI Composer, Pull-to-Refresh, Motion Lab) */
+.sk-module-card {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 12px 13px;
+    border-radius: 10px;
+    border: 1px solid var(--v4-border-strong);
+    background: var(--v4-surface-2);
+    overflow: visible;
+}
+
+.sk-module-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.sk-module-head strong {
+    font-size: 12.5px;
+    color: var(--v4-text-1);
+}
+
+.sk-module-head small {
+    font-size: 11px;
+    color: var(--v4-text-3);
+}
+
+.sk-center-stage {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 12px 8px;
+    overflow: visible;
+}
+
+.sk-composer-result {
+    font-size: 11.5px;
+    color: #b7c4ff;
+    min-height: 18px;
+}
+
+/* Sakuga Motion Lab Tab */
+.sk-lab-root {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    padding-bottom: 24px;
+    overflow: visible;
+}
+
+.sk-lab-banner {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 14px;
+    border-radius: 11px;
+    border: 1px solid rgba(124, 107, 255, 0.42);
+    background: linear-gradient(135deg, rgba(124, 107, 255, 0.16), rgba(255, 79, 168, 0.1));
+    overflow: visible;
+}
+
+.sk-lab-banner-copy {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    flex: 1 1 200px;
+}
+
+.sk-lab-banner-copy h3 {
+    margin: 0;
+    font-size: 14px;
+    color: #ffffff;
+}
+
+.sk-lab-banner-copy p {
+    margin: 0;
+    font-size: 11.5px;
+    color: var(--v4-text-2);
+}
+
+.sk-sfx-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(108px, 1fr));
+    gap: 6px;
+}
+
+.sk-sfx-chip {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    padding: 6px 8px;
+    border-radius: 8px;
+    border: 1px solid var(--v4-border-strong);
+    background: var(--v4-surface-1);
+    color: var(--v4-text-1);
+    cursor: pointer;
+    text-align: left;
+    transition: border-color 130ms ease, background-color 130ms ease, transform 120ms ease;
+}
+
+.sk-sfx-chip:hover {
+    border-color: var(--sk-acc);
+    background: rgba(255, 79, 168, 0.14);
+    transform: translateY(-1px);
+}
+
+.sk-sfx-chip strong {
+    font-size: 12.5px;
+    color: #ffffff;
+}
+
+.sk-sfx-chip small {
+    font-size: 10px;
+    color: var(--v4-text-3);
+    line-height: 1.25;
+}
+
+.sk-lab-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(265px, 1fr));
+    gap: 14px;
+}
+
+.sk-lab-card {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 14px 14px 16px;
+    border-radius: 10px;
+    border: 1px solid var(--v4-border-strong);
+    background: var(--v4-surface-1);
+    overflow: visible;
+}
+
+.sk-lab-card-title {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--v4-text-1);
+}
+
+.sk-lab-tag {
+    padding: 2px 6px;
+    border-radius: 999px;
+    background: rgba(124, 107, 255, 0.16);
+    border: 1px solid rgba(124, 107, 255, 0.35);
+    color: #c2baff;
+    font: 600 10px/1.2 var(--v4-mono);
+}
+
+.sk-lab-tag-v2 {
+    background: rgba(255, 79, 168, 0.16);
+    border-color: rgba(255, 79, 168, 0.42);
+    color: #ff95cc;
+}
+
+.sk-lab-stage {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    min-height: 54px;
+    padding: 10px 6px;
+    overflow: visible;
+}
+
+.sk-lab-status {
+    font-size: 11px;
+    color: var(--v4-text-2);
+    font-family: var(--v4-mono);
+}
+
+/* v3.3 Non-Destructive Companion Cards */
+.sk-v3-dropzone-wrap {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    margin: 8px 0;
+    padding: 8px 4px;
+    border-radius: 10px;
+    border: 1px dashed rgba(124, 107, 255, 0.38);
+    background: rgba(22, 24, 34, 0.72);
+    overflow: visible;
+}
+
+.sk-v3-dropzone-wrap > sakuga-dropzone {
+    transform: scale(0.84);
+    transform-origin: top center;
+    margin-bottom: -24px;
+}
+
+.sk-v3-master-card {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-top: 10px;
+    padding: 10px 12px;
+    border-radius: 9px;
+    border: 1px solid rgba(124, 107, 255, 0.34);
+    background: rgba(124, 107, 255, 0.08);
+    overflow: visible;
+}
+
+.sk-v3-master-copy {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+}
+
+.sk-v3-master-copy strong {
+    font-size: 12.5px;
+    color: var(--text-1, #eceef2);
+}
+
+.sk-v3-master-copy small {
+    font-size: 11px;
+    color: var(--text-3, #8a92a1);
+}
+
+.sk-mcp-copy-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-top: 8px;
+    overflow: visible;
+}
+
+.sk-dialog-slot {
+    display: flex;
+    justify-content: center;
+    padding: 8px 0;
+    overflow: visible;
+}

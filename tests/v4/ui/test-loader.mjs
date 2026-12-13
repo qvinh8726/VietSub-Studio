@@ -12,6 +12,7 @@ const UI_SCRIPTS = [
     '../../../static/v4/ui/series-profile-manager.js',
     '../../../static/v4/ui/batch-render-queue.js',
     '../../../static/v4/ui/qc-panel.js',
+    '../../../static/v4/ui/sakuga-motion-lab.js',
     '../../../static/v4/ui/v4-studio-shell.js',
 ];
 

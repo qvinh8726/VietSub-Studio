@@ -761,7 +761,7 @@ window.VietSubI18n.register('vi', {
     "editor.chon_project_mo_tab_moi": "Chọn project mở tab mới",
     "editor.mo_project_trong_tab_moi": "Mở project trong tab mới",
     "editor.them_video_moi_vietsub": "+ Thêm video từ VietSub",
-    "editor.mo_khong_gian_studio_v4": "Mở không gian VietSub Studio v4.0 (Waveform Timeline, Multi-Voice, Series Profile, Batch Queue & QC)",
+    "editor.mo_khong_gian_studio_v4": "Mở không gian VietSub Studio v4.1 (Waveform Timeline, Multi-Voice, Series Profile, Batch Queue, QC & Sakuga VFX v2)",
     "editor.dong_tab_value": "Đóng tab {value}",
     "editor.tab_dang_chay_xac_nhan_dong": "Project \"{name}\" đang có tác vụ chạy ngầm trên máy chủ. Đóng tab chỉ ẩn khỏi thanh tab (tác vụ vẫn chạy); bạn có muốn đóng tab?",
     "editor.tab_chua_luu_xac_nhan_dong": "Project \"{name}\" đang có thay đổi cấu hình hoặc SRT chưa lưu. Đóng tab?",

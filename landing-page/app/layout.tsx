@@ -34,8 +34,8 @@ const siteUrl = process.env.NEXT_PUBLIC_SITE_URL
       ? `https://${process.env.VERCEL_URL}`
       : undefined;
 
-const TITLE = `VietSub Studio v${VERSION} — Lồng tiếng đa nhân vật & phụ đề tự động chuẩn phòng thu`;
-const DESCRIPTION = `VietSub Studio v${VERSION}: Công cụ desktop Windows mã nguồn mở nâng tầm lên Studio v4 — lồng tiếng đa nhân vật & tách vocal AI chuẩn -14 LUFS, xóa sub Dynamic Adaptive Blur không lộ vệt mờ, phụ đề CapCut Pro, Mini Waveform Timeline 60fps, Hồ sơ Series & Trí nhớ xuyên tập, Batch Render, Pre-Publish QC Guard, 46 công cụ MCP và hỗ trợ FFmpeg 7/8/9+.`;
+const TITLE = `VietSub Studio v${VERSION} — Studio v4, Sakuga VFX v2 & lồng tiếng đa nhân vật`;
+const DESCRIPTION = `VietSub Studio v${VERSION}: Công cụ desktop Windows mã nguồn mở nâng tầm lên Studio v4.1 với Sakuga VFX v2 (31 UI controls hoạt hình, Command Palette Ctrl+K, Swipe Deck, Motion Lab), lồng tiếng đa nhân vật & tách vocal AI chuẩn -14 LUFS, xóa sub Dynamic Adaptive Blur không lộ vệt mờ, phụ đề CapCut Pro, Mini Waveform Timeline 60fps, Hồ sơ Series & Trí nhớ xuyên tập, Batch Render, Pre-Publish QC Guard, 46 công cụ MCP và hỗ trợ FFmpeg 7/8/9+.`;
 
 export const metadata: Metadata = {
   ...(siteUrl ? { metadataBase: new URL(siteUrl) } : {}),
@@ -45,7 +45,9 @@ export const metadata: Metadata = {
   keywords: [
     "VietSub Studio",
     `VietSub Studio v${VERSION}`,
-    "Studio v4",
+    "Studio v4.1",
+    "Sakuga VFX v2",
+    "Anime-Reactive UI",
     "lồng tiếng đa nhân vật",
     "tách giọng gốc AI",
     "Dynamic Adaptive Blur",
@@ -68,7 +70,7 @@ export const metadata: Metadata = {
   openGraph: {
     title: TITLE,
     description:
-      "Studio v4 trên Windows: lồng tiếng đa nhân vật chuẩn -14 LUFS, tách vocal ONNX giữ nhạc nền, Dynamic Adaptive Blur không lộ vệt mờ, Mini Waveform Timeline, Batch Render & 46 công cụ MCP.",
+      "Studio v4.1 trên Windows: Sakuga VFX v2 (31 controls hoạt hình, Ctrl+K Command Palette), lồng tiếng đa nhân vật chuẩn -14 LUFS, tách vocal ONNX giữ nhạc nền, Dynamic Adaptive Blur không lộ vệt mờ, Mini Waveform Timeline, Batch Render & 46 công cụ MCP.",
     type: "website",
     locale: "vi_VN",
     siteName: "VietSub Studio",

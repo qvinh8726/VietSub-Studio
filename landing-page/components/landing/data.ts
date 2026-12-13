@@ -1,9 +1,10 @@
 // One source of truth for every download surface.
-export const VERSION = "4.0.1";
-export const VERSION_SHORT = "4.0";
+export const VERSION = "4.1.0";
+export const VERSION_SHORT = "4.1";
 export const REPO_URL = "https://github.com/qvinh8726/VietSub-Studio";
 export const BUILD_URL = `${REPO_URL}/actions`;
 export const RELEASES_URL = `${REPO_URL}/releases`;
+export const LATEST_RELEASE_URL = `${REPO_URL}/releases/latest`;
 export const RELEASE_URL = `${REPO_URL}/releases/tag/v${VERSION}`;
 export const CHECKSUM_URL = RELEASE_URL;
 export const CHANGELOG_URL = `${REPO_URL}/blob/main/CHANGELOG.md`;
@@ -65,23 +66,23 @@ export type ReleaseSummary = {
 
 export const RECENT_RELEASES: ReleaseSummary[] = [
   {
+    version: "v4.1.0",
+    date: "12/2026",
+    summary:
+      "Tích hợp trọn bộ Sakuga VFX v2 (31/31 Anime-Reactive UI Controls, 38 chữ Katakana SFX, sprite 43-frame), ra mắt Command Palette Ctrl+K, Wind-Smear Swipe Deck, AI Quick Command Bar & Sakuga Motion Lab kèm công tắc bật/tắt tức thì.",
+    latest: true,
+  },
+  {
     version: "v4.0.1",
     date: "12/2026",
     summary:
       "Tương thích hoàn toàn FFmpeg 9.1/8/7 (-/filter_complex & -aac_coder fast) và chuẩn hóa đường dẫn ngắn Windows 8.3.",
-    latest: true,
   },
   {
     version: "v4.0.0",
     date: "12/2026",
     summary:
       "Ra mắt Studio v4.0: Dynamic Adaptive Blur, phụ đề CapCut Pro, lồng tiếng đa nhân vật + tách vocal ONNX (-14 LUFS), Mini Waveform Timeline, Series Continuity Memory, Batch Render & 46 công cụ MCP.",
-  },
-  {
-    version: "v3.3.0",
-    date: "12/2026",
-    summary:
-      "Thanh Tab nhiều Project trong Auto Edit, hợp nhất Cao độ & Tốc độ TTS, tối ưu bố cục đối chiếu song song 3 cột.",
   },
 ];
 
@@ -100,6 +101,9 @@ export const PLATFORM_ITEMS: MarqueeItem[] = [
 ];
 
 export const TECH_ITEMS: MarqueeItem[] = [
+  { label: "Sakuga VFX v2 (31 Controls)" },
+  { label: "38 Katakana SFX" },
+  { label: "Command Palette Ctrl+K" },
   { label: "Dynamic Adaptive Blur" },
   { label: "CapCut Pro ASS Engine" },
   { label: "Multi-Zone OCR" },
@@ -146,8 +150,8 @@ export const PIPELINE_STEPS = [
 
 export const FAQS = [
   {
-    q: `Có gì mới trong VietSub Studio v${VERSION} và bản nâng cấp lớn v4.0?`,
-    a: `Bản v${VERSION} hoàn thiện tương thích FFmpeg 9.1 (và FFmpeg 7/8) trên toàn bộ pipeline Studio v4 bằng bộ dò cờ -/filter_complex và -aac_coder fast, đồng thời chuẩn hóa đường dẫn ngắn Windows 8.3. Bản nâng cấp lớn v4.0 bổ sung không gian Studio v4.0 ngay trên Auto Edit với 5 trụ cột: Dynamic Adaptive Blur (maskedmerge) & phụ đề chuẩn CapCut Pro; Lồng tiếng đa nhân vật (Diarization + Voice Cast), tách vocal ONNX (UVR MDX-Net / RoFormer) kèm Hybrid Gating và chuẩn -14 LUFS; Mini Waveform Timeline 60fps nghe thử < 0,5 giây; Hồ sơ Series, Trí nhớ xuyên tập (10 tập) & Batch Render toàn bộ tab; cùng Pre-Publish QC Guard và 46 công cụ MCP Autopilot.`,
+    q: `Có gì mới trong VietSub Studio v${VERSION} (Sakuga VFX v2) và hệ sinh thái Studio v4?`,
+    a: `Bản v${VERSION} tích hợp trọn vẹn 100% bộ Sakuga VFX v2 (31/31 Web Components: 19 control v2 mới + 12 classic, 38 chữ Katakana SFX và công tắc 43-frame vẽ tay) theo giao diện Dark Studio không cắt hiệu ứng, bổ sung 4 module mới: Command Palette (Ctrl+K), Wind-Smear Swipe Deck duyệt nhanh Style Preset & lỗi QC, AI Quick Command Bar (Beam-Launch Composer + Pull-to-Refresh) và Sakuga Motion Lab — kèm công tắc tổng bật/tắt tức thì (tôn trọng prefers-reduced-motion, giữ nguyên 100% hiệu ứng cũ & 115 legacy DOM IDs). Kế thừa trọn bộ Studio v4.0/v4.0.1 gồm: Dynamic Adaptive Blur (maskedmerge) & phụ đề CapCut Pro; Lồng tiếng đa nhân vật (Diarization + Voice Cast), tách vocal ONNX (UVR MDX-Net / RoFormer) kèm Hybrid Gating chuẩn -14 LUFS; Mini Waveform Timeline 60fps nghe thử < 0,5 giây; Hồ sơ Series, Trí nhớ xuyên tập (10 tập) & Batch Render toàn bộ tab; Pre-Publish QC Guard, 46 công cụ MCP Autopilot và tương thích FFmpeg 7/8/9+.`,
   },
   {
     q: "Tôi nên chọn bản cài đặt nào cho Windows 10/11 và cần cài thêm gói gì?",

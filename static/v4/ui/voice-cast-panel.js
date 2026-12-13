@@ -209,16 +209,38 @@
                 return;
             }
 
-            // 1. Top action toolbar
-            this.headerBar.appendChild(el('div', {className: 'v4-toolbar-group'}, [
-                el('button', {
+            // 1. Top action toolbar (Sakuga VFX v2 primary & secondary buttons)
+            const lab = modules.sakugaMotionLab;
+            const autoCastBtn = lab
+                ? lab.createSakugaButton({
+                    text: '✦ AI Tự phân vai',
+                    variant: 'primary',
+                    onClick: async btn => {
+                        await this.runAutoCast();
+                        if (typeof btn.done === 'function') btn.done(1.6);
+                    },
+                })
+                : el('button', {
                     type: 'button', className: 'v4-btn-primary v4-btn-sm', text: '✦ AI Tự phân vai',
                     on: {click: () => this.runAutoCast()},
-                }),
-                el('button', {
+                });
+            const saveSeriesBtn = lab
+                ? lab.createSakugaButton({
+                    text: 'Lưu vào Hồ sơ Series',
+                    variant: 'secondary',
+                    onClick: async btn => {
+                        await this._handleSaveToSeries();
+                        if (typeof btn.done === 'function') btn.done(1.4);
+                    },
+                })
+                : el('button', {
                     type: 'button', className: 'v4-btn-secondary v4-btn-sm', text: 'Lưu vào Hồ sơ Series',
                     on: {click: () => this._handleSaveToSeries()},
-                }),
+                });
+
+            this.headerBar.appendChild(el('div', {className: 'v4-toolbar-group'}, [
+                autoCastBtn,
+                saveSeriesBtn,
             ]));
             this.headerBar.appendChild(el('div', {className: 'v4-toolbar-group'}, [
                 el('button', {
@@ -231,9 +253,12 @@
                 }),
             ]));
 
-            // 2. Audio v2 switches
+            // 2. Audio v2 switches (43-frame painted <sakuga-toggle> controls) + Overdrive Dial
             const cfg = this.project.audio_config;
             const makeSwitch = (label, hint, checked, onChange) => {
+                if (lab && typeof lab.createSakugaSwitchCard === 'function') {
+                    return lab.createSakugaSwitchCard({label, hint, checked, onChange}).card;
+                }
                 const input = el('input', {
                     type: 'checkbox', checked, attrs: {role: 'switch'},
                     on: {change: () => onChange(input.checked)},
@@ -286,6 +311,45 @@
                 }
             ));
 
+            // Overdrive Tachometer Dial (<sakuga-dial>) for Max TTS Speed Ceiling (1.0x -> 2.0x MAX)
+            const speedCeiling = u.clamp(Number(cfg.max_tts_speed ?? 1.35), 1.0, 2.0);
+            const dialNorm = Math.round((speedCeiling - 1.0) * 2 * 100) / 100;
+            const speedBadge = el('span', {
+                className: 'sk-dial-badge',
+                text: speedCeiling >= 1.95 ? `OVERDRIVE ${speedCeiling.toFixed(2)}x` : `Trần TTS: ${speedCeiling.toFixed(2)}x`,
+            });
+            const overdriveDial = el('sakuga-dial', {
+                attrs: {value: String(dialNorm)},
+                on: {
+                    change: e => {
+                        const raw = Number(e?.detail?.value ?? overdriveDial.value ?? dialNorm);
+                        const nextSpeed = Math.round((1.0 + u.clamp(raw, 0, 2) * 0.5) * 100) / 100;
+                        cfg.max_tts_speed = nextSpeed;
+                        speedBadge.textContent = nextSpeed >= 1.95
+                            ? `OVERDRIVE ${nextSpeed.toFixed(2)}x MAX!`
+                            : `Trần TTS: ${nextSpeed.toFixed(2)}x`;
+                        this._schedulePersistVoiceCast();
+                    },
+                },
+            });
+            const dialHelpTip = el('sakuga-tooltip', {
+                attrs: {
+                    label: 'Giải thích Trần tốc độ TTS',
+                    text: 'Kéo kim tua máy từ 1.0x tới 2.0x MAX để đặt giới hạn tua nhanh tự động trước khi AI rút gọn lời dịch.',
+                },
+            });
+            this.audioSwitchesEl.appendChild(el('div', {className: 'sk-dial-card'}, [
+                el('div', {className: 'sk-dial-copy'}, [
+                    el('div', {className: 'sk-inline-wrap'}, [
+                        el('strong', {text: 'Trần Tốc Độ TTS (Overdrive Dial)'}),
+                        dialHelpTip,
+                    ]),
+                    el('small', {text: 'Vượt ngưỡng sẽ tự kích hoạt nén câu hoặc cảnh báo QC (đỏ ở 2.0x MAX).'}),
+                    speedBadge,
+                ]),
+                overdriveDial,
+            ]));
+
             // 3. Speaker Rows
             const rows = buildSpeakerRows(this.project, this.seriesProfile);
             if (!rows.length) {
@@ -316,29 +380,55 @@
                 on: {change: () => { this._acousticOverrides.set(row.speakerId, tagSelect.value); }},
             }, ACOUSTIC_TAGS.map(tag => el('option', {value: tag, text: tag, selected: tag === acousticTag})));
 
-            const providerSelect = el('select', {
-                className: 'v4-select v4-input-compact', attrs: {'aria-label': `Provider cho ${row.speakerId}`},
-                on: {change: () => {
-                    cast.provider = providerSelect.value;
-                    const firstVoice = (PROVIDER_VOICES[cast.provider] || [])[0];
-                    if (firstVoice) cast.voice_id = firstVoice.id;
-                    this._schedulePersistVoiceCast();
-                    this.render();
-                }},
-            }, VOICE_PROVIDERS.map(p => el('option', {value: p.id, text: p.label, selected: p.id === cast.provider})));
+            const lab = modules.sakugaMotionLab;
+            const providerNode = lab
+                ? lab.createSakugaSelect({
+                    options: VOICE_PROVIDERS.map(p => ({value: p.id, label: p.label})),
+                    value: cast.provider,
+                    placeholder: 'Chọn Provider',
+                    ariaLabel: `Provider cho ${row.speakerId}`,
+                    onChange: val => {
+                        cast.provider = val;
+                        const firstVoice = (PROVIDER_VOICES[cast.provider] || [])[0];
+                        if (firstVoice) cast.voice_id = firstVoice.id;
+                        this._schedulePersistVoiceCast();
+                        this.render();
+                    },
+                }).wrap
+                : el('select', {
+                    className: 'v4-select v4-input-compact', attrs: {'aria-label': `Provider cho ${row.speakerId}`},
+                    on: {change: e => {
+                        cast.provider = e.target.value;
+                        const firstVoice = (PROVIDER_VOICES[cast.provider] || [])[0];
+                        if (firstVoice) cast.voice_id = firstVoice.id;
+                        this._schedulePersistVoiceCast();
+                        this.render();
+                    }},
+                }, VOICE_PROVIDERS.map(p => el('option', {value: p.id, text: p.label, selected: p.id === cast.provider})));
 
             const knownVoices = PROVIDER_VOICES[cast.provider] || [];
             const hasCustomVoice = cast.voice_id && !knownVoices.some(v => v.id === cast.voice_id);
-            const voiceOptions = [
-                ...knownVoices.map(v => el('option', {value: v.id, text: v.label, selected: v.id === cast.voice_id})),
-                ...(hasCustomVoice ? [el('option', {value: cast.voice_id, text: `${cast.voice_id} (Tùy chỉnh)`, selected: true})] : []),
+            const voiceItems = [
+                ...knownVoices.map(v => ({value: v.id, label: v.label})),
+                ...(hasCustomVoice ? [{value: cast.voice_id, label: `${cast.voice_id} (Tùy chỉnh)`}] : []),
             ];
-            const voiceSelect = el('select', {
-                className: 'v4-select v4-input-compact', attrs: {'aria-label': `Giọng đọc cho ${row.speakerId}`},
-                on: {change: () => { cast.voice_id = voiceSelect.value; this._schedulePersistVoiceCast(); }},
-            }, voiceOptions);
+            const voiceNode = lab
+                ? lab.createSakugaSelect({
+                    options: voiceItems,
+                    value: cast.voice_id,
+                    placeholder: 'Chọn giọng đọc',
+                    ariaLabel: `Giọng đọc cho ${row.speakerId}`,
+                    onChange: val => { cast.voice_id = val; this._schedulePersistVoiceCast(); },
+                }).wrap
+                : el('select', {
+                    className: 'v4-select v4-input-compact', attrs: {'aria-label': `Giọng đọc cho ${row.speakerId}`},
+                    on: {change: e => { cast.voice_id = e.target.value; this._schedulePersistVoiceCast(); }},
+                }, voiceItems.map(v => el('option', {value: v.value, text: v.label, selected: v.value === cast.voice_id})));
 
             const makeSlider = (label, min, max, step, value, unit, onInput) => {
+                if (lab && typeof lab.createSakugaSlider === 'function') {
+                    return lab.createSakugaSlider({label, min, max, step, value, unit, onInput}).wrap;
+                }
                 const readout = el('span', {className: 'v4-slider-val', text: `${value}${unit}`});
                 const slider = el('input', {
                     type: 'range', className: 'v4-range', min, max, step, value,
@@ -391,6 +481,27 @@
 
             const badge = el('span', {className: 'v4-speaker-pill', text: row.speakerId, style: {borderColor: color.stroke, color: color.badge}});
 
+            const cloneDz = cast.provider === 'local_clone'
+                ? (() => {
+                    const dz = el('sakuga-dropzone', {
+                        attrs: {label: 'Thả giọng mẫu Voice Clone (.wav/.mp3)', accept: '.wav,.mp3,.flac,audio/*'},
+                    });
+                    if (lab && typeof lab.configureSakugaDropzone === 'function') {
+                        lab.configureSakugaDropzone(dz, {
+                            subText: 'Kéo thả file giọng mẫu hoặc bấm chọn',
+                            demoName: `${row.speakerId.toLowerCase()}_ref.wav`,
+                            onFile: (_f, name) => {
+                                cast.clone_ref_audio_path = name;
+                                cloneInput.value = name;
+                                this._schedulePersistVoiceCast();
+                                this.onNotify?.(`Đã gắn giọng mẫu Voice Clone: ${name}`, 'ok');
+                            },
+                        });
+                    }
+                    return el('div', {className: 'sk-center-stage'}, [dz]);
+                })()
+                : null;
+
             return el('article', {className: 'v4-voice-card', dataset: {speakerId: row.speakerId}}, [
                 el('div', {className: 'v4-voice-card-head'}, [
                     el('div', {className: 'v4-voice-identity'}, [
@@ -403,8 +514,8 @@
                 ]),
                 el('p', {className: 'v4-voice-sample', text: `“${row.sampleText}”`}),
                 el('div', {className: 'v4-voice-controls-grid'}, [
-                    el('label', {className: 'v4-field'}, [el('span', {text: 'Provider'}), providerSelect]),
-                    el('label', {className: 'v4-field'}, [el('span', {text: 'Giọng đọc'}), voiceSelect]),
+                    el('div', {className: 'v4-field'}, [el('span', {text: 'Provider'}), providerNode]),
+                    el('div', {className: 'v4-field'}, [el('span', {text: 'Giọng đọc'}), voiceNode]),
                 ]),
                 el('div', {className: 'v4-voice-sliders-grid'}, [
                     makeSlider('Cao độ (Pitch)', -12, 12, 0.5, Number(cast.pitch ?? 0), ' st', val => { cast.pitch = val; this._schedulePersistVoiceCast(); }),
@@ -415,6 +526,7 @@
                     cloneInput,
                     pickCloneBtn,
                 ]),
+                cloneDz,
             ]);
         }
 

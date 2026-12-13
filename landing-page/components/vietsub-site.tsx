@@ -44,7 +44,7 @@ const SOFTWARE_JSON_LD = {
   url: REPO_URL,
   downloadUrl: RELEASE_URL,
   description:
-    "Công cụ desktop Windows mã nguồn mở nâng tầm lên Studio v4: lồng tiếng đa nhân vật chuẩn -14 LUFS với tách giọng gốc ONNX (UVR MDX-Net / RoFormer) và Hybrid Gating, xóa sub Dynamic Adaptive Blur không lộ vệt mờ, phụ đề CapCut Pro, Mini Waveform Timeline 60fps, Hồ sơ Series & Trí nhớ xuyên tập, Batch Render, Pre-Publish QC Guard, 46 công cụ MCP và tương thích FFmpeg 7/8/9+.",
+    "Công cụ desktop Windows mã nguồn mở nâng tầm lên Studio v4.1: giao diện phản ứng hoạt hình Sakuga VFX v2 (31/31 controls, Command Palette Ctrl+K, Wind-Smear Swipe Deck, Beam-Launch Composer & Motion Lab), lồng tiếng đa nhân vật chuẩn -14 LUFS với tách giọng gốc ONNX (UVR MDX-Net / RoFormer) và Hybrid Gating, xóa sub Dynamic Adaptive Blur không lộ vệt mờ, phụ đề CapCut Pro, Mini Waveform Timeline 60fps, Hồ sơ Series & Trí nhớ xuyên tập, Batch Render, Pre-Publish QC Guard, 46 công cụ MCP và tương thích FFmpeg 7/8/9+.",
   offers: {
     "@type": "Offer",
     price: "0",
@@ -88,7 +88,8 @@ export default function VietSubSite() {
               >
                 <span className="release-tag">MỚI · v{VERSION}</span>
                 <span>
-                  Studio v4 · Lồng tiếng đa vai · Dynamic Blur · 46 công cụ MCP
+                  Sakuga VFX v2 (31 Controls) · Studio v4 · Lồng tiếng đa vai ·
+                  46 công cụ MCP
                 </span>
                 <ArrowUpRight size={14} aria-hidden="true" />
               </a>
@@ -111,10 +112,11 @@ export default function VietSubSite() {
               </p>
               <p className="hero-sub">
                 Công cụ desktop Windows mã nguồn mở nâng tầm lên{" "}
-                <strong>Studio v4</strong> — lồng tiếng đa nhân vật chuẩn phòng
-                thu, xóa sub thông minh không lộ vệt mờ, dựng timeline sóng âm
-                trực quan và tự động hóa hàng loạt tập với Pre-Publish QC &amp;
-                46 công cụ&nbsp;MCP.
+                <strong>Studio v4.1</strong> với giao diện phản ứng hoạt hình{" "}
+                <strong>Sakuga VFX v2</strong> (31 controls), lồng tiếng đa nhân
+                vật chuẩn phòng thu, xóa sub thông minh không lộ vệt mờ, dựng
+                timeline sóng âm trực quan và tự động hóa hàng loạt tập với
+                Pre-Publish QC &amp; 46 công cụ&nbsp;MCP.
               </p>
               <div className="hero-actions">
                 <SakugaCta
@@ -135,7 +137,8 @@ export default function VietSubSite() {
           <div className="wrap hero-studio" id="demo">
             <div className="showcase-label-row">
               <span className="eyebrow">
-                <span className="live-dot" /> MỘT STUDIO. TRỌN QUY TRÌNH V4.0.
+                <span className="live-dot" /> MỘT STUDIO. TRỌN QUY TRÌNH V4.1 +
+                SAKUGA VFX V2.
               </span>
               <span className="studio-invite">
                 Thử tương tác OCR, ASR, TTS &amp; Publish{" "}
@@ -197,17 +200,18 @@ export default function VietSubSite() {
             <Reveal className="section-head split-head">
               <div>
                 <h2 id="features-title">
-                  Năm trụ cột Studio v4.0.
+                  Studio v4.1 &amp; Sakuga VFX v2.
                   <br />
                   <span className="serif-note">
-                    Chuẩn phòng thu. Tự động trọn&nbsp;tập.
+                    Chuẩn phòng thu. Phản hồi sống động từng thao&nbsp;tác.
                   </span>
                 </h2>
               </div>
               <p className="section-body">
-                Dynamic Adaptive Blur, phụ đề CapCut Pro, lồng tiếng đa vai tách
-                vocal ONNX chuẩn -14 LUFS, Mini Waveform Timeline, Series Memory
-                &amp; Batch Render, Pre-Publish QC cùng 46 công cụ&nbsp;MCP.
+                Trọn bộ 31 controls Sakuga VFX v2, Dynamic Adaptive Blur, phụ đề
+                CapCut Pro, lồng tiếng đa vai tách vocal ONNX chuẩn -14 LUFS,
+                Mini Waveform Timeline, Series Memory &amp; Batch Render,
+                Pre-Publish QC cùng 46 công cụ&nbsp;MCP.
               </p>
             </Reveal>
             <BentoGrid />
@@ -223,7 +227,7 @@ export default function VietSubSite() {
               </h2>
               <p>
                 Hỗ trợ link nền tảng quen thuộc lẫn tệp MP4/MKV cục bộ, cùng hệ
-                công nghệ v4.0 tối ưu cho&nbsp;Windows.
+                công nghệ v4.1 tối ưu cho&nbsp;Windows.
               </p>
             </Reveal>
           </div>
@@ -244,7 +248,7 @@ export default function VietSubSite() {
             <Reveal className="faq-intro">
               <h2 id="faq-title">
                 Những câu hỏi <br />
-                <span className="serif-note">thường gặp về v4.0.</span>
+                <span className="serif-note">thường gặp về v4.1.</span>
               </h2>
               <p className="section-body">
                 Công cụ mã nguồn mở minh bạch bắt đầu từ mô tả đúng sự thật. Đây

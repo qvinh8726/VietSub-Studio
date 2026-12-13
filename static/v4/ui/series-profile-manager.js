@@ -165,10 +165,11 @@
                 type: 'button', className: 'v4-btn-ghost v4-btn-sm', text: '⚙ Quản lý Hồ sơ',
                 on: {click: () => this.openDrawer()},
             });
+            this.katanaSeriesSlot = el('div', {className: 'sk-select-wrap'});
 
             this.headerEl = el('div', {className: 'v4-series-bar'}, [
                 el('span', {className: 'v4-series-label', text: 'Hồ sơ Series:'}),
-                this.selectorEl,
+                this.katanaSeriesSlot,
                 this.applyBtn,
                 this.manageBtn,
             ]);
@@ -238,9 +239,12 @@
         _renderHeaderSelector() {
             const u = getUtils();
             const {el} = u;
+            const lab = modules.sakugaMotionLab;
             u.clearNode(this.selectorEl);
+            if (this.katanaSeriesSlot) u.clearNode(this.katanaSeriesSlot);
             if (!this.profiles.length) {
                 this.selectorEl.appendChild(el('option', {value: '', text: '— Chưa có Hồ sơ Series —'}));
+                if (this.katanaSeriesSlot) this.katanaSeriesSlot.appendChild(this.selectorEl);
                 this.applyBtn.disabled = true;
                 return;
             }
@@ -250,6 +254,24 @@
                     text: `${prof.series_name} (${prof.glossary?.length || 0} thuật ngữ)`,
                     selected: prof.profile_id === this.selectedProfileId,
                 }));
+            }
+            if (this.katanaSeriesSlot && lab && typeof lab.createSakugaSelect === 'function') {
+                const katana = lab.createSakugaSelect({
+                    options: this.profiles.map(p => ({
+                        value: p.profile_id,
+                        label: `${p.series_name} (${p.glossary?.length || 0} thuật ngữ)`,
+                    })),
+                    value: this.selectedProfileId,
+                    placeholder: 'Chọn Hồ sơ Series',
+                    ariaLabel: 'Chọn Hồ sơ Series',
+                    onChange: val => {
+                        this.selectedProfileId = val;
+                        this.selectorEl.value = val;
+                    },
+                });
+                this.katanaSeriesSlot.appendChild(katana.selectEl);
+            } else if (this.katanaSeriesSlot) {
+                this.katanaSeriesSlot.appendChild(this.selectorEl);
             }
             this.applyBtn.disabled = !this.currentProject;
         }
@@ -563,12 +585,39 @@
                 }),
             ]);
 
+            const lab = modules.sakugaMotionLab;
+            const styleDz = el('sakuga-dropzone', {
+                attrs: {label: 'Thả Style Preset (.json) để nhập ngay', accept: 'application/json,.json'},
+            });
+            if (lab && typeof lab.configureSakugaDropzone === 'function') {
+                lab.configureSakugaDropzone(styleDz, {
+                    subText: 'Kéo thả file style_preset.json (chuẩn v4)',
+                    demoName: 'donghua_gold.json',
+                    onFile: async (file, name) => {
+                        if (!file || typeof file.text !== 'function') {
+                            this.onNotify?.(`Đã thử thả mẫu preset "${name}".`, 'info');
+                            return;
+                        }
+                        const text = await file.text();
+                        const parsed = parseAndValidateStylePresetJson(text);
+                        if (!parsed.ok) {
+                            this.onNotify?.(parsed.errors[0]?.message || 'File Style Preset JSON không hợp lệ.', 'error');
+                            return;
+                        }
+                        this.draftProfile.subtitle_style_preset = u.deepClone(parsed.preset.style);
+                        this._renderDrawer();
+                        this.onNotify?.(`Đã nhập Style Preset "${parsed.preset.name}" qua Crater Dropzone!`, 'ok');
+                    },
+                });
+            }
+
             this.drawerBodyEl.appendChild(el('div', {className: 'v4-form-stack'}, [
                 el('div', {className: 'v4-row-between'}, [
                     el('strong', {text: 'Chọn nhanh Style Preset (5 mẫu có sẵn)'}),
                     ioRow,
                 ]),
                 presetGrid,
+                el('div', {className: 'sk-center-stage'}, [styleDz]),
                 el('div', {className: 'v4-field'}, [el('span', {text: 'Xem trước phụ đề trực tiếp'}), previewStage]),
                 el('div', {className: 'v4-grid-2'}, [
                     el('label', {className: 'v4-field'}, [el('span', {text: 'Font chữ'}), fontSelect]),
@@ -653,6 +702,42 @@
                 ]);
             }) : [el('p', {className: 'v4-empty-hint', text: 'Không có thuật ngữ phù hợp.'})]);
 
+            const lab = modules.sakugaMotionLab;
+            const glossaryDz = el('sakuga-dropzone', {
+                attrs: {label: 'Thả từ điển Glossary (.csv / .json)', accept: '.csv,.json,text/csv,application/json'},
+            });
+            if (lab && typeof lab.configureSakugaDropzone === 'function') {
+                lab.configureSakugaDropzone(glossaryDz, {
+                    subText: 'Kéo thả file CSV / JSON từ điển nhân vật',
+                    demoName: 'glossary_series.csv',
+                    onFile: async (file, name) => {
+                        if (!file || typeof file.text !== 'function') {
+                            this.onNotify?.(`Đã thử thả mẫu từ điển "${name}".`, 'info');
+                            return;
+                        }
+                        try {
+                            const txt = await file.text();
+                            const imported = String(name || '').toLowerCase().endsWith('.json')
+                                ? parseJsonGlossary(txt)
+                                : u.parseCsvGlossary(txt);
+                            const existingKeys = new Set(d.glossary.map(g => g.source.toLowerCase()));
+                            let added = 0;
+                            for (const item of imported) {
+                                if (!existingKeys.has(item.source.toLowerCase())) {
+                                    d.glossary.push(item);
+                                    existingKeys.add(item.source.toLowerCase());
+                                    added += 1;
+                                }
+                            }
+                            this._renderDrawer();
+                            this.onNotify?.(`Đã nhập ${added} thuật ngữ từ "${name}" qua Crater Dropzone.`, 'ok');
+                        } catch (err) {
+                            this.onNotify?.(err?.message || 'Không đọc được file từ điển.', 'error');
+                        }
+                    },
+                });
+            }
+
             this.drawerBodyEl.appendChild(el('div', {className: 'v4-form-stack'}, [
                 el('div', {className: 'v4-row-between'}, [
                     searchInput,
@@ -662,6 +747,7 @@
                         el('button', {type: 'button', className: 'v4-btn-ghost v4-btn-xs', text: 'Xuất JSON', on: {click: () => this._exportGlossary('json')}}),
                     ]),
                 ]),
+                el('div', {className: 'sk-center-stage'}, [glossaryDz]),
                 addRow,
                 list,
             ]));

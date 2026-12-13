@@ -481,7 +481,7 @@ function VietSubPanel({ enabled, id }: PanelProps) {
           rồi để Studio dịch song song kèm Hồ sơ Series &amp; Trí nhớ xuyên tập.
         </p>
         <fieldset className="studio-fieldset studio-mode-fieldset">
-          <legend className="studio-field-label">Chế độ trích xuất v4.0</legend>
+          <legend className="studio-field-label">Chế độ trích xuất v4.1</legend>
           <div className="studio-mode-switch">
             <button
               type="button"
@@ -683,7 +683,7 @@ function AutoEditPanel({ enabled, reduced, id }: PanelProps) {
       <div className="studio-media-column">
         <div className="studio-scene studio-edit-scene">
           <SceneBadges
-            label="BẢN DỰNG MÔ PHỎNG · V4"
+            label="BẢN DỰNG MÔ PHỎNG · V4.1"
             source="NVENC / FFmpeg 7–9+"
           />
           <div className="studio-photo-credit" aria-hidden="true">

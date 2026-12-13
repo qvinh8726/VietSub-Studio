@@ -28,6 +28,7 @@
         const {SeriesProfileManager} = modules.seriesProfileManager;
         const {BatchRenderQueue} = modules.batchRenderQueue;
         const {QcPanel} = modules.qcPanel;
+        const labMod = modules.sakugaMotionLab || null;
 
         const bus = u.createEventBus();
         const state = {
@@ -37,7 +38,7 @@
             activeProject: null,
             selectedZone: null,
             selectedZoneKind: null,
-            activeInspectorTab: 'voice', // 'voice' | 'qc' | 'zones'
+            activeInspectorTab: 'voice', // 'voice' | 'qc' | 'zones' | 'lab'
             playheadMs: 0,
             isPlaying: false,
             aspect: '16:9',
@@ -52,15 +53,27 @@
         let lastPlayTs = 0;
         let localVideoUrl = '';
         let toastTimer = null;
+        let motionLab = null;
+
+        const sakugaToastEl = el('sakuga-toast', {attrs: {duration: '2.8'}});
+        const sakugaToastHost = el('div', {className: 'v4-sakuga-toast-host'}, [sakugaToastEl]);
 
         const notify = (message, tone = 'info') => {
-            if (!toastEl) return;
-            toastEl.textContent = String(message || '');
-            toastEl.dataset.tone = tone;
-            toastEl.classList.add('is-visible');
-            if (toastTimer) clearTimeout(toastTimer);
-            toastTimer = setTimeout(() => toastEl.classList.remove('is-visible'), 3600);
-            if (typeof options.onEvent === 'function') options.onEvent('toast', {message, tone});
+            const text = String(message || '');
+            if (toastEl) {
+                toastEl.textContent = text;
+                toastEl.dataset.tone = tone;
+                toastEl.classList.add('is-visible');
+                if (toastTimer) clearTimeout(toastTimer);
+                toastTimer = setTimeout(() => toastEl.classList.remove('is-visible'), 3600);
+            }
+            if (sakugaToastEl && typeof sakugaToastEl.show === 'function' && text) {
+                sakugaToastEl.show(text);
+            }
+            if (motionLab && text) {
+                motionLab.pushNotification(text);
+            }
+            if (typeof options.onEvent === 'function') options.onEvent('toast', {message: text, tone});
         };
 
         const api = new V4ApiClient({
@@ -84,25 +97,60 @@
         const projectTitleEl = el('strong', {className: 'v4-project-title', text: 'Đang tải dự án...'});
         const seriesHeaderMount = el('div', {className: 'v4-shell-series-slot'});
         const connPill = el('span', {className: 'v4-conn-pill', text: 'SSE: Đang kết nối...'});
+        const agentStatusEl = el('sakuga-agent-status', {
+            className: 'sk-agent-header',
+            attrs: {state: 'idle', title: 'Trạng thái AI Agent Studio v4 (đồng bộ trực tiếp SSE /api/v4/events)'},
+        });
 
-        const saveBtn = el('button', {
-            type: 'button', className: 'v4-btn-secondary v4-btn-sm', text: 'Lưu Project',
-            on: {click: () => saveActiveProject()},
+        const setAgentState = nextState => {
+            if (agentStatusEl && typeof agentStatusEl.setState === 'function') {
+                agentStatusEl.setState(nextState);
+            } else if (agentStatusEl) {
+                agentStatusEl.setAttribute('state', nextState);
+            }
+            if (motionLab) motionLab.syncAgentState(nextState);
+        };
+
+        const saveBtn = labMod
+            ? labMod.createSakugaButton({
+                text: 'Lưu Project',
+                variant: 'secondary',
+                onClick: async btn => {
+                    await saveActiveProject();
+                    if (typeof btn.done === 'function') btn.done(1.5);
+                },
+            })
+            : el('button', {
+                type: 'button', className: 'v4-btn-secondary v4-btn-sm', text: 'Lưu Project',
+                on: {click: () => saveActiveProject()},
+            });
+
+        const renderHoldBtn = el('sakuga-hold-button', {
+            className: 'sk-hold-compact',
+            attrs: {label: 'Giữ để Render v4', 'done-label': 'Đang Render!'},
+            on: {confirm: () => renderActiveProject()},
         });
-        const renderBtn = el('button', {
-            type: 'button', className: 'v4-btn-primary v4-btn-sm', text: 'Render tập này',
-            on: {click: () => renderActiveProject()},
-        });
+
+        const headerPopover = el('sakuga-popover', {attrs: {label: 'Thao tác'}});
+        if (labMod && typeof labMod.configureSakugaPopover === 'function') {
+            labMod.configureSakugaPopover(headerPopover, [
+                {id: 'open_motion_lab', label: 'Mở Sakuga Lab'},
+                {id: 'open_batch', label: 'Hàng đợi Batch'},
+                {id: 'open_cmd', label: 'Bảng lệnh Ctrl+K'},
+            ], actionId => executeCommand(actionId));
+        }
 
         headerBar.appendChild(el('div', {className: 'v4-header-left'}, [
-            el('span', {className: 'v4-brand-chip', text: 'v4.0 STUDIO'}),
+            el('span', {className: 'v4-brand-chip', text: 'v4.1 STUDIO'}),
             projectTitleEl,
+            agentStatusEl,
             connPill,
         ]));
         headerBar.appendChild(el('div', {className: 'v4-header-right'}, [
             seriesHeaderMount,
+            headerPopover,
             saveBtn,
-            renderBtn,
+            renderHoldBtn,
         ]));
 
         // Main Workspace Grid: Left (Preview + Timeline) | Right (Inspector Tabs)
@@ -148,15 +196,17 @@
         stageColumn.appendChild(previewCard);
         stageColumn.appendChild(timelineMount);
 
-        // Inspector Tabs
+        // Inspector Tabs (4 tabs: Voice Cast, QC, Zones & Style, Sakuga Motion Lab)
         const inspectorTabsBar = el('div', {className: 'v4-inspector-tabs', role: 'tablist'});
         const inspectorPanels = el('div', {className: 'v4-inspector-body'});
         const voicePanelHost = el('div', {className: 'v4-inspector-pane'});
         const qcPanelHost = el('div', {className: 'v4-inspector-pane', hidden: true});
         const zonePanelHost = el('div', {className: 'v4-inspector-pane', hidden: true});
+        const labPanelHost = el('div', {className: 'v4-inspector-pane', hidden: true});
         inspectorPanels.appendChild(voicePanelHost);
         inspectorPanels.appendChild(qcPanelHost);
         inspectorPanels.appendChild(zonePanelHost);
+        inspectorPanels.appendChild(labPanelHost);
         inspectorColumn.appendChild(inspectorTabsBar);
         inspectorColumn.appendChild(inspectorPanels);
 
@@ -168,6 +218,7 @@
         shellRoot.appendChild(headerBar);
         shellRoot.appendChild(mainGrid);
         shellRoot.appendChild(toastEl);
+        shellRoot.appendChild(sakugaToastHost);
 
         u.clearNode(container);
         container.appendChild(shellRoot);
@@ -282,8 +333,32 @@
                 syncAllPanels();
                 refreshProjectListSummary();
             },
+            onAiCommand: cmd => executeCommand(cmd),
             onNotify: notify,
         });
+
+        if (labMod && typeof labMod.SakugaMotionLab === 'function') {
+            motionLab = new labMod.SakugaMotionLab(labPanelHost, {
+                onCommand: cmd => executeCommand(cmd),
+                onRefreshData: async () => {
+                    setAgentState('thinking');
+                    await bootstrap();
+                    setAgentState('done');
+                },
+                onApplyPreset: preset => applyStylePreset(preset),
+                onOpenCommandPalette: () => root.SakugaV2Enhancer?.openCommandPalette?.(),
+                onRenderActive: () => renderActiveProject(),
+                onMaxSpeedChange: speed => {
+                    if (state.activeProject?.audio_config) {
+                        state.activeProject.audio_config.max_tts_speed = speed;
+                    }
+                },
+                onExportQualityChange: quality => {
+                    notify(`Đã chọn chất lượng xuất Studio: ${quality}`, 'info');
+                },
+                onNotify: notify,
+            });
+        }
 
         const seriesManager = new SeriesProfileManager({
             headerContainer: seriesHeaderMount,
@@ -345,9 +420,121 @@
 
         function handleIncomingEvent(evt) {
             if (!evt) return;
+            const evType = String(evt.event_type || '');
+            const stage = String(evt.stage || '').toLowerCase();
+            if (evType === 'v4.render.completed' || evType === 'v4.qc.completed') {
+                setAgentState('done');
+            } else if (evType === 'v4.error') {
+                setAgentState('idle');
+            } else if (stage === 'render' || stage === 'tts' || stage === 'mix' || evType.includes('progress')) {
+                setAgentState('streaming');
+            } else if (stage === 'ocr' || stage === 'diarize' || stage === 'isolate' || stage === 'mask' || stage === 'autofix') {
+                setAgentState('tool');
+            } else if (evType.startsWith('v4.')) {
+                setAgentState('thinking');
+            }
             batchQueue.handleSseEvent(evt);
             bus.emit('sse:event', evt);
             if (typeof options.onEvent === 'function') options.onEvent('sse', evt);
+        }
+
+        function setInspectorTab(tabId) {
+            state.activeInspectorTab = tabId;
+            voicePanelHost.hidden = tabId !== 'voice';
+            qcPanelHost.hidden = tabId !== 'qc';
+            zonePanelHost.hidden = tabId !== 'zones';
+            labPanelHost.hidden = tabId !== 'lab';
+            renderInspectorTabs();
+            if (tabId === 'zones') renderZoneInspector();
+        }
+
+        async function applyStylePreset(preset) {
+            if (!state.activeProject || !preset) return;
+            state.activeProject.subtitle_style_preset = u.deepClone(preset.style || preset);
+            zoneOverlay.setStylePreset(state.activeProject.subtitle_style_preset);
+            renderZoneInspector();
+            try {
+                await api.putStyle(state.activeProject.project_id, state.activeProject.subtitle_style_preset);
+                notify(`Đã áp dụng Style "${preset.name || state.activeProject.subtitle_style_preset.name}".`, 'ok');
+            } catch (err) {
+                notify(err?.message || 'Lưu style thất bại.', 'error');
+            }
+        }
+
+        async function executeCommand(rawCmd) {
+            const cmd = String(rawCmd || '').trim().toLowerCase();
+            if (!cmd) return;
+            setAgentState('thinking');
+            if (cmd === 'open_cmd') {
+                setAgentState('idle');
+                root.SakugaV2Enhancer?.openCommandPalette?.();
+                return;
+            }
+            if (cmd === 'open_motion_lab' || /motion|lab|sakuga|sfx/.test(cmd)) {
+                setInspectorTab('lab');
+                setAgentState('done');
+                notify('Đã mở Sakuga Motion Lab (31 VFX + 38 Katakana SFX).', 'ok');
+                return;
+            }
+            if (cmd === 'open_batch' || /batch|hàng đợi/.test(cmd)) {
+                batchQueue.openDrawer();
+                setAgentState('done');
+                return;
+            }
+            if (cmd === 'cycle_safe_zone' || /safe|9:16|16:9/.test(cmd)) {
+                const order = ['off', '16:9', '9:16'];
+                const next = /9:16/.test(cmd) ? '9:16' : /16:9/.test(cmd) ? '16:9' : order[(order.indexOf(state.safeZoneMode) + 1) % order.length];
+                state.safeZoneMode = next;
+                state.aspect = next === '9:16' ? '9:16' : '16:9';
+                stageViewport.dataset.aspect = state.aspect;
+                zoneOverlay.setSafeZoneMode(next);
+                renderZoneToolbar();
+                setAgentState('done');
+                notify(`Đã chuyển Safe Zone: ${next === 'off' ? 'Tắt' : next}.`, 'ok');
+                return;
+            }
+            if (cmd === 'auto_cast' || /phân vai|cast|diarize/.test(cmd)) {
+                setInspectorTab('voice');
+                setAgentState('tool');
+                await voicePanel.runAutoCast();
+                setAgentState('done');
+                return;
+            }
+            if (cmd === 'qc_autofix' || /tự sửa|autofix|fix/.test(cmd)) {
+                setInspectorTab('qc');
+                setAgentState('tool');
+                await qcPanel.runAutoFix(null);
+                setAgentState('done');
+                return;
+            }
+            if (cmd === 'qc_scan' || /quét qc|qc/.test(cmd)) {
+                setInspectorTab('qc');
+                setAgentState('tool');
+                await qcPanel.runAnalyze();
+                setAgentState('done');
+                return;
+            }
+            if (/tạo tab|new tab/.test(cmd)) {
+                setAgentState('tool');
+                await createNewTab();
+                setAgentState('done');
+                return;
+            }
+            if (/render|xuất/.test(cmd)) {
+                setAgentState('streaming');
+                await renderActiveProject();
+                setAgentState('done');
+                return;
+            }
+            if (/lưu|save/.test(cmd)) {
+                setAgentState('tool');
+                await saveActiveProject();
+                setAgentState('done');
+                return;
+            }
+            setAgentState('tool');
+            await qcPanel.runAnalyze();
+            setAgentState('done');
         }
 
         function renderZoneToolbar() {
@@ -369,23 +556,31 @@
                 }},
             })));
 
-            const safeModes = [
-                {id: 'off', label: 'Safe Zone: Tắt'},
-                {id: '16:9', label: 'Safe 16:9'},
-                {id: '9:16', label: 'Safe 9:16'},
-            ];
-            const right = el('div', {className: 'v4-toolbar-group'}, safeModes.map(sm => el('button', {
-                type: 'button',
-                className: `v4-chip-btn${state.safeZoneMode === sm.id ? ' is-active' : ''}`,
-                text: sm.label,
-                on: {click: () => {
-                    state.safeZoneMode = sm.id;
-                    state.aspect = sm.id === '9:16' ? '9:16' : '16:9';
-                    stageViewport.dataset.aspect = state.aspect;
-                    zoneOverlay.setSafeZoneMode(sm.id);
-                    renderZoneToolbar();
-                }},
-            })));
+            const safeModes = ['off', '16:9', '9:16'];
+            const safeSeg = el('sakuga-segmented', {
+                attrs: {options: 'Tắt,16:9,9:16'},
+                on: {
+                    change: e => {
+                        const idx = Number(e?.detail?.index ?? 0);
+                        const sm = safeModes[idx] || 'off';
+                        state.safeZoneMode = sm;
+                        state.aspect = sm === '9:16' ? '9:16' : '16:9';
+                        stageViewport.dataset.aspect = state.aspect;
+                        zoneOverlay.setSafeZoneMode(sm);
+                    },
+                },
+            });
+            const safeTip = el('sakuga-tooltip', {
+                attrs: {
+                    label: 'Hướng dẫn Safe Zone & Dynamic Blur',
+                    text: 'Bật lưới an toàn 9:16 (TikTok/Shorts) hoặc 16:9 (YouTube) để phụ đề không bị che bởi nút giao diện.',
+                },
+            });
+            const right = el('div', {className: 'v4-toolbar-group'}, [
+                el('span', {className: 'v4-muted', text: 'Safe Zone:'}),
+                el('div', {className: 'sk-segmented-wrap'}, [safeSeg]),
+                safeTip,
+            ]);
 
             zoneToolbar.appendChild(left);
             zoneToolbar.appendChild(right);
@@ -398,24 +593,25 @@
                 {id: 'voice', label: 'Phân vai & Audio'},
                 {id: 'qc', label: issueCount > 0 ? `Kiểm duyệt QC (${issueCount})` : 'Kiểm duyệt QC'},
                 {id: 'zones', label: 'Vùng & Style'},
+                {id: 'lab', label: 'Sakuga Lab'},
             ];
-            for (const tab of tabs) {
-                inspectorTabsBar.appendChild(el('button', {
-                    type: 'button',
-                    className: `v4-inspector-tab${state.activeInspectorTab === tab.id ? ' is-active' : ''}`,
-                    role: 'tab',
-                    text: tab.label,
-                    attrs: {'aria-selected': String(state.activeInspectorTab === tab.id)},
-                    on: {click: () => {
-                        state.activeInspectorTab = tab.id;
-                        voicePanelHost.hidden = tab.id !== 'voice';
-                        qcPanelHost.hidden = tab.id !== 'qc';
-                        zonePanelHost.hidden = tab.id !== 'zones';
-                        renderInspectorTabs();
-                        if (tab.id === 'zones') renderZoneInspector();
-                    }},
-                }));
-            }
+
+            // Stretching <sakuga-tabs> bar synced with Studio Inspector
+            const activeIndex = Math.max(0, tabs.findIndex(t => t.id === state.activeInspectorTab));
+            const sakugaTabsEl = el('sakuga-tabs', {
+                attrs: {label: 'Chuyển phân hệ Studio v4', selected: String(activeIndex)},
+                on: {
+                    change: e => {
+                        const idx = Number(e?.detail?.index ?? 0);
+                        const picked = tabs[idx];
+                        if (picked && picked.id !== state.activeInspectorTab) {
+                            setInspectorTab(picked.id);
+                        }
+                    },
+                },
+            }, tabs.map(t => el('option', {value: t.id, text: t.label, selected: t.id === state.activeInspectorTab})));
+
+            inspectorTabsBar.appendChild(el('div', {className: 'sk-tabs-wrap'}, [sakugaTabsEl]));
         }
 
         function renderZoneInspector() {
@@ -454,6 +650,33 @@
                 }))),
             ]));
 
+            // Wind-Smear Swipe Deck for 5 Style Presets (Swipe Right = Apply immediately!)
+            if (labMod && typeof labMod.createCustomSwipeDeck === 'function') {
+                const presetCards = state.stylePresets.slice(0, 5).map((preset, idx) => ({
+                    num: `Preset 0${idx + 1} · ${preset.style?.font || 'Anton'}`,
+                    tag: preset.name,
+                    note: preset.description || preset.preview_sample_text || 'Quẹt phải để áp dụng ngay',
+                    data: preset,
+                }));
+                const styleDeck = labMod.createCustomSwipeDeck({
+                    cards: presetCards,
+                    leftLabel: '← Mẫu kế tiếp',
+                    rightLabel: 'Áp dụng Style →',
+                    onSwipe: ({dir, item}) => {
+                        if (dir > 0 && item?.data) {
+                            applyStylePreset(item.data);
+                        }
+                    },
+                });
+                wrap.appendChild(el('div', {className: 'sk-module-card'}, [
+                    el('div', {className: 'sk-module-head'}, [
+                        el('strong', {text: 'Duyệt 5 Style Preset (Wind-Smear Swipe Deck)'}),
+                        el('small', {text: 'Quẹt phải áp dụng ngay · Quẹt trái xem mẫu sau'}),
+                    ]),
+                    el('div', {className: 'sk-center-stage'}, [styleDeck]),
+                ]));
+            }
+
             // Selected Zone details
             const z = state.selectedZone;
             const kind = state.selectedZoneKind;
@@ -462,51 +685,76 @@
                     type: 'text', className: 'v4-input v4-input-compact', value: z.label || '',
                     on: {change: () => { z.label = labelInp.value.trim(); persistZones(); }},
                 });
-                const enabledChk = el('input', {
-                    type: 'checkbox', checked: Boolean(z.enabled),
-                    on: {change: () => { z.enabled = enabledChk.checked; persistZones(); }},
+                const enabledToggle = el('sakuga-toggle', {
+                    attrs: {label: 'Bật vùng', ...(z.enabled ? {checked: ''} : {})},
+                    on: {change: () => { z.enabled = Boolean(enabledToggle.checked); persistZones(); }},
                 });
 
                 const fields = [
                     el('div', {className: 'v4-row-between'}, [
                         el('strong', {text: kind === 'ocr' ? `Vùng OCR (${z.id})` : `Vùng Blur (${z.id})`}),
-                        el('label', {className: 'v4-inline-check'}, [enabledChk, 'Bật vùng']),
+                        el('div', {className: 'sk-inline-wrap'}, [el('span', {className: 'v4-muted', text: 'Bật vùng'}), el('div', {className: 'sk-toggle-slot'}, [enabledToggle])]),
                     ]),
                     el('label', {className: 'v4-field'}, [el('span', {text: 'Nhãn hiển thị'}), labelInp]),
                     el('div', {className: 'v4-mono-preview', text: `X: ${(z.x * 100).toFixed(1)}% · Y: ${(z.y * 100).toFixed(1)}% · W: ${(z.w * 100).toFixed(1)}% · H: ${(z.h * 100).toFixed(1)}%`}),
                 ];
 
                 if (kind === 'ocr') {
-                    const langSel = el('select', {
-                        className: 'v4-select v4-input-compact',
-                        on: {change: () => { z.lang = langSel.value; persistZones(); }},
-                    }, ['ch', 'en', 'ja', 'ko', 'vi'].map(l => el('option', {value: l, text: l.toUpperCase(), selected: z.lang === l})));
-                    fields.push(el('label', {className: 'v4-field'}, [el('span', {text: 'Ngôn ngữ OCR'}), langSel]));
+                    const langNode = labMod
+                        ? labMod.createSakugaSelect({
+                            options: ['ch', 'en', 'ja', 'ko', 'vi'].map(l => ({value: l, label: l.toUpperCase()})),
+                            value: z.lang,
+                            placeholder: 'Ngôn ngữ OCR',
+                            onChange: val => { z.lang = val; persistZones(); },
+                        }).wrap
+                        : el('select', {
+                            className: 'v4-select v4-input-compact',
+                            on: {change: e => { z.lang = e.target.value; persistZones(); }},
+                        }, ['ch', 'en', 'ja', 'ko', 'vi'].map(l => el('option', {value: l, text: l.toUpperCase(), selected: z.lang === l})));
+                    fields.push(el('div', {className: 'v4-field'}, [el('span', {text: 'Ngôn ngữ OCR'}), langNode]));
                 } else {
-                    const modeSel = el('select', {
-                        className: 'v4-select v4-input-compact',
-                        on: {change: () => { z.mode = modeSel.value; persistZones(); }},
-                    }, [
-                        el('option', {value: 'dynamic', text: 'Dynamic (Theo từng cue)', selected: z.mode === 'dynamic'}),
-                        el('option', {value: 'static', text: 'Static (Che cố định)', selected: z.mode === 'static'}),
-                    ]);
-                    const typeSel = el('select', {
-                        className: 'v4-select v4-input-compact',
-                        on: {change: () => { z.mask_type = typeSel.value; persistZones(); }},
-                    }, ['gaussian', 'boxblur', 'delogo', 'solid_bar'].map(m => el('option', {value: m, text: m, selected: z.mask_type === m})));
-                    const sigmaInp = el('input', {
-                        type: 'number', className: 'v4-input v4-input-compact v4-mono', min: 1, max: 60, step: 1, value: z.blur_sigma,
-                        on: {change: () => { z.blur_sigma = u.clamp(sigmaInp.value, 0.1, 100); persistZones(); }},
-                    });
-                    const hystInp = el('input', {
-                        type: 'number', className: 'v4-input v4-input-compact v4-mono', min: 0, max: 3000, step: 50, value: z.hysteresis_ms,
-                        on: {change: () => { z.hysteresis_ms = Math.round(u.clamp(hystInp.value, 0, 10000)); persistZones(); }},
+                    const modeNode = labMod
+                        ? labMod.createSakugaSelect({
+                            options: [
+                                {value: 'dynamic', label: 'Dynamic (Theo từng cue)'},
+                                {value: 'static', label: 'Static (Che cố định)'},
+                            ],
+                            value: z.mode,
+                            onChange: val => { z.mode = val; persistZones(); },
+                        }).wrap
+                        : el('select', {className: 'v4-select v4-input-compact'});
+                    const typeNode = labMod
+                        ? labMod.createSakugaSelect({
+                            options: ['gaussian', 'boxblur', 'delogo', 'solid_bar'].map(m => ({value: m, label: m})),
+                            value: z.mask_type,
+                            onChange: val => { z.mask_type = val; persistZones(); },
+                        }).wrap
+                        : el('select', {className: 'v4-select v4-input-compact'});
+                    const sigmaSlider = labMod
+                        ? labMod.createSakugaSlider({
+                            label: 'Blur Sigma', min: 1, max: 40, step: 1, value: Number(z.blur_sigma ?? 14), unit: ' px',
+                            onInput: val => { z.blur_sigma = u.clamp(val, 0.1, 100); persistZones(); },
+                        }).wrap
+                        : el('input', {type: 'number', value: z.blur_sigma});
+                    const hystSlider = labMod
+                        ? labMod.createSakugaSlider({
+                            label: 'Hysteresis', min: 0, max: 1500, step: 50, value: Number(z.hysteresis_ms ?? 250), unit: ' ms',
+                            onInput: val => { z.hysteresis_ms = Math.round(u.clamp(val, 0, 10000)); persistZones(); },
+                        }).wrap
+                        : el('input', {type: 'number', value: z.hysteresis_ms});
+                    const padStepper = el('sakuga-stepper', {
+                        attrs: {min: '0', max: '40', value: String(Math.round(Number(z.padding_px ?? 10)))},
+                        on: {change: () => { z.padding_px = Number(padStepper.value); persistZones(); }},
                     });
                     fields.push(el('div', {className: 'v4-grid-2'}, [
-                        el('label', {className: 'v4-field'}, [el('span', {text: 'Chế độ Blur'}), modeSel]),
-                        el('label', {className: 'v4-field'}, [el('span', {text: 'Thuật toán Mask'}), typeSel]),
-                        el('label', {className: 'v4-field'}, [el('span', {text: 'Blur Sigma'}), sigmaInp]),
-                        el('label', {className: 'v4-field'}, [el('span', {text: 'Hysteresis (ms)'}), hystInp]),
+                        el('div', {className: 'v4-field'}, [el('span', {text: 'Chế độ Blur'}), modeNode]),
+                        el('div', {className: 'v4-field'}, [el('span', {text: 'Thuật toán Mask'}), typeNode]),
+                        sigmaSlider,
+                        hystSlider,
+                    ]));
+                    fields.push(el('div', {className: 'sk-inline-wrap'}, [
+                        el('span', {className: 'v4-muted', text: 'Đệm vùng che (px):'}),
+                        padStepper,
                     ]));
                 }
                 wrap.appendChild(el('div', {className: 'v4-info-card'}, fields));
@@ -514,23 +762,38 @@
                 wrap.appendChild(el('p', {className: 'v4-empty-hint', text: 'Nhấp vào một hộp OCR (đỏ) hoặc Blur (xanh/tím) trên khung video để chỉnh thông số chi tiết.'}));
             }
 
-            // Mask Filtergraph Preview
+            // Mask Filtergraph Preview + Impact Copy Pill
+            const fgCopy = state.maskFiltergraph
+                ? el('sakuga-copy', {
+                    attrs: {value: state.maskFiltergraph.slice(0, 120)},
+                    on: {copy: () => notify('Đã sao chép chuỗi FFmpeg Mask Filtergraph!', 'ok')},
+                })
+                : null;
+            const previewMaskBtn = labMod
+                ? labMod.createSakugaButton({
+                    text: 'Xem trước Filtergraph',
+                    variant: 'secondary',
+                    onClick: async btn => {
+                        try {
+                            setAgentState('tool');
+                            const res = await api.previewMask(proj.project_id);
+                            state.maskFiltergraph = `${res.active_zone_count} vùng (${res.dynamic_zone_count} dynamic):\n${res.filtergraph}`;
+                            if (typeof btn.done === 'function') btn.done(1.2);
+                            setAgentState('done');
+                            renderZoneInspector();
+                        } catch (err) {
+                            setAgentState('idle');
+                            notify(err?.message || 'Không tạo được mask preview.', 'error');
+                        }
+                    },
+                })
+                : el('button', {type: 'button', className: 'v4-btn-secondary v4-btn-xs', text: 'Xem trước Filtergraph'});
             wrap.appendChild(el('div', {className: 'v4-info-card'}, [
                 el('div', {className: 'v4-row-between'}, [
                     el('strong', {text: 'Kiểm tra Mask Filtergraph'}),
-                    el('button', {
-                        type: 'button', className: 'v4-btn-secondary v4-btn-xs', text: 'Xem trước Filtergraph',
-                        on: async () => {
-                            try {
-                                const res = await api.previewMask(proj.project_id);
-                                state.maskFiltergraph = `${res.active_zone_count} vùng (${res.dynamic_zone_count} dynamic):\n${res.filtergraph}`;
-                                renderZoneInspector();
-                            } catch (err) {
-                                notify(err?.message || 'Không tạo được mask preview.', 'error');
-                            }
-                        },
-                    }),
+                    previewMaskBtn,
                 ]),
+                fgCopy,
                 state.maskFiltergraph ? el('pre', {className: 'v4-code-preview', text: state.maskFiltergraph}) : null,
             ]));
 
@@ -560,6 +823,13 @@
             qcPanel.setProject(proj);
             seriesManager.setState({profiles: state.seriesProfiles, stylePresets: state.stylePresets, project: proj});
             batchQueue.setState({projects: state.projects, seriesProfiles: state.seriesProfiles, activeProjectId: proj?.project_id || ''});
+            if (motionLab) {
+                motionLab.setState({
+                    presets: state.stylePresets,
+                    seriesProfiles: state.seriesProfiles,
+                    maxTtsSpeed: proj?.audio_config?.max_tts_speed ?? 1.35,
+                });
+            }
             const activeCue = proj ? (findCueAtMs(proj.cues, state.playheadMs) || proj.cues[0] || null) : null;
             zoneOverlay.setData({
                 ocrZones: proj?.ocr_zones || [],
@@ -804,6 +1074,9 @@
             seekTo: ms => seekTo(ms),
             openSeriesDrawer: tab => seriesManager.openDrawer(tab),
             openBatchDrawer: () => batchQueue.openDrawer(),
+            openMotionLab: () => setInspectorTab('lab'),
+            executeCommand,
+            setAgentState,
             refresh: () => bootstrap(),
             setApiConfig: ({baseUrl, token, forceOffline}) => {
                 api.disconnectEvents();
@@ -827,6 +1100,7 @@
                 seriesManager.destroy();
                 batchQueue.destroy();
                 qcPanel.destroy();
+                if (motionLab) motionLab.destroy();
                 bus.clear();
                 shellRoot.remove();
             },
@@ -834,7 +1108,7 @@
     }
 
     const publicApi = Object.freeze({
-        version: '4.0.1',
+        version: '4.1.0',
         mount,
         modules,
     });

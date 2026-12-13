@@ -1,8 +1,14 @@
-﻿VIETSUB STUDIO v4.0.1 - 3-IN-1 CREATOR WORKBENCH & STUDIO v4.0
-==============================================================
+﻿VIETSUB STUDIO v4.1.0 - 3-IN-1 CREATOR WORKBENCH & STUDIO v4.1 (SAKUGA VFX v2)
+==============================================================================
 
-0. BA WORKSPACE & NÂNG CẤP v4.0.0
-- Nâng cấp Studio v4.0 (bấm nút '✨ Studio v4.0' ngay trên thanh Tab Auto Edit, giữ trọn trải nghiệm v3):
+0. BA WORKSPACE & NÂNG CẤP v4.1.0 / v4.0
+- Nâng cấp v4.1.0 — Sakuga VFX v2 Anime-Reactive UI (đủ 31/31 Web Components nguyên bản, 38 chữ Katakana SFX,
+  công tắc 43-frame WebP vẽ tay, chủ đề Dark Studio không cắt hiệu ứng):
+  + 4 module tương tác mới: Bảng lệnh nhanh Command Palette (Ctrl+K), Wind-Smear Swipe Deck duyệt nhanh
+    5 Style Preset & lỗi QC, AI Quick Command Bar (Beam-Launch + Pull-to-Refresh) và Sakuga Motion Lab.
+  + Công tắc tổng bật/tắt hiệu ứng Sakuga VFX v2 tức thì trong Thiết lập (lưu cục bộ, tôn trọng Reduced Motion),
+    bảo toàn 100% hiệu ứng cũ v3.3 và 115 legacy DOM IDs.
+- Nâng cấp Studio v4.0/v4.0.1 (bấm nút '✨ Studio v4.1' ngay trên thanh Tab Auto Edit hoặc nhấn Ctrl+K, giữ trọn trải nghiệm v3):
   + Hình ảnh v4: Multi-Zone OCR + BBox Tracker, Dynamic Adaptive Blur (maskedmerge, hysteresis 350ms,
     fade 100ms, feather 10px, tự chọn GPU NVENC/QSV/AMF/x264), ngắt dòng ngữ nghĩa tiếng Việt, tô sáng
     từ khóa, CapCut ASS Engine (pop-in, safe zone 16:9 & 9:16) và 5 Style Preset có Import/Export JSON.

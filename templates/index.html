@@ -10,6 +10,7 @@
     <link rel="stylesheet" href="/static/style.css">
     <link rel="stylesheet" href="/static/motion.css">
     <link rel="stylesheet" href="/static/v4/ui/v4-studio.css">
+    <link rel="stylesheet" href="/static/v4/ui/sakuga-v2-theme.css">
 </head>
 <body data-motion="off">
     <a id="preview-skip-link" class="skip-link" href="#preview-viewport" data-i18n="shell.den_man_hinh_preview">Đến màn hình preview</a>
@@ -275,7 +276,7 @@
  <section aria-labelledby="workspace-editor-tab" class="staging-workspace editor-workspace" hidden id="workspace-editor" inert role="tabpanel">
 <div class="editor-tabs-bar" id="editor-tabs-bar">
 <div aria-label="Các project đang mở trong Auto Edit" class="editor-tabs-strip" id="editor-project-tabs" role="tablist" data-i18n-attr="aria-label:editor.cac_project_dang_mo"><span class="editor-tabs-empty" id="editor-tabs-empty" data-i18n="editor.chua_co_tab_project">Chưa mở project nào — bấm + để chọn video</span></div>
-<div class="editor-tabs-actions"><button aria-controls="editor-tabs-picker" aria-expanded="false" aria-haspopup="dialog" aria-label="Mở thêm project vào tab mới" class="btn-ghost editor-tabs-add-btn" id="editor-tabs-add-btn" title="Mở thêm project vào tab mới" type="button" data-i18n-attr="aria-label:editor.mo_them_project_tab_moi;title:editor.mo_them_project_tab_moi">+</button><button class="btn-ghost editor-tabs-close-done-btn" hidden id="editor-tabs-close-done-btn" title="Đóng nhanh các tab đã hoàn tất (giữ nguyên tab đang chạy)" type="button" data-i18n="editor.dong_tab_da_xong" data-i18n-attr="title:editor.dong_nhanh_tab_da_xong">Đóng tab đã xong</button><button aria-pressed="false" class="btn-secondary editor-v4-mode-btn" data-i18n-attr="title:editor.mo_khong_gian_studio_v4" id="editor-v4-mode-btn" title="Mở không gian VietSub Studio v4.0 (Waveform Timeline, Multi-Voice, Series Profile, Batch Queue &amp; QC)" type="button">✨ Studio v4.0</button></div>
+<div class="editor-tabs-actions"><button aria-controls="editor-tabs-picker" aria-expanded="false" aria-haspopup="dialog" aria-label="Mở thêm project vào tab mới" class="btn-ghost editor-tabs-add-btn" id="editor-tabs-add-btn" title="Mở thêm project vào tab mới" type="button" data-i18n-attr="aria-label:editor.mo_them_project_tab_moi;title:editor.mo_them_project_tab_moi">+</button><button class="btn-ghost editor-tabs-close-done-btn" hidden id="editor-tabs-close-done-btn" title="Đóng nhanh các tab đã hoàn tất (giữ nguyên tab đang chạy)" type="button" data-i18n="editor.dong_tab_da_xong" data-i18n-attr="title:editor.dong_nhanh_tab_da_xong">Đóng tab đã xong</button><button aria-pressed="false" class="btn-secondary editor-v4-mode-btn" data-i18n-attr="title:editor.mo_khong_gian_studio_v4" id="editor-v4-mode-btn" title="Mở không gian VietSub Studio v4.1 (Waveform Timeline, Multi-Voice, Series Profile, Batch Queue, QC &amp; Sakuga VFX v2)" type="button">✨ Studio v4.1</button></div>
 <div aria-label="Chọn project mở tab mới" class="editor-tabs-picker" hidden id="editor-tabs-picker" role="dialog" data-i18n-attr="aria-label:editor.chon_project_mo_tab_moi"><div class="editor-tabs-picker-head"><strong data-i18n="editor.mo_project_trong_tab_moi">Mở project trong tab mới</strong><button class="btn-ghost editor-tabs-picker-source" id="editor-tabs-go-vietsub-btn" type="button" data-i18n="editor.them_video_moi_vietsub">+ Thêm video từ VietSub</button></div><p aria-live="polite" class="field-help editor-tabs-picker-status" id="editor-tabs-picker-status" role="status"></p><div class="editor-tabs-picker-list" id="editor-tabs-picker-list" role="list"></div></div>
 </div>
 <header class="staging-header editor-header">
@@ -1086,6 +1087,39 @@
     <script src="/static/editor.js" defer></script>
     <script src="/static/uploader.js" defer></script>
     <script src="/static/app.js" defer></script>
+    <script src="/static/v4/ui/sakuga-v2-preload.js" defer></script>
+    <script src="/static/v4/vendor/sakuga/core.js" defer></script>
+    <script src="/static/v4/ui/sakuga-v2-csp-patch.js" defer></script>
+    <script src="/static/v4/vendor/sakuga/accordion.js" defer></script>
+    <script src="/static/v4/vendor/sakuga/agent-status.js" defer></script>
+    <script src="/static/v4/vendor/sakuga/button.js" defer></script>
+    <script src="/static/v4/vendor/sakuga/checkbox.js" defer></script>
+    <script src="/static/v4/vendor/sakuga/command.js" defer></script>
+    <script src="/static/v4/vendor/sakuga/composer.js" defer></script>
+    <script src="/static/v4/vendor/sakuga/copy.js" defer></script>
+    <script src="/static/v4/vendor/sakuga/dial.js" defer></script>
+    <script src="/static/v4/vendor/sakuga/dialog.js" defer></script>
+    <script src="/static/v4/vendor/sakuga/dropzone.js" defer></script>
+    <script src="/static/v4/vendor/sakuga/hold-button.js" defer></script>
+    <script src="/static/v4/vendor/sakuga/input.js" defer></script>
+    <script src="/static/v4/vendor/sakuga/notify-stack.js" defer></script>
+    <script src="/static/v4/vendor/sakuga/otp.js" defer></script>
+    <script src="/static/v4/vendor/sakuga/popover.js" defer></script>
+    <script src="/static/v4/vendor/sakuga/progress.js" defer></script>
+    <script src="/static/v4/vendor/sakuga/pull-refresh.js" defer></script>
+    <script src="/static/v4/vendor/sakuga/radio.js" defer></script>
+    <script src="/static/v4/vendor/sakuga/rating.js" defer></script>
+    <script src="/static/v4/vendor/sakuga/segmented.js" defer></script>
+    <script src="/static/v4/vendor/sakuga/select.js" defer></script>
+    <script src="/static/v4/vendor/sakuga/slider.js" defer></script>
+    <script src="/static/v4/vendor/sakuga/sortable.js" defer></script>
+    <script src="/static/v4/vendor/sakuga/star-rating.js" defer></script>
+    <script src="/static/v4/vendor/sakuga/stepper.js" defer></script>
+    <script src="/static/v4/vendor/sakuga/swipe-deck.js" defer></script>
+    <script src="/static/v4/vendor/sakuga/tabs.js" defer></script>
+    <script src="/static/v4/vendor/sakuga/toast.js" defer></script>
+    <script src="/static/v4/vendor/sakuga/toggle.js" defer></script>
+    <script src="/static/v4/vendor/sakuga/tooltip.js" defer></script>
     <script src="/static/v4/contracts.js" defer></script>
     <script src="/static/v4/ui/v4-utils.js" defer></script>
     <script src="/static/v4/ui/v4-api.js" defer></script>
@@ -1095,7 +1129,9 @@
     <script src="/static/v4/ui/series-profile-manager.js" defer></script>
     <script src="/static/v4/ui/batch-render-queue.js" defer></script>
     <script src="/static/v4/ui/qc-panel.js" defer></script>
+    <script src="/static/v4/ui/sakuga-motion-lab.js" defer></script>
     <script src="/static/v4/ui/v4-studio-shell.js" defer></script>
     <script src="/static/v4/ui/v4-host-bridge.js" defer></script>
+    <script src="/static/v4/ui/sakuga-v2-enhancer.js" defer></script>
 </body>
 </html>

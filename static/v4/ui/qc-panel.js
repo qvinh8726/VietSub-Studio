@@ -87,9 +87,11 @@
             this.onJump = options.onJump || null;
             this.onProjectUpdated = options.onProjectUpdated || null;
             this.onNotify = options.onNotify || null;
+            this.onAiCommand = options.onAiCommand || null;
 
             this.project = null;
             this.busy = false;
+            this.severityFilter = 'all'; // 'all' | 'errors' | 'warnings'
             this._buildShell();
         }
 
@@ -130,36 +132,166 @@
             const report = this.project.qc_report || {score: 100, passed: true, measured_lufs: -14.0, issues: []};
             const badge = classifyQcBadge(report);
             const grouped = groupQcIssues(report.issues);
+            const lab = modules.sakugaMotionLab;
 
-            // Score Badge + LUFS pill
+            // Score Badge + Combo-Slash 5-Star Rating (<sakuga-star-rating>) + LUFS Tooltip
+            const starsCount = badge.score >= 90 ? 5 : badge.score >= 80 ? 4 : badge.score >= 65 ? 3 : badge.score >= 45 ? 2 : 1;
+            const starRatingEl = el('sakuga-star-rating', {
+                attrs: {value: String(starsCount)},
+                on: {
+                    change: e => {
+                        const v = Number(e?.detail?.value ?? starRatingEl.value ?? starsCount);
+                        this.onNotify?.(`Chấm chất lượng QC: ${v}/5 sao.`, v === 5 ? 'ok' : 'info');
+                    },
+                },
+            });
+            if (starsCount === 5 && lab && typeof lab.whenUpgraded === 'function') {
+                lab.whenUpgraded(starRatingEl, sr => {
+                    if (typeof sr.rate === 'function') sr.rate(5, true);
+                });
+            }
+            const lufsTip = el('sakuga-tooltip', {
+                attrs: {
+                    label: 'Giải thích EBU R128 -14 LUFS',
+                    text: 'Chuẩn âm lượng phát hành YouTube / TikTok / Reels (-14.0 LUFS, True Peak <= -1.0 dBTP).',
+                },
+            });
+
             this.summaryCard.appendChild(el('div', {className: `v4-qc-hero v4-qc-${badge.tone}`}, [
                 el('div', {className: 'v4-qc-score-block'}, [
                     el('span', {className: 'v4-qc-kicker', text: 'ĐIỂM KIỂM DUYỆT QC'}),
                     el('strong', {className: 'v4-qc-score-title', text: badge.scoreText}),
                 ]),
                 el('div', {className: 'v4-qc-metrics'}, [
-                    el('span', {className: 'v4-lufs-pill', text: badge.lufsText, title: 'Âm lượng chuẩn EBU R128 (mục tiêu -14.0 LUFS)'}),
+                    el('div', {className: 'sk-inline-wrap'}, [
+                        el('span', {className: 'v4-lufs-pill', text: badge.lufsText, title: 'Âm lượng chuẩn EBU R128 (mục tiêu -14.0 LUFS)'}),
+                        lufsTip,
+                    ]),
                     el('span', {className: 'v4-qc-counts', text: `${grouped.errors.length} lỗi · ${grouped.warnings.length} cảnh báo`}),
                 ]),
             ]));
+            this.summaryCard.appendChild(el('div', {className: 'sk-star-row'}, [
+                el('span', {className: 'v4-muted', text: starsCount === 5 ? 'Đạt chuẩn 5 sao (Z-Slash + Cross-Nova!)' : 'Đánh giá QC trực quan:'}),
+                starRatingEl,
+            ]));
 
-            // Actions
-            const analyzeBtn = el('button', {
-                type: 'button', className: 'v4-btn-secondary v4-btn-sm', text: '↻ Quét QC lại',
-                disabled: this.busy,
-                on: {click: () => this.runAnalyze()},
+            // Actions (Sakuga buttons + Ground-Slam Auto-Fix Dialog + Flash-Step Filter Bar)
+            const analyzeBtn = lab
+                ? lab.createSakugaButton({
+                    text: '↻ Quét QC lại',
+                    variant: 'secondary',
+                    disabled: this.busy,
+                    onClick: async btn => {
+                        await this.runAnalyze();
+                        if (typeof btn.done === 'function') btn.done(1.4);
+                    },
+                })
+                : el('button', {
+                    type: 'button', className: 'v4-btn-secondary v4-btn-sm', text: '↻ Quét QC lại',
+                    disabled: this.busy,
+                    on: {click: () => this.runAnalyze()},
+                });
+
+            const autoFixDialog = el('sakuga-dialog', {
+                attrs: {heading: 'Xác nhận AI Tự sửa lỗi QC?'},
             });
-            const autoFixBtn = el('button', {
-                type: 'button', className: 'v4-btn-primary v4-btn-sm',
-                text: badge.autoFixableCount > 0 ? `✦ AI Tự sửa lỗi QC (${badge.autoFixableCount})` : '✦ AI Tự sửa lỗi QC',
-                disabled: this.busy || badge.autoFixableCount === 0,
-                on: {click: () => this.runAutoFix(null)},
+            if (lab && typeof lab.configureSakugaDialog === 'function') {
+                lab.configureSakugaDialog(autoFixDialog, {
+                    triggerText: badge.autoFixableCount > 0 ? `✦ AI Tự sửa (${badge.autoFixableCount})` : '✦ AI Tự sửa QC',
+                    bodyText: `AI sẽ tự động rút gọn câu vượt tốc độ TTS, chuẩn hóa ngắt dòng và cân lại -14 LUFS cho ${badge.autoFixableCount} mục.`,
+                    cancelText: 'Hủy',
+                    confirmText: 'Chạy AI Tự sửa',
+                    onConfirm: () => this.runAutoFix(null),
+                });
+            }
+
+            const filterSeg = el('sakuga-segmented', {
+                attrs: {options: 'Tất cả,Lỗi,Cảnh báo'},
+                on: {
+                    change: e => {
+                        const idx = Number(e?.detail?.index ?? 0);
+                        this.severityFilter = idx === 1 ? 'errors' : idx === 2 ? 'warnings' : 'all';
+                        this._renderFilteredGroups(grouped);
+                    },
+                },
             });
+
             this.actionsBar.appendChild(analyzeBtn);
-            this.actionsBar.appendChild(autoFixBtn);
+            this.actionsBar.appendChild(el('div', {className: 'sk-segmented-wrap'}, [filterSeg]));
+            if (badge.autoFixableCount > 0) {
+                this.actionsBar.appendChild(el('div', {className: 'sk-dialog-slot'}, [autoFixDialog]));
+            }
 
-            if (!report.issues || report.issues.length === 0) {
-                this.issuesListEl.appendChild(el('div', {className: 'v4-qc-clean-box'}, [
+            // AI Quick Command Composer Bar (<sakuga-composer>) right inside QC Panel
+            const aiComposer = el('sakuga-composer', {
+                attrs: {placeholder: 'Lệnh AI nhanh QC (vd: quét qc, tự sửa lỗi, phân vai)...'},
+                on: {
+                    send: e => {
+                        const cmd = String(e?.detail?.text || '').trim();
+                        if (!cmd) return;
+                        if (typeof this.onAiCommand === 'function') {
+                            this.onAiCommand(cmd);
+                        } else if (/sửa|fix/i.test(cmd)) {
+                            this.runAutoFix(null);
+                        } else {
+                            this.runAnalyze();
+                        }
+                    },
+                },
+            });
+            this.issuesListEl.appendChild(el('div', {className: 'sk-module-card'}, [
+                el('div', {className: 'sk-module-head'}, [
+                    el('strong', {text: 'Thanh Lệnh AI Nhanh (Beam-Launch Composer)'}),
+                    el('small', {text: 'Nhấn Enter phóng chùm tia kích hoạt AI Agent'}),
+                ]),
+                aiComposer,
+            ]));
+
+            // Wind-Smear Swipe Deck for fast QC issue triage (Right = Jump / Fix, Left = Skip)
+            if (report.issues && report.issues.length > 0 && lab && typeof lab.createCustomSwipeDeck === 'function') {
+                const deckCards = report.issues.map((issue, idx) => ({
+                    num: `QC #${String(idx + 1).padStart(2, '0')} · ${String(issue.severity || 'info').toUpperCase()}`,
+                    tag: issue.code || 'QC_ISSUE',
+                    note: issue.message || '',
+                    data: issue,
+                }));
+                const qcDeck = lab.createCustomSwipeDeck({
+                    cards: deckCards,
+                    leftLabel: '← Bỏ qua lỗi',
+                    rightLabel: 'Nhảy tới & Sửa →',
+                    onSwipe: ({dir, item}) => {
+                        if (!item || !item.data) return;
+                        if (dir > 0) {
+                            this.triggerJump(item.data);
+                            if (item.data.auto_fixable) this.runAutoFix([item.data.id]);
+                        } else {
+                            this.onNotify?.(`Đã bỏ qua nhanh lỗi ${item.data.code}.`, 'info');
+                        }
+                    },
+                });
+                this.issuesListEl.appendChild(el('div', {className: 'sk-module-card'}, [
+                    el('div', {className: 'sk-module-head'}, [
+                        el('strong', {text: 'Duyệt Nhanh Lỗi QC (Swipe Deck)'}),
+                        el('small', {text: 'Quẹt phải: nhảy tới giây lỗi / tự sửa · Quẹt trái: bỏ qua'}),
+                    ]),
+                    el('div', {className: 'sk-center-stage'}, [qcDeck]),
+                ]));
+            }
+
+            this._groupsHost = el('div', {className: 'v4-form-stack'});
+            this.issuesListEl.appendChild(this._groupsHost);
+            this._renderFilteredGroups(grouped);
+        }
+
+        _renderFilteredGroups(grouped) {
+            const u = getUtils();
+            const {el} = u;
+            if (!this._groupsHost) return;
+            u.clearNode(this._groupsHost);
+
+            const total = grouped.errors.length + grouped.warnings.length + grouped.infos.length;
+            if (total === 0) {
+                this._groupsHost.appendChild(el('div', {className: 'v4-qc-clean-box'}, [
                     el('strong', {text: 'Không phát hiện lỗi nào!'}),
                     el('p', {text: 'Video, phụ đề và âm lượng đã đạt chuẩn sẵn sàng đăng tải.'}),
                 ]));
@@ -198,12 +330,18 @@
                     }
                     groupEl.appendChild(wrap);
                 }
-                this.issuesListEl.appendChild(groupEl);
+                this._groupsHost.appendChild(groupEl);
             };
 
-            renderGroup('Lỗi cần xử lý (Error)', grouped.errors, 'err');
-            renderGroup('Cảnh báo (Warning)', grouped.warnings, 'warn');
-            renderGroup('Lưu ý (Info)', grouped.infos, 'info');
+            if (this.severityFilter === 'all' || this.severityFilter === 'errors') {
+                renderGroup('Lỗi cần xử lý (Error)', grouped.errors, 'err');
+            }
+            if (this.severityFilter === 'all' || this.severityFilter === 'warnings') {
+                renderGroup('Cảnh báo (Warning)', grouped.warnings, 'warn');
+            }
+            if (this.severityFilter === 'all') {
+                renderGroup('Lưu ý (Info)', grouped.infos, 'info');
+            }
         }
 
         triggerJump(issue) {

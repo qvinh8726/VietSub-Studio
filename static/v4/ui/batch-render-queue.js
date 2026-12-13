@@ -451,10 +451,101 @@
                 listEl.appendChild(itemEl);
             });
 
+            const lab = modules.sakugaMotionLab;
+            // Crater Dropzone for dropping batch videos into new tabs
+            const batchDz = el('sakuga-dropzone', {
+                attrs: {label: 'Thả video vào Hàng đợi Batch Render', accept: 'video/*,.mp4,.mkv,.mov'},
+            });
+            if (lab && typeof lab.configureSakugaDropzone === 'function') {
+                lab.configureSakugaDropzone(batchDz, {
+                    subText: 'Kéo thả hàng loạt MP4/MKV để mở tab mới',
+                    demoName: 'tap_03_batch.mp4',
+                    onFile: (_file, name) => {
+                        this.onCreateTab?.();
+                        this.onNotify?.(`Đã nhận "${name}" vào hàng đợi Batch Render.`, 'ok');
+                    },
+                });
+            }
+
+            // Live Copy Pill for sample output filename
+            const firstProj = this.projects[0];
+            const sampleFn = firstProj
+                ? computeTabFilenamePreview(this.template, firstProj, this.seriesMap).filename
+                : 'Series_Tap01_Episode.mp4';
+            const fnCopyPill = el('sakuga-copy', {
+                attrs: {value: sampleFn},
+                on: {copy: () => this.onNotify?.(`Đã sao chép tên file mẫu: ${sampleFn}`, 'ok')},
+            });
+
+            // Overall Sakuga Progress bar (storm cloud + pebbles + completion ドン!)
+            const avgPct = this.queueOrder.length
+                ? this.queueOrder.reduce((sum, pid) => {
+                    const st = this.liveStates.get(pid);
+                    const p = this.projects.find(x => x.project_id === pid);
+                    return sum + (st?.progressPct ?? (p?.render_status === 'success' ? 100 : 0));
+                }, 0) / (this.queueOrder.length * 100)
+                : 0;
+            const batchProg = el('sakuga-progress', {
+                attrs: {
+                    label: 'Tiến độ Batch Render toàn bộ Tab',
+                    'done-label': 'Hoàn tất tất cả Tab!',
+                    value: String(Math.max(0, Math.min(1, avgPct))),
+                },
+            });
+            this.batchProgressEl = batchProg;
+
+            // Mecha-Lock Sortable List (<sakuga-sortable>) synced 2-way with queueOrder
+            const sortableEl = el('sakuga-sortable');
+            if (lab && typeof lab.whenUpgraded === 'function') {
+                lab.whenUpgraded(sortableEl, sEl => {
+                    const labels = this.queueOrder.map((pid, idx) => {
+                        const p = projMap.get(pid);
+                        return `#${idx + 1} · ${p?.project_name || pid}`;
+                    });
+                    if (labels.length) {
+                        sEl.items = labels;
+                        if (typeof sEl.rebuildRows === 'function') sEl.rebuildRows();
+                    }
+                    lab.setShadowText(sEl, '.hint', 'Kéo thả đổi thứ tự ưu tiên (Mecha-Lock)');
+                    lab.setShadowText(sEl, '.demo-btn', 'Đổi mẫu ⇅');
+                });
+            }
+            sortableEl.addEventListener('reorder', e => {
+                const from = Number(e?.detail?.from);
+                const to = Number(e?.detail?.to);
+                if (Number.isInteger(from) && Number.isInteger(to) && from !== to) {
+                    this.queueOrder = reorderQueueItems(this.queueOrder, from, to);
+                    this.onNotify?.(`Đã sắp xếp ưu tiên tab #${from + 1} → #${to + 1}.`, 'info');
+                }
+            });
+
             this.drawerBodyEl.appendChild(configBox);
+            this.drawerBodyEl.appendChild(el('div', {className: 'sk-module-card'}, [
+                el('div', {className: 'sk-module-head'}, [
+                    el('strong', {text: 'Tiến độ tổng & Sao chép tên file mẫu'}),
+                    fnCopyPill,
+                ]),
+                el('div', {className: 'sk-progress-wrap'}, [batchProg]),
+                el('div', {className: 'sk-center-stage'}, [sortableEl]),
+                el('div', {className: 'sk-center-stage'}, [batchDz]),
+            ]));
             this.drawerBodyEl.appendChild(listEl);
 
-            // Footer controls
+            // Footer controls: Power-Charge Hold Button (<sakuga-hold-button>) + accessible controls
+            const holdRenderBtn = el('sakuga-hold-button', {
+                className: 'sk-hold-compact',
+                attrs: {
+                    label: `Giữ để Render ${this.selectedIds.size} Tab`,
+                    'done-label': 'Đang chạy Batch!',
+                },
+                on: {
+                    confirm: () => {
+                        if (!this.isBatchRunning && this.selectedIds.size > 0) {
+                            this.startBatchRender();
+                        }
+                    },
+                },
+            });
             this.startBtn = el('button', {
                 type: 'button', className: 'v4-btn-primary v4-btn-sm',
                 text: this.isBatchRunning ? 'Đang chạy hàng loạt...' : `▶ Render ${this.selectedIds.size} Tab đã chọn`,
@@ -480,7 +571,7 @@
             });
 
             this.drawerFootEl.appendChild(openFolderBtn);
-            this.drawerFootEl.appendChild(el('div', {className: 'v4-toolbar-group'}, [pauseBtn, cancelBtn, this.startBtn]));
+            this.drawerFootEl.appendChild(el('div', {className: 'v4-toolbar-group'}, [pauseBtn, cancelBtn, holdRenderBtn, this.startBtn]));
         }
 
         _refreshFilenamePreviews() {

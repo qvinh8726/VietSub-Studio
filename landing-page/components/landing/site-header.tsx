@@ -7,7 +7,7 @@ import { REPO_URL, VERSION, VERSION_SHORT } from "./data";
 const NAV = [
   { href: "#demo", label: "Studio" },
   { href: "#pipeline", label: "Quy trình" },
-  { href: "#features", label: "Tính năng v4" },
+  { href: "#features", label: "Tính năng v4.1" },
   { href: "#download", label: "Tải xuống" },
   { href: "#faq", label: "Hỏi & đáp" },
 ];

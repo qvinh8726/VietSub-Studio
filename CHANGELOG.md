@@ -6,6 +6,27 @@ Mọi thay đổi đáng chú ý của **VietSub Studio** được ghi nhận t�
 
 ## [Unreleased]
 
+## [4.1.0] - 2026-12-14
+
+### Added
+
+- **Tích hợp trọn bộ 100% Sakuga VFX v2 (`finktheartist/sakuga-vfx`, MIT License — đủ 31/31 controls, 38 chữ Katakana SFX & sprite 43-frame WebP):**
+  - Vendor nguyên bản toàn bộ 31 tệp JS (`core.js` + 30 Web Components phủ đủ 31 control: 19 mới ở v2 + 12 classic) vào `static/v4/vendor/sakuga/` (không cắt xén smoke puffs, impact bursts, 3D Yutapon debris cubes, Kutsuna lightning, Itano contrails, splashes, slashes, 43-frame WebP sprite hay 38 Katakana SFX), đăng ký đầy đủ allowlist trong `vietsub/api/routes_system.py` và bổ sung `THIRD_PARTY_NOTICES.md`.
+  - Cầu nối tương thích CSP nghiêm ngặt `style-src 'self'` không `'unsafe-inline'` (`sakuga-v2-preload.js`, `sakuga-v2-csp-patch.js`, `sakuga-v2-theme.css`) sử dụng Constructable `CSSStyleSheet` (`adoptedStyleSheets`) và `Range.createContextualFragment`, tách riêng lớp canvas `canvas.sakuga-v2-fx` hoàn toàn độc lập với `canvas.sakuga-fx` của v3.3.
+  - Bảng màu **Dark Studio** (`--sk-*`), kiểm toán `overflow: visible` trên toàn bộ container cha chống cắt vòng nổ/Katakana, cùng công tắc tổng **Hiệu ứng Sakuga VFX v2** 43-frame trong Thiết lập (mặc định BẬT FULL, lưu `localStorage`, đồng bộ 2 chiều với công tắc v3 và tôn trọng `prefers-reduced-motion`).
+  - Nâng cấp toàn diện giao diện **Studio v4.1** và các khu vực tĩnh v3.3 (bảo toàn 100% hiệu ứng cũ `VietSubVFX`/`motion.css`/`animated-icons.js` và đủ **115/115 legacy DOM IDs**): `<sakuga-agent-status>` nối live SSE `/api/v4/events`, `<sakuga-dropzone>` thả MP4/MKV/Voice Clone/Style Preset `.json`/Glossary `.csv`/Batch Queue, `<sakuga-select>` Katana Select, `<sakuga-toggle>` 43-frame, `<sakuga-dial>` Overdrive Tachometer (`1.0× → 2.0× MAX`), `<sakuga-sortable>` sắp xếp hàng đợi Batch, `<sakuga-hold-button>` nạp năng lượng Render Video v4 & Render tất cả Tab, `<sakuga-progress>`, `<sakuga-star-rating>` chấm sao QC (≥ 90 nổ 5 sao Z-slash + cross-nova), `<sakuga-segmented>`, `<sakuga-tabs>`, `<sakuga-dialog>`, `<sakuga-copy>`, `<sakuga-toast>`, `<sakuga-popover>`, `<sakuga-tooltip>`, `<sakuga-slider>`, `<sakuga-stepper>`, `<sakuga-input>`, `<sakuga-checkbox>`.
+- **4 Module UI tương tác mới trong Studio v4.1 (`static/v4/ui/sakuga-v2-enhancer.js`, `sakuga-motion-lab.js`, `v4-studio-shell.js`, `qc-panel.js`):**
+  - **Command Palette (`Ctrl+K` — `<sakuga-command>`):** Bảng lệnh Cut-In anime mở nhanh bằng `Ctrl+K` hoặc nút trên thanh tiêu đề gọi mọi tác vụ Studio v4.
+  - **Wind-Smear Swipe Deck (`<sakuga-swipe-deck>` với Kutsuna Bolt & 3D Yutapon Cubes):** Quẹt trái/phải duyệt nhanh 5 Style Preset phụ đề (áp dụng tức thì) và duyệt nhanh từng lỗi Pre-Publish QC.
+  - **AI Quick Command Bar (`<sakuga-composer>` Beam-Launch) & `Liquid Pull-to-Refresh` (`<sakuga-pull-refresh>`):** Nhập lệnh AI nhanh bắn tia kích hoạt `AI Agent Status` và kéo-nhả làm mới Hồ sơ Series / Model AI ONNX cục bộ.
+  - **Tab Sakuga Motion Lab (Tab Inspector thứ 4 trong Studio v4.1):** Phủ trọn phần còn lại của 31/31 control (`<sakuga-notification-stack>`, `<sakuga-otp>`, `<sakuga-radio>`, `<sakuga-accordion>`, `<sakuga-card>`, `<sakuga-button>` primary & secondary...) kèm bảng thử trực tiếp **38 chữ Katakana SFX** và chuyển 3 chủ đề màu (`Dark Studio` / `Classic Paper` / `Manga Ink`).
+- **Kiểm thử tự động Sakuga VFX v2 & Playwright Chromium E2E (`tests/v4/ui/sakuga-v2-audit.test.mjs`, `tests/v4/test_sakuga_vfx_playwright.py`):** Kiểm toán nguyên bản 31/31 tệp vendor, 38 Katakana SFX, 43-frame sprite, kiểm tra cú pháp JS, CSP 0 lỗi, console 0 lỗi, bảo toàn 115 legacy DOM IDs và kiểm toán `overflow` trên trình duyệt Chromium thật.
+
+### Changed
+
+- **Cập nhật Website giới thiệu `landing-page/` (`vietsubstudio.cv`) lên `v4.1.0`:** Cập nhật Hero, phiên bản `v4.1.0`, liên kết tải `releases/tag/v4.1.0` & `releases/latest`, bổ sung thẻ trưng bày đầy đủ hệ sinh thái Studio v4.0/v4.1 + Sakuga VFX v2 (31 controls, 4 module mới) và lịch sử phiên bản `v4.1.0`, `v4.0.1`, `v4.0.0`.
+- **Đồng bộ phiên bản & đặc tả OpenAPI 3.1 (`app.py`, `packaging/installer/VietSubStudio.iss`, `docs/openapi.json`, `README.md`, `HUONG_DAN_SU_DUNG.txt`):** Nâng đồng bộ toàn dự án lên `4.1.0`.
+
 ## [4.0.1] - 2026-12-13
 
 ### Fixed

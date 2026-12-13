@@ -70,7 +70,7 @@
             if (nodes.toggleBtn) {
                 nodes.toggleBtn.setAttribute('aria-pressed', String(isV4Open));
                 nodes.toggleBtn.classList.toggle('is-active', isV4Open);
-                nodes.toggleBtn.textContent = isV4Open ? '← Về Auto Edit v3' : '✨ Studio v4.0';
+                nodes.toggleBtn.textContent = isV4Open ? '← Về Auto Edit v3' : '✨ Studio v4.1';
             }
             if (isV4Open) {
                 const mounted = ensureMounted(nodes);

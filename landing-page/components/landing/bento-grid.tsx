@@ -91,6 +91,63 @@ export function BentoGrid() {
 
   return (
     <div className="bento" ref={ref}>
+      <Card className="bento-sakuga">
+        <div className="bento-topline">
+          <span className="bento-icon coral-icon">
+            <Sparkles size={20} aria-hidden="true" />
+          </span>
+          <span className="feature-badge coral-badge">
+            MỚI Ở v{VERSION} · SAKUGA VFX V2 ANIME-REACTIVE UI
+          </span>
+        </div>
+        <h3>
+          Trọn bộ 31 controls Sakuga VFX v2.
+          <br />
+          Phản hồi kiểu hoạt hình vẽ tay, bật/tắt tức thì.
+        </h3>
+        <p>
+          Tích hợp nguyên bản <strong>100% Sakuga VFX v2</strong> (19 control v2
+          mới + 12 classic, <strong>38 chữ Katakana SFX</strong> và công tắc{" "}
+          <strong>43-frame WebP vẽ tay</strong>) phủ khắp Studio v4.1 và các nút
+          tĩnh v3.3. Bổ sung 4 module tương tác:{" "}
+          <strong>Command Palette (Ctrl+K)</strong>,{" "}
+          <strong>Wind-Smear Swipe Deck</strong> duyệt nhanh Style Preset &amp;
+          lỗi QC, <strong>AI Quick Command Bar</strong> (Beam-Launch +
+          Pull-to-Refresh) và <strong>Sakuga Motion Lab</strong> — kèm công tắc
+          bật/tắt tức thì và tôn trọng <code>prefers-reduced-motion</code>.
+        </p>
+        <div className="sakuga-v2-grid" aria-hidden="true">
+          <div className="sakuga-v2-chip">
+            <strong>Command Palette · Ctrl+K</strong>
+            <span>Cut-In anime gọi nhanh mọi lệnh Studio</span>
+          </div>
+          <div className="sakuga-v2-chip">
+            <strong>Crater Dropzone &amp; Katana Select</strong>
+            <span>Thả MP4/JSON/CSV &amp; menu chọn chém gió</span>
+          </div>
+          <div className="sakuga-v2-chip">
+            <strong>43-Frame Toggle &amp; Overdrive Dial</strong>
+            <span>Công tắc vẽ tay 43 khung · Tua máy 2.0× MAX</span>
+          </div>
+          <div className="sakuga-v2-chip">
+            <strong>Wind-Smear Swipe Deck</strong>
+            <span>Quẹt duyệt Preset &amp; QC · Kutsuna Bolt + Yutapon 3D</span>
+          </div>
+          <div className="sakuga-v2-chip">
+            <strong>Beam-Launch Composer</strong>
+            <span>Nhập lệnh AI bắn tia · Pull-to-Refresh Series</span>
+          </div>
+          <div className="sakuga-v2-chip">
+            <strong>AI Agent Status · Live SSE</strong>
+            <span>idle → thinking → tool → streaming → done</span>
+          </div>
+        </div>
+        <span className="bento-footnote">
+          <span className="live-dot" /> Bảo toàn 100% hiệu ứng cũ v3.3 &amp; 115
+          legacy DOM IDs · 0 lỗi CSP · Công tắc tổng lưu cục bộ.
+        </span>
+      </Card>
+
       <Card className="bento-asr">
         <div className="bento-topline">
           <span className="bento-icon sun-icon">
@@ -245,8 +302,8 @@ export function BentoGrid() {
           </div>
         </div>
         <span className="bento-footnote">
-          <span className="live-dot" /> Bật 1-click ✨ Studio v4.0 ngay trên
-          thanh Project Tabs của Auto Edit.
+          <span className="live-dot" /> Bật 1-click ✨ Studio v4.1 ngay trên
+          thanh Project Tabs của Auto Edit (hoặc nhấn <code>Ctrl+K</code>).
         </span>
       </Card>
 
@@ -417,10 +474,11 @@ export function BentoGrid() {
         <ScanText size={17} aria-hidden="true" />
         <p>
           <strong>Đúng những gì có trong v{VERSION}.</strong> Mã nguồn mở MIT
-          cho Windows 10/11 (x64) với nhân chỉ 6 gói gọn nhẹ; bản Portable cập
-          nhật 1-click ký số Ed25519 (.sig) fail-closed, tắt nén UPX, tương
-          thích đầy đủ FFmpeg 7/8/9+, tăng tốc GPU ONNX tùy chọn và hỗ trợ xuất
-          MP4, SRT, WebVTT, SRT song ngữ cùng gói CapCut Draft thử nghiệm.
+          cho Windows 10/11 (x64) với nhân chỉ 6 gói gọn nhẹ; trọn bộ 31 controls
+          Sakuga VFX v2 (MIT) kèm công tắc bật/tắt tức thì; bản Portable cập nhật
+          1-click ký số Ed25519 (.sig) fail-closed, tắt nén UPX, tương thích đầy
+          đủ FFmpeg 7/8/9+, tăng tốc GPU ONNX tùy chọn và hỗ trợ xuất MP4, SRT,
+          WebVTT, SRT song ngữ cùng gói CapCut Draft thử nghiệm.
         </p>
         <Sparkles size={17} aria-hidden="true" />
       </div>

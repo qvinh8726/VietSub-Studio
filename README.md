@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="https://github.com/qvinh8726/VietSub-Studio/actions/workflows/tests.yml"><img alt="Trạng thái CI trên nhánh main" src="https://img.shields.io/github/actions/workflow/status/qvinh8726/VietSub-Studio/tests.yml?branch=main&amp;label=CI"></a>
-  <a href="https://github.com/qvinh8726/VietSub-Studio/releases/latest"><img alt="Phiên bản v4.0.1" src="https://img.shields.io/badge/version-v4.0.1-4c8bf5"></a>
+  <a href="https://github.com/qvinh8726/VietSub-Studio/releases/latest"><img alt="Phiên bản v4.1.0" src="https://img.shields.io/badge/version-v4.1.0-4c8bf5"></a>
   <a href="https://github.com/qvinh8726/VietSub-Studio/releases/latest"><img alt="Bản phát hành mới nhất trên GitHub" src="https://img.shields.io/github/v/release/qvinh8726/VietSub-Studio?display_name=tag&amp;label=latest%20release"></a>
   <img alt="Nền tảng Windows 10 và 11 x64" src="https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0078D4">
   <a href=".github/workflows/tests.yml"><img alt="Python 3.12+" src="https://img.shields.io/badge/Python-3.12%2B-3776ab"></a>
@@ -27,7 +27,7 @@
   <a href="docs/guides/troubleshooting-v3.md">Khắc phục sự cố</a>
 </p>
 
-> **VietSub Studio v4.0.0** nâng cấp toàn diện lên nền tảng sản xuất phim/video dài tập bán tự động & tự động hoàn toàn với **Studio v4.0** (mở 1-click ngay trên thanh Project Tabs của Auto Edit, giữ trọn trải nghiệm v3): **Multi-Zone OCR + Dynamic Adaptive Blur (`maskedmerge`, không chớp)**, **Ngắt dòng ngữ nghĩa tiếng Việt & CapCut ASS Keyword Highlight**, **Speaker Diarization & Multi-Voice Casting**, **AI Vocal Separation + Hybrid Gating**, **Multi-Lane TTS + Auto-Shorten + Mastering `-14 LUFS`**, **Mini Waveform Timeline 60fps**, **Series Profile & Continuity Memory (10 tập)**, **Batch Render Checkpoint**, **Pre-Publish QC Guard** và **MCP Autopilot Server (46 công cụ)**. Xem chi tiết tại [CHANGELOG.md](CHANGELOG.md) và [docs/V4_ARCHITECTURE.md](docs/V4_ARCHITECTURE.md).
+> **VietSub Studio v4.1.0** tích hợp trọn bộ **100% Sakuga VFX v2** (`finktheartist/sakuga-vfx`, MIT — đủ **31/31 controls**, **38 chữ Katakana SFX**, công tắc **43-frame WebP vẽ tay**) với chủ đề **Dark Studio** không cắt hiệu ứng, cùng 4 module tương tác mới (**Command Palette `Ctrl+K`**, **Wind-Smear Swipe Deck**, **AI Quick Command Bar + Pull-to-Refresh**, **Sakuga Motion Lab**), bảo toàn 100% hiệu ứng cũ v3.3 & 115 legacy DOM IDs và công tắc bật/tắt tức thì. Kế thừa trọn vẹn nền tảng **Studio v4.0/v4.0.1**: **Multi-Zone OCR + Dynamic Adaptive Blur (`maskedmerge`, không chớp)**, **Ngắt dòng ngữ nghĩa tiếng Việt & CapCut ASS Keyword Highlight**, **Speaker Diarization & Multi-Voice Casting**, **AI Vocal Separation + Hybrid Gating**, **Multi-Lane TTS + Auto-Shorten + Mastering `-14 LUFS`**, **Mini Waveform Timeline 60fps**, **Series Profile & Continuity Memory (10 tập)**, **Batch Render Checkpoint**, **Pre-Publish QC Guard**, **FFmpeg 7/8/9+** và **MCP Autopilot Server (46 công cụ)**. Xem chi tiết tại [CHANGELOG.md](CHANGELOG.md) và [docs/V4_ARCHITECTURE.md](docs/V4_ARCHITECTURE.md).
 
 VietSub Studio gom trọn chuỗi công cụ tải video, bóc phụ đề (OCR hoặc ASR), dịch thuật kèm Từ điển, biên tập FFmpeg/TTS và xếp hàng xuất bản vào một ứng dụng desktop cục bộ trên Windows. Video, phụ đề và thành phẩm được lưu tại máy; dịch thuật, TTS trực tuyến và xuất bản chỉ gửi dữ liệu khi bạn chủ động chọn dùng.
 
@@ -35,7 +35,7 @@ VietSub Studio gom trọn chuỗi công cụ tải video, bóc phụ đề (OCR 
 
 ## Mục lục
 
-- [Điểm mới nổi bật của v4.0.0](#whats-new-v4)
+- [Điểm mới nổi bật của v4.1.0 & v4.0](#whats-new-v4)
 - [Kiến trúc hệ thống & Ba workspace](#architecture)
 - [Tài liệu & Hướng dẫn chi tiết](#docs-index)
 - [So sánh phương thức cài đặt](#install-methods)
@@ -49,10 +49,11 @@ VietSub Studio gom trọn chuỗi công cụ tải video, bóc phụ đề (OCR 
 
 <a id="whats-new-v4"></a>
 <a id="whats-new-v3"></a>
-## Điểm mới nổi bật của v4.0.0
+## Điểm mới nổi bật của v4.1.0 & v4.0
 
 | Nhóm nâng cấp | Chi tiết chính |
 |---|---|
+| **Sakuga VFX v2 Anime-Reactive UI (v4.1)** | Tích hợp nguyên bản **31/31 controls Sakuga VFX v2** (19 mới ở v2 + 12 classic, **38 chữ Katakana SFX**, công tắc **43-frame WebP vẽ tay**) trong `static/v4/vendor/sakuga/` theo chủ đề **Dark Studio** không cắt hiệu ứng (`overflow` audit, 0 lỗi CSP `style-src 'self'`), kèm 4 module mới: **Command Palette (`Ctrl+K`)**, **Wind-Smear Swipe Deck** (duyệt Style Preset & Lỗi QC), **AI Quick Command Bar (`Beam-Launch` + `Pull-to-Refresh`)** và **Sakuga Motion Lab**. Có công tắc tổng bật/tắt tức thì (tôn trọng `prefers-reduced-motion`) và bảo toàn 100% hiệu ứng cũ v3.3 + 115 legacy DOM IDs. |
 | **Studio v4.0 · Visual Engine (v4.0)** | **Multi-Zone OCR & BBox Tracker** hỗ trợ nhiều vùng phụ đề/chú thích; **Dynamic Adaptive Blur (`maskedmerge` + `-filter_complex_script`)** với hysteresis `350ms`, fade `100ms`, feather `10px` và tự chọn GPU (`h264_nvenc` / `h264_qsv` / `h264_amf` / `libx264`); **Ngắt dòng ngữ nghĩa tiếng Việt**, tô sáng 1–2 từ khóa đắt giá/câu, **CapCut ASS Engine** (pop-in, safe zone 16:9 & 9:16, chống đè đa nhân vật) và 5 Style Preset dựng sẵn có Import/Export JSON. |
 | **Studio v4.0 · Multi-Voice Audio & `-14 LUFS` (v4.0)** | **Speaker Diarization & Auto Voice Casting** (ONNX WeSpeaker/CAM++ hoặc DSP fallback theo F0), **AI Vocal Separation & Hybrid Gating** (Chunked Overlap-Add ONNX UVR MDX-NET / Mel-Band RoFormer, giữ 100% âm thanh gốc ở khoảng lặng `> 500ms`), **Multi-Voice TTS** (`edge_tts`, `local_voice_clone` F5-TTS/CosyVoice, `http_api`) kèm **Auto-Shorten** và **Multi-Lane Sidechain Ducking + EBU R128 2-pass `-14.0 LUFS`**. |
 | **Studio v4.0 · Interactive UI & Series Continuity (v4.0)** | Nút chuyển **✨ Studio v4.0** ngay trên thanh Tab Auto Edit gồm **Mini Waveform Timeline 60fps Canvas** (kéo mép snap `50ms`, proxy preview `< 0.5s`, AI rút gọn 1-click), **Voice Cast Panel**, **Interactive Multi-Zone Overlay**, **Series Profile Manager** (`series_profile.json` + **Continuity Memory** tự nhớ nhân vật, bảng xưng hô `A → B` và 10 tập gần nhất), **Batch Render Queue** (template `{series}`, `{ep}`, `{title}`, `{date}`, `{preset}`) và **Pre-Publish QC Panel**. |
@@ -303,7 +304,7 @@ Mã nguồn VietSub Studio phát hành theo [MIT License](LICENSE). Đọc [CONT
 
 | Thành phần | Ghi nhận |
 |---|---|
-| Hiệu ứng giao diện **Sakuga VFX** | [finktheartist/sakuga-vfx](https://github.com/finktheartist/sakuga-vfx) (Justin Finkelman) · [Giấy phép MIT](static/sakuga-LICENSE.txt) |
+| Hiệu ứng giao diện **Sakuga VFX v2 (31 controls)** | [finktheartist/sakuga-vfx](https://github.com/finktheartist/sakuga-vfx) (Justin Finkelman) · [Giấy phép MIT](THIRD_PARTY_NOTICES.md) & [static/sakuga-LICENSE.txt](static/sakuga-LICENSE.txt) |
 | Tham chiếu giao thức CapCut TTS | [K07VN/capcut-tts-api](https://github.com/K07VN/capcut-tts-api/tree/7ab87fbd12cbafa60bea4a48903eddf42a939b07) · [Thông báo third-party](static/editor-THIRD-PARTY.txt) |
 | Tham chiếu Publish Hub | [dreammis/social-auto-upload](https://github.com/dreammis/social-auto-upload/tree/3847fff01f5434a8a32829833163cd6723cabc59) · [Thông báo third-party](static/uploader-THIRD-PARTY.txt) |
 | Font cục bộ | Be Vietnam Pro ([OFL](static/fonts/be-vietnam-pro-OFL.txt)), Noto Sans SC ([OFL](static/fonts/noto-sans-sc-OFL.txt)), JetBrains Mono ([OFL](static/fonts/jetbrains-mono-OFL.txt)) |

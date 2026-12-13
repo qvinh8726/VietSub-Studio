@@ -17,6 +17,7 @@ import {
   CHANGELOG_URL,
   CHECKSUM_URL,
   DOWNLOAD_OPTIONS,
+  LATEST_RELEASE_URL,
   RELEASES_URL,
   VERSION,
   WINGET_COMMAND,
@@ -211,6 +212,10 @@ export function DownloadHub() {
         <div className="download-verify-links">
           <a href={CHECKSUM_URL} target="_blank" rel="noreferrer">
             Kiểm tra SHA256 &amp; Ed25519{" "}
+            <ArrowUpRight size={12} aria-hidden="true" />
+          </a>
+          <a href={LATEST_RELEASE_URL} target="_blank" rel="noreferrer">
+            Bản phát hành mới nhất (Latest){" "}
             <ArrowUpRight size={12} aria-hidden="true" />
           </a>
           <a href={RELEASES_URL} target="_blank" rel="noreferrer">

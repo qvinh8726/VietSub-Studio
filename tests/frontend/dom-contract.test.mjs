@@ -86,10 +86,22 @@ test('workbench loads local deferred scripts in dependency order without inline 
     assert.deepEqual(scripts.map(node => node.attrs.src), [
         '/static/api-token.js', '/static/i18n.js', '/static/locales/vi.js', '/static/locales/en.js',
         '/static/sakuga-vfx.js', '/static/animated-icons.js', '/static/workbench.js', '/static/editor.js', '/static/uploader.js', '/static/app.js',
+        '/static/v4/ui/sakuga-v2-preload.js', '/static/v4/vendor/sakuga/core.js', '/static/v4/ui/sakuga-v2-csp-patch.js',
+        '/static/v4/vendor/sakuga/accordion.js', '/static/v4/vendor/sakuga/agent-status.js', '/static/v4/vendor/sakuga/button.js',
+        '/static/v4/vendor/sakuga/checkbox.js', '/static/v4/vendor/sakuga/command.js', '/static/v4/vendor/sakuga/composer.js',
+        '/static/v4/vendor/sakuga/copy.js', '/static/v4/vendor/sakuga/dial.js', '/static/v4/vendor/sakuga/dialog.js',
+        '/static/v4/vendor/sakuga/dropzone.js', '/static/v4/vendor/sakuga/hold-button.js', '/static/v4/vendor/sakuga/input.js',
+        '/static/v4/vendor/sakuga/notify-stack.js', '/static/v4/vendor/sakuga/otp.js', '/static/v4/vendor/sakuga/popover.js',
+        '/static/v4/vendor/sakuga/progress.js', '/static/v4/vendor/sakuga/pull-refresh.js', '/static/v4/vendor/sakuga/radio.js',
+        '/static/v4/vendor/sakuga/rating.js', '/static/v4/vendor/sakuga/segmented.js', '/static/v4/vendor/sakuga/select.js',
+        '/static/v4/vendor/sakuga/slider.js', '/static/v4/vendor/sakuga/sortable.js', '/static/v4/vendor/sakuga/star-rating.js',
+        '/static/v4/vendor/sakuga/stepper.js', '/static/v4/vendor/sakuga/swipe-deck.js', '/static/v4/vendor/sakuga/tabs.js',
+        '/static/v4/vendor/sakuga/toast.js', '/static/v4/vendor/sakuga/toggle.js', '/static/v4/vendor/sakuga/tooltip.js',
         '/static/v4/contracts.js', '/static/v4/ui/v4-utils.js', '/static/v4/ui/v4-api.js',
         '/static/v4/ui/waveform-timeline.js', '/static/v4/ui/voice-cast-panel.js', '/static/v4/ui/zone-overlay.js',
         '/static/v4/ui/series-profile-manager.js', '/static/v4/ui/batch-render-queue.js', '/static/v4/ui/qc-panel.js',
-        '/static/v4/ui/v4-studio-shell.js', '/static/v4/ui/v4-host-bridge.js',
+        '/static/v4/ui/sakuga-motion-lab.js', '/static/v4/ui/v4-studio-shell.js', '/static/v4/ui/v4-host-bridge.js',
+        '/static/v4/ui/sakuga-v2-enhancer.js',
     ]);
     for (const script of scripts) assert.ok(Object.hasOwn(script.attrs, 'defer'), script.attrs.src);
     for (const [, body] of html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)) assert.equal(body.trim(), '');
