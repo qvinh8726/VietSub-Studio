@@ -48,6 +48,18 @@ def static_asset(filename):
         "fonts/be-vietnam-pro-semibold.ttf", "fonts/be-vietnam-pro-bold.ttf",
         "fonts/noto-sans-sc.ttf", "fonts/jetbrains-mono.ttf",
         "fonts/be-vietnam-pro-OFL.txt", "fonts/noto-sans-sc-OFL.txt", "fonts/jetbrains-mono-OFL.txt",
+        "v4/contracts.js",
+        "v4/ui/v4-studio.css",
+        "v4/ui/v4-utils.js",
+        "v4/ui/v4-api.js",
+        "v4/ui/waveform-timeline.js",
+        "v4/ui/voice-cast-panel.js",
+        "v4/ui/zone-overlay.js",
+        "v4/ui/series-profile-manager.js",
+        "v4/ui/batch-render-queue.js",
+        "v4/ui/qc-panel.js",
+        "v4/ui/v4-studio-shell.js",
+        "v4/ui/v4-host-bridge.js",
     }:
         return jsonify({"error": "Static asset không tồn tại."}), 404
     return send_from_directory(os.path.join(host.RESOURCE_DIR, "static"), filename)

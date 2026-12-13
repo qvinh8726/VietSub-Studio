@@ -6,6 +6,34 @@ Mọi thay đổi đáng chú ý của **VietSub Studio** được ghi nhận t�
 
 ## [Unreleased]
 
+## [4.0.0] - 2026-12-13
+
+### Added
+
+- **Nền móng Kiến trúc v4.0 & Frozen Contracts (`vietsub/v4/contracts/`, `vietsub/v4/interfaces/`, `static/v4/contracts.{d.ts,js}`, `docs/V4_ARCHITECTURE.md`):**
+  - Chuẩn hóa nguồn dữ liệu đơn nhất `project.vss.json` (`ProjectV4`), hồ sơ chuỗi phim `series_profile.json` (`SeriesProfileV4`, tích hợp `continuity_memory` tối đa 10 tập gần nhất) và preset phụ đề chia sẻ `style_preset.json` (`StylePresetFileV4`) hoàn toàn bằng stdlib `dataclasses` (không thêm dependency bắt buộc vào `requirements.txt`).
+  - Bổ sung bộ chuyển đổi tương thích ngược read-only `migrate_v3_to_v4()` và `migrate_v3_project_dir()`, cùng bộ REST API `/api/v4/*` (35+ endpoints), luồng SSE `/api/v4/events` và tài liệu OpenAPI 3.1 cập nhật lên 126 đường dẫn.
+- **Động cơ Hình ảnh v4.0 (`vietsub/v4/visual/`):**
+  - **Multi-Zone OCR & BBox Tracker (`ocr_tracker.py`):** Hỗ trợ nhiều vùng OCR theo độ ưu tiên, trích xuất `ocr_bboxes` từng cue và phân giải 3 chế độ che (`dynamic_ocr`, `time_gated`, `static`).
+  - **Dynamic Adaptive Blur không chớp (`mask_engine.py`, `renderer.py`):** Sinh video mặt nạ alpha xám (hysteresis `350ms`, fade mềm `100ms`, feather `10px`), ghép bằng FFmpeg `maskedmerge` qua `-filter_complex_script` (vượt giới hạn dòng lệnh 32KB trên Windows) và tự chọn GPU (`h264_nvenc` → `h264_qsv` → `h264_amf` → `libx264`).
+  - **Ngắt dòng Ngữ nghĩa Tiếng Việt, Tô sáng Từ khóa & CapCut ASS Engine (`line_breaker.py`, `keyword_highlighter.py`, `ass_engine.py`, `style_presets.py`):** Bảo vệ cụm danh từ/xưng hô tiếng Việt, tự tô sáng 1–2 từ khóa đắt giá/câu, hiệu ứng pop-in CapCut, vùng an toàn 16:9 & 9:16, chống đè đa nhân vật và 5 preset dựng sẵn có Import/Export JSON + kiểm tra font Windows.
+- **Động cơ Âm thanh & Lồng tiếng Đa nhân vật v4.0 (`vietsub/v4/audio/`):**
+  - **Speaker Diarization & Auto Voice Casting (`diarization.py`, `model_manager.py`):** Tự phân tách giọng nói nhiều nhân vật (hỗ trợ ONNX WeSpeaker/CAM++ và fallback DSP thuần stdlib theo cao độ F0), kế thừa vai diễn từ `SeriesProfileV4` và tự ghép giọng phù hợp.
+  - **AI Vocal Separation & Hybrid Gating (`vocal_separation.py`):** Tách giọng/nhạc theo đoạn Overlap-Add (hỗ trợ ONNX UVR MDX-NET / Mel-Band RoFormer trên CUDA / DirectML / CPU + fallback FFmpeg/DSP), cache stem theo SHA-256 và giữ 100% âm thanh gốc ở khoảng lặng `> 500ms` với crossfade S-curve mượt.
+  - **Multi-Voice TTS + Auto-Shorten + Mastering `-14 LUFS` (`tts_engine.py`, `mixer.py`, `waveform.py`):** Pluggable adapters (`edge_tts`, `local_voice_clone` F5-TTS/CosyVoice, `http_api`), mượn khoảng lặng `300ms` + rút gọn câu quá tốc độ theo lô LLM, xếp làn đa nhân vật (multi-lane), sidechain ducking, chuẩn hóa âm lượng EBU R128 2-pass `-14.0 LUFS` / `-1.0 dBTP`, proxy audition `< 0.5s` và trích xuất Mini Waveform peaks 2 track.
+- **Không gian Giao diện Studio v4.0 (`static/v4/ui/`, `templates/index.html`, `app.py::DesktopApi`):**
+  - Nút chuyển nhanh **✨ Studio v4.0** ngay trên thanh Project Tabs của Auto Edit (lazy-mount, bảo toàn 100% trải nghiệm Auto Edit v3 và 115 legacy DOM IDs) kèm 6 phân hệ tương tác: **Mini Waveform Timeline 60fps Canvas**, **Voice Cast Panel**, **Interactive Multi-Zone Overlay**, **Series Profile Manager + Glossary + Continuity Memory**, **Batch Render Queue** (template `{series}`, `{ep}`, `{title}`, `{date}`, `{preset}`) và **Pre-Publish QC Panel** (bấm lỗi nhảy thẳng tới mốc video).
+  - Bổ sung hộp thoại native Windows trên `DesktopApi` (`choose_clone_ref_audio`, `choose_style_preset_file`, `save_style_preset_file`, `open_output_folder`).
+- **Pre-Publish QC Guard, Continuity Memory, Batch Checkpoint & MCP Autopilot v4 (`vietsub/v4/qc_mcp/`, `vietsub/v4/pipeline_hooks.py`):**
+  - **Pre-Publish QC Guard & Auto-Fixer (`qc_guard.py`, `qc_rules.py`, `auto_fixer.py`, `loudness.py`):** Chấm điểm 0–100 trên 6 nhóm luật (sót chữ Hán/dấu CJK, tốc độ TTS, chuẩn `-14 LUFS` / True Peak, CPS/tràn dòng, trùng glossary, lệch tiếng-hình) và tự sửa nhiều vòng.
+  - **Continuity Memory & v3 Pipeline Hooks (`continuity.py`, `pipeline_hooks.py`):** Tự động gắn ngữ cảnh nhân vật/xưng hô/tóm tắt 10 tập gần nhất vào prompt dịch khi dự án liên kết `series_profile_id`, lưu `ocr_bboxes` vào `project.vss.json` và tự cập nhật trí nhớ sau khi hoàn tất tập.
+  - **Batch Render Orchestrator & MCP Server v4 (`batch_orchestrator.py`, `tools_v4.py`, `docs/MCP_AUTOPILOT_WORKFLOW.md`):** Chạy hàng loạt 6 giai đoạn có checkpoint atomic khôi phục sau sự cố, đăng ký trọn bộ 24 tool `v4_*` (gồm 8 autopilot tool + 16 CRUD tool) và 4 tài nguyên `vietsub://v4/*` nâng tổng năng lực MCP Server cục bộ lên **46 công cụ / 9 tài nguyên**.
+
+### Changed
+
+- **Đồng bộ OpenAPI 3.1 (`vietsub/api/openapi.py`, `docs/openapi.json`):** Bổ sung nhóm tag `Studio v4` và cập nhật đặc tả lên **126 đường dẫn** ở phiên bản `4.0.0`.
+- **Nâng cấp kiểm soát chất lượng tĩnh (`pyproject.toml`):** Đăng ký toàn bộ **52 module `vietsub/v4/**/*.py`** vào cổng kiểm tra `pyright` chế độ `strict` (0 lỗi, 0 cảnh báo).
+
 ## [3.3.0] - 2026-12-08
 
 ### Added

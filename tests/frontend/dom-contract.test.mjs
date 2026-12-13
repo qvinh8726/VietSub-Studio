@@ -86,6 +86,10 @@ test('workbench loads local deferred scripts in dependency order without inline 
     assert.deepEqual(scripts.map(node => node.attrs.src), [
         '/static/api-token.js', '/static/i18n.js', '/static/locales/vi.js', '/static/locales/en.js',
         '/static/sakuga-vfx.js', '/static/animated-icons.js', '/static/workbench.js', '/static/editor.js', '/static/uploader.js', '/static/app.js',
+        '/static/v4/contracts.js', '/static/v4/ui/v4-utils.js', '/static/v4/ui/v4-api.js',
+        '/static/v4/ui/waveform-timeline.js', '/static/v4/ui/voice-cast-panel.js', '/static/v4/ui/zone-overlay.js',
+        '/static/v4/ui/series-profile-manager.js', '/static/v4/ui/batch-render-queue.js', '/static/v4/ui/qc-panel.js',
+        '/static/v4/ui/v4-studio-shell.js', '/static/v4/ui/v4-host-bridge.js',
     ]);
     for (const script of scripts) assert.ok(Object.hasOwn(script.attrs, 'defer'), script.attrs.src);
     for (const [, body] of html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)) assert.equal(body.trim(), '');

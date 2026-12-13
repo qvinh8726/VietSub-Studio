@@ -1,7 +1,17 @@
-﻿VIETSUB STUDIO v3.3.0 - 3-IN-1 CREATOR WORKBENCH
-================================================
+﻿VIETSUB STUDIO v4.0.0 - 3-IN-1 CREATOR WORKBENCH & STUDIO v4.0
+==============================================================
 
-0. BA WORKSPACE & NÂNG CẤP v3.3.0
+0. BA WORKSPACE & NÂNG CẤP v4.0.0
+- Nâng cấp Studio v4.0 (bấm nút '✨ Studio v4.0' ngay trên thanh Tab Auto Edit, giữ trọn trải nghiệm v3):
+  + Hình ảnh v4: Multi-Zone OCR + BBox Tracker, Dynamic Adaptive Blur (maskedmerge, hysteresis 350ms,
+    fade 100ms, feather 10px, tự chọn GPU NVENC/QSV/AMF/x264), ngắt dòng ngữ nghĩa tiếng Việt, tô sáng
+    từ khóa, CapCut ASS Engine (pop-in, safe zone 16:9 & 9:16) và 5 Style Preset có Import/Export JSON.
+  + Âm thanh & Lồng tiếng đa nhân vật v4: Speaker Diarization + Auto Voice Casting, AI Vocal Separation +
+    Hybrid Gating (giữ 100% âm thanh gốc ở khoảng lặng > 500ms), Multi-Voice TTS + Auto-Shorten + Multi-Lane
+    Sidechain Ducking + chuẩn hóa âm lượng EBU R128 2-pass -14.0 LUFS.
+  + Quản lý Series & Tự động hóa: Hồ sơ chuỗi phim series_profile.json + Continuity Memory (nhớ nhân vật,
+    xưng hô A -> B và 10 tập gần nhất), Mini Waveform Timeline 60fps, Batch Render Checkpoint, Pre-Publish
+    QC Guard (chấm điểm 0-100 & AI Auto-Fix) và MCP Autopilot Server (46 công cụ / 9 tài nguyên).
 - Nâng cấp v3.3.0 cho Auto Edit: thanh Tab nhiều Project kiểu trình duyệt (mở nhiều video song song, giữ
   nguyên trạng thái từng tab, tự cập nhật trạng thái tab chạy ngầm, mở thêm bằng + và Đóng tab đã xong),
   bố cục 3 cột tối ưu so sánh song song Video nguồn / Kết quả Auto Edit với Trình sửa SRT bên dưới, và hợp

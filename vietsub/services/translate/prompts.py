@@ -79,10 +79,18 @@ def build_translation_task_rules(source_lang="ch"):
     )
 
 
-def build_translation_prompt(srt_content, translation_instructions=None, source_lang="ch", glossary=None):
+def build_translation_prompt(
+    srt_content,
+    translation_instructions=None,
+    source_lang="ch",
+    glossary=None,
+    continuity_context=None,
+):
     instructions = validate_translation_instructions(translation_instructions)
     glossary_block = translation_glossary.format_prompt_block(glossary, source_text=srt_content)
-    prefix = f"{instructions}\n\n{glossary_block}" if glossary_block else instructions
+    context_block = continuity_context.strip() if isinstance(continuity_context, str) else ""
+    parts = [part for part in (instructions, glossary_block, context_block) if part]
+    prefix = "\n\n".join(parts)
     return (
         prefix
         + "\n\n"

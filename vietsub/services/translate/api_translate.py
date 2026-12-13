@@ -55,6 +55,7 @@ def translate_api_chunk(runtime_config, source_srt, chunk_index, chunk_count):
                 runtime_config.get("translation_instructions"),
                 source_lang=source_lang,
                 glossary=runtime_config.get("glossary"),
+                continuity_context=runtime_config.get("continuity_context"),
             ),
         },
     ]
@@ -117,6 +118,7 @@ def translation_cache_fingerprint(runtime_config):
     instructions = host.validate_translation_instructions(runtime_config.get("translation_instructions"))
     glossary = runtime_config.get("glossary")
     glossary_hash = str(runtime_config.get("glossary_hash") or translation_glossary.fingerprint(glossary))
+    continuity_context = runtime_config.get("continuity_context") or ""
     # Hash the exact prompt templates so any wording change starts fresh parts.
     prompt_template = (
         host.build_translation_system_prompt(source_lang)
@@ -125,6 +127,7 @@ def translation_cache_fingerprint(runtime_config):
             instructions,
             source_lang=source_lang,
             glossary=glossary if glossary_hash else None,
+            continuity_context=continuity_context or None,
         )
     )
     identity = {

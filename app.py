@@ -224,7 +224,7 @@ JS_RUNTIME_CACHE_SECONDS = 10 * 60
 ALLOWED_THUMBNAIL_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
 MAX_THUMBNAIL_BYTES = 20 * 1024 * 1024
 MAX_LOCAL_VIDEO_BYTES = 8 * 1024 * 1024 * 1024
-APP_VERSION = "3.3.0"
+APP_VERSION = "4.0.0"
 GITHUB_REPOSITORY = "qvinh8726/VietSub-Studio"
 LATEST_RELEASE_API = f"https://api.github.com/repos/{GITHUB_REPOSITORY}/releases/latest"
 RELEASES_API = app_updater.RELEASES_API
@@ -304,6 +304,7 @@ job_store_lock = Lock()
 # Feature APIs, registered at the end of this module; None until then.
 editor_api = None
 uploader_api = None
+v4_api = None
 mcp_bridge = None
 operation_admission_lock = Lock()
 shutdown_event = Event()
@@ -761,6 +762,9 @@ def request_app_shutdown():
     upload = uploader_api
     if upload:
         upload.shutdown()
+    v4_adapter = v4_api
+    if v4_adapter:
+        v4_adapter.shutdown()
     with active_process_lock:
         processes = list(active_processes.items())
     for name, proc in processes:
@@ -4712,6 +4716,59 @@ class DesktopApi:
         path = selected[0] if isinstance(selected, (list, tuple)) else selected
         return os.path.abspath(str(path))
 
+    def choose_clone_ref_audio(self):
+        """Native dialog to pick a reference voice clip (.wav/.mp3/.flac) for zero-shot voice cloning."""
+        selected = self._window.create_file_dialog(
+            self._webview.FileDialog.OPEN,
+            allow_multiple=False,
+            file_types=("Audio (*.wav;*.mp3;*.flac;*.m4a)", "Tất cả file (*.*)"),
+        )
+        if not selected:
+            return ""
+        path = selected[0] if isinstance(selected, (list, tuple)) else selected
+        return os.path.abspath(str(path))
+
+    def choose_style_preset_file(self):
+        """Native dialog to import a portable v4 style_preset.json file."""
+        selected = self._window.create_file_dialog(
+            self._webview.FileDialog.OPEN,
+            allow_multiple=False,
+            file_types=("VietSub Style Preset (*.json)", "Tất cả file (*.*)"),
+        )
+        if not selected:
+            return ""
+        path = selected[0] if isinstance(selected, (list, tuple)) else selected
+        return os.path.abspath(str(path))
+
+    def save_style_preset_file(self, suggested_name="style_preset.json", content=""):
+        """Native save dialog to export a portable v4 style_preset.json file."""
+        safe_name = os.path.basename(str(suggested_name or "style_preset.json")) or "style_preset.json"
+        selected = self._window.create_file_dialog(
+            self._webview.FileDialog.SAVE,
+            save_filename=safe_name,
+            file_types=("VietSub Style Preset (*.json)", "Tất cả file (*.*)"),
+        )
+        if not selected:
+            return ""
+        path = selected[0] if isinstance(selected, (list, tuple)) else selected
+        target = os.path.abspath(str(path))
+        if isinstance(content, str) and content:
+            fsio.write_text_atomic(target, content)
+        return target
+
+    def open_output_folder(self, path=""):
+        """Open an output folder or reveal a rendered MP4 in Windows Explorer safely."""
+        candidate = os.path.abspath(os.path.expandvars(os.path.expanduser(str(path or "").strip())))
+        if not candidate or not os.path.exists(candidate):
+            return False
+        if os.name == "nt":
+            if os.path.isfile(candidate):
+                subprocess.Popen([EXPLORER_EXE, f"/select,{candidate}"], creationflags=NO_WINDOW_FLAGS)
+            else:
+                subprocess.Popen([EXPLORER_EXE, candidate], creationflags=NO_WINDOW_FLAGS)
+            return True
+        return False
+
 
 def run_desktop_app():
     ensure_initial_desktop_shortcut()
@@ -4855,18 +4912,26 @@ CONTEXT_MEMBERS = (
 )
 APP_CONTEXT = LateBoundContext(globals(), dict(CONTEXT_MEMBERS))
 
-# Editor is a separate queue/blueprint; the import is stdlib/FFmpeg-only.
+# Editor, Uploader, and Studio v4 are separate queues/blueprints; imports are stdlib/FFmpeg-only.
 from vietsub.editor.api import register as register_editor_api
-editor_api = register_editor_api(APP_CONTEXT)
 from vietsub.uploader.api import register as register_uploader_api
+from vietsub.v4.api import register as register_v4_api
+
+editor_api = register_editor_api(APP_CONTEXT)
 uploader_api = register_uploader_api(APP_CONTEXT)
+v4_api = register_v4_api(APP_CONTEXT)
 
 
 def _create_live_mcp_server():
     from vietsub.mcp.backend import DirectBackend
     from vietsub.mcp.tools import create_server
 
-    return create_server(DirectBackend(app_module=sys.modules[__name__]), version=APP_VERSION)
+    live_v4 = v4_api.runtime().mcp_runtime if v4_api is not None else None
+    return create_server(
+        DirectBackend(app_module=sys.modules[__name__]),
+        version=APP_VERSION,
+        v4_runtime=live_v4,
+    )
 
 
 mcp_bridge = mcp_bridge_service.LocalMcpBridge(_create_live_mcp_server, log=log_to_app)

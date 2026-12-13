@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>VietSub Studio v4.0 — Interactive UI Sandbox</title>
+    <link rel="stylesheet" href="../../fonts.css">
+    <link rel="stylesheet" href="./v4-studio.css">
+    <script defer src="../contracts.js"></script>
+    <script defer src="./v4-utils.js"></script>
+    <script defer src="./v4-api.js"></script>
+    <script defer src="./waveform-timeline.js"></script>
+    <script defer src="./voice-cast-panel.js"></script>
+    <script defer src="./zone-overlay.js"></script>
+    <script defer src="./series-profile-manager.js"></script>
+    <script defer src="./batch-render-queue.js"></script>
+    <script defer src="./qc-panel.js"></script>
+    <script defer src="./v4-studio-shell.js"></script>
+    <script defer src="./demo-bootstrap.js"></script>
+</head>
+<body class="v4-demo-page">
+    <div class="v4-demo-bar" role="region" aria-label="Cấu hình kết nối Mock Server v4">
+        <div class="v4-demo-bar-group">
+            <strong>VietSub-Studio v4.0 · UI Sandbox</strong>
+            <label for="v4-demo-api-url">Mock Server:</label>
+            <input id="v4-demo-api-url" class="v4-input v4-input-compact v4-mono" type="text" value="http://127.0.0.1:5040" aria-label="URL Mock Server v4">
+            <label for="v4-demo-token">Token:</label>
+            <input id="v4-demo-token" class="v4-input v4-input-compact v4-mono" type="password" placeholder="Tùy chọn (X-VietSub-Token)" aria-label="API Token tùy chọn">
+        </div>
+        <div class="v4-demo-bar-group">
+            <select id="v4-demo-mode" class="v4-select v4-input-compact" aria-label="Chế độ chạy">
+                <option value="auto" selected>Tự động (Mock Server → Offline Fallback)</option>
+                <option value="offline">Sandbox Ngoại tuyến (Dữ liệu mẫu phong phú)</option>
+            </select>
+            <button id="v4-demo-connect-btn" class="v4-btn-secondary v4-btn-xs" type="button">Kết nối / Tải lại</button>
+        </div>
+    </div>
+    <main id="v4-demo-mount" class="v4-demo-mount"></main>
+</body>
+</html>

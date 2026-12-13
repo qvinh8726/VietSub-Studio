@@ -36,7 +36,7 @@ class OpenApiTests(unittest.TestCase):
             with self.subTest(path=path, method=method):
                 declared = [parameter["name"] for parameter in operation.get("parameters", [])]
                 self.assertEqual(declared, re.findall(r"\{([^}]+)\}", path))
-                self.assertIn(operation["tags"][0], ("VietSub", "Auto Edit", "Publish Hub"))
+                self.assertIn(operation["tags"][0], ("VietSub", "Auto Edit", "Publish Hub", "Studio v4"))
                 self.assertTrue(operation["summary"])
         export = self.document["paths"]["/api/editor/projects/{job_id}/srt/export"]["post"]
         self.assertEqual((export["tags"], export["parameters"][0]["schema"]), (["Auto Edit"], {"type": "string"}))

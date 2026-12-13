@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="https://github.com/qvinh8726/VietSub-Studio/actions/workflows/tests.yml"><img alt="Trạng thái CI trên nhánh main" src="https://img.shields.io/github/actions/workflow/status/qvinh8726/VietSub-Studio/tests.yml?branch=main&amp;label=CI"></a>
-  <a href="https://github.com/qvinh8726/VietSub-Studio/releases/latest"><img alt="Phiên bản v3.3.0" src="https://img.shields.io/badge/version-v3.3.0-4c8bf5"></a>
+  <a href="https://github.com/qvinh8726/VietSub-Studio/releases/latest"><img alt="Phiên bản v4.0.0" src="https://img.shields.io/badge/version-v4.0.0-4c8bf5"></a>
   <a href="https://github.com/qvinh8726/VietSub-Studio/releases/latest"><img alt="Bản phát hành mới nhất trên GitHub" src="https://img.shields.io/github/v/release/qvinh8726/VietSub-Studio?display_name=tag&amp;label=latest%20release"></a>
   <img alt="Nền tảng Windows 10 và 11 x64" src="https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0078D4">
   <a href=".github/workflows/tests.yml"><img alt="Python 3.12+" src="https://img.shields.io/badge/Python-3.12%2B-3776ab"></a>
@@ -27,7 +27,7 @@
   <a href="docs/guides/troubleshooting-v3.md">Khắc phục sự cố</a>
 </p>
 
-> **VietSub Studio v3.3.0** hoàn thiện quy trình sản xuất hàng loạt trong **Auto Edit** với **thanh Tab nhiều Project kiểu trình duyệt** (chuyển tab giữ nguyên trạng thái, polling nền tab đang chạy, mở nhanh bằng `+`, **Đóng tab đã xong**), **bố cục 3 cột tối ưu so sánh song song Video nguồn / Kết quả Auto Edit**, và **hợp nhất điều khiển Cao độ & Tốc độ TTS về một nguồn duy nhất (Single Source of Truth)** — kế thừa trọn vẹn bộ nâng cấp chất lượng xuất bản **v3.2** (**TTS giữ formant tự nhiên**, chống cắt cụt đuôi audio, lọc thán từ, **chuẩn hóa & AI rà soát SRT**, chống đè sub 1 frame, blur làm mềm biên, phụ đề kiểu CapCut với font **Anton**, **Local MCP Bridge**), giao diện desktop **v3.1 Sakuga VFX (100% offline)**, **SQLite WAL + SSE**, **ASR (`faster-whisper`)**, **TTS chính thức (ElevenLabs & Azure AI Speech)** và **FFmpeg 8 & 9**. Xem chi tiết lịch sử thay đổi tại [CHANGELOG.md](CHANGELOG.md).
+> **VietSub Studio v4.0.0** nâng cấp toàn diện lên nền tảng sản xuất phim/video dài tập bán tự động & tự động hoàn toàn với **Studio v4.0** (mở 1-click ngay trên thanh Project Tabs của Auto Edit, giữ trọn trải nghiệm v3): **Multi-Zone OCR + Dynamic Adaptive Blur (`maskedmerge`, không chớp)**, **Ngắt dòng ngữ nghĩa tiếng Việt & CapCut ASS Keyword Highlight**, **Speaker Diarization & Multi-Voice Casting**, **AI Vocal Separation + Hybrid Gating**, **Multi-Lane TTS + Auto-Shorten + Mastering `-14 LUFS`**, **Mini Waveform Timeline 60fps**, **Series Profile & Continuity Memory (10 tập)**, **Batch Render Checkpoint**, **Pre-Publish QC Guard** và **MCP Autopilot Server (46 công cụ)**. Xem chi tiết tại [CHANGELOG.md](CHANGELOG.md) và [docs/V4_ARCHITECTURE.md](docs/V4_ARCHITECTURE.md).
 
 VietSub Studio gom trọn chuỗi công cụ tải video, bóc phụ đề (OCR hoặc ASR), dịch thuật kèm Từ điển, biên tập FFmpeg/TTS và xếp hàng xuất bản vào một ứng dụng desktop cục bộ trên Windows. Video, phụ đề và thành phẩm được lưu tại máy; dịch thuật, TTS trực tuyến và xuất bản chỉ gửi dữ liệu khi bạn chủ động chọn dùng.
 
@@ -35,7 +35,7 @@ VietSub Studio gom trọn chuỗi công cụ tải video, bóc phụ đề (OCR 
 
 ## Mục lục
 
-- [Điểm mới nổi bật của v3.3.0](#whats-new-v3)
+- [Điểm mới nổi bật của v4.0.0](#whats-new-v4)
 - [Kiến trúc hệ thống & Ba workspace](#architecture)
 - [Tài liệu & Hướng dẫn chi tiết](#docs-index)
 - [So sánh phương thức cài đặt](#install-methods)
@@ -47,11 +47,16 @@ VietSub Studio gom trọn chuỗi công cụ tải video, bóc phụ đề (OCR 
 
 ---
 
+<a id="whats-new-v4"></a>
 <a id="whats-new-v3"></a>
-## Điểm mới nổi bật của v3.3.0
+## Điểm mới nổi bật của v4.0.0
 
 | Nhóm nâng cấp | Chi tiết chính |
 |---|---|
+| **Studio v4.0 · Visual Engine (v4.0)** | **Multi-Zone OCR & BBox Tracker** hỗ trợ nhiều vùng phụ đề/chú thích; **Dynamic Adaptive Blur (`maskedmerge` + `-filter_complex_script`)** với hysteresis `350ms`, fade `100ms`, feather `10px` và tự chọn GPU (`h264_nvenc` / `h264_qsv` / `h264_amf` / `libx264`); **Ngắt dòng ngữ nghĩa tiếng Việt**, tô sáng 1–2 từ khóa đắt giá/câu, **CapCut ASS Engine** (pop-in, safe zone 16:9 & 9:16, chống đè đa nhân vật) và 5 Style Preset dựng sẵn có Import/Export JSON. |
+| **Studio v4.0 · Multi-Voice Audio & `-14 LUFS` (v4.0)** | **Speaker Diarization & Auto Voice Casting** (ONNX WeSpeaker/CAM++ hoặc DSP fallback theo F0), **AI Vocal Separation & Hybrid Gating** (Chunked Overlap-Add ONNX UVR MDX-NET / Mel-Band RoFormer, giữ 100% âm thanh gốc ở khoảng lặng `> 500ms`), **Multi-Voice TTS** (`edge_tts`, `local_voice_clone` F5-TTS/CosyVoice, `http_api`) kèm **Auto-Shorten** và **Multi-Lane Sidechain Ducking + EBU R128 2-pass `-14.0 LUFS`**. |
+| **Studio v4.0 · Interactive UI & Series Continuity (v4.0)** | Nút chuyển **✨ Studio v4.0** ngay trên thanh Tab Auto Edit gồm **Mini Waveform Timeline 60fps Canvas** (kéo mép snap `50ms`, proxy preview `< 0.5s`, AI rút gọn 1-click), **Voice Cast Panel**, **Interactive Multi-Zone Overlay**, **Series Profile Manager** (`series_profile.json` + **Continuity Memory** tự nhớ nhân vật, bảng xưng hô `A → B` và 10 tập gần nhất), **Batch Render Queue** (template `{series}`, `{ep}`, `{title}`, `{date}`, `{preset}`) và **Pre-Publish QC Panel**. |
+| **Pre-Publish QC Guard & MCP Autopilot (v4.0)** | **QC Guard** chấm điểm 0–100 trên 6 nhóm luật (sót chữ Hán/CJK, tốc độ TTS, loudness `-14 LUFS` & True Peak, CPS/tràn dòng, từ điển, đồng bộ âm-hình) + **AI Auto-Fix** nhiều vòng; **Batch Render Orchestrator** lưu checkpoint atomic 6 giai đoạn khôi phục sau crash; mở rộng MCP Server cục bộ lên **46 công cụ** (22 v3 + 24 `v4_*`) và **9 tài nguyên** (`vietsub://*` + `vietsub://v4/*`). |
 | **Multi-Project Tabs & Hợp nhất TTS Pitch (v3.3)** | Bổ sung **thanh Tab nhiều Project kiểu trình duyệt** ngay đầu Auto Edit (hiển thị tên project, chấm trạng thái trực tiếp `Đang chạy`/`Hoàn tất`/`Lỗi`/`Sẵn sàng`, dấu chưa lưu, nút `×`, nút `+` mở project mới và nút **Đóng tab đã xong**), tự động poll nền cho tab không active đang chạy và bảo toàn trạng thái riêng từng tab khi chuyển đổi; **bố cục 3 cột tối ưu** đặt **Video nguồn** và **Kết quả Auto Edit** song song trên cùng hàng với **Trình sửa SRT** ngay dưới; **hợp nhất Cao độ & Tốc độ TTS** về một cụm điều khiển đồng bộ hai chiều duy nhất (không còn lệch hoặc cộng dồn pitch). |
 | **Chất lượng xuất bản & Phụ đề kiểu CapCut (v3.2)** | Bổ sung font **Anton** đầy đủ dấu tiếng Việt làm mặc định (`capcut`), chip chuyển chữ `Gốc`/`TT`/`tt`/`Tt`, tùy chỉnh **Màu chữ**, **Màu viền**, độ dày **Viền chữ**, **Kiểu viền / nền** (`Viền chữ nổi` / `Hộp nền mờ`), nút **Kiểu mặc định** & **Áp dụng cho tất cả phụ đề chính**; triệt tiêu lỗi đè sub 1 frame sau làm tròn centisecond; làm mềm biên dải `boxblur` bằng smoothstep alpha 1-frame. |
 | **TTS giữ formant, chống cắt đuôi & AI rà SRT (v3.2)** | Pitch mặc định trung tính `0` và ưu tiên FFmpeg `rubberband` (`formant=preserved`) tránh méo giọng/Chipmunk; ưu tiên đọc hết câu thoại qua mượn khoảng lặng + tăng tốc `atempo` (`1.85×`) + giãn nhịp giới hạn, không cắt cụt câu cuối; tự lọc thán từ/tiếng cười thuần túy để giữ âm thanh gốc; thêm **Chuẩn hóa & rà SRT**, **AI rà xưng hô & thoại** (UI + API + CLI `tools/review_srt.py`, mặc định dry-run) và **Local MCP Bridge** cho Auto Edit/Crop/SRT. |
@@ -101,6 +106,7 @@ flowchart LR
 | `vietsub/plugins/` | **Plugin SDK (API v1):** cầu nối nạp/gỡ plugin bên thứ ba vào `ProviderRegistry` (`host.py`, mô hình *trust-on-install*, xem [PLUGIN_SDK.md](docs/PLUGIN_SDK.md)) |
 | `vietsub/mcp/` | **MCP Server cục bộ:** giao diện `stdio` và loopback HTTP (`__main__.py`, `tools.py`, `backend.py`, xem [MCP_SERVER.md](docs/MCP_SERVER.md)) để AI agent truy vấn hàng đợi và điều phối workflow |
 | `vietsub/desktop/` | Tích hợp Windows & phát hành: `platform_win.py` (DPAPI), `secrets.py` (`SecretStore`), `updater.py` (xác thực Ed25519 fail-closed, kênh Stable & Beta) |
+| `vietsub/v4/` | **Nền tảng Studio v4.0:** `contracts/` (`project.vss.json`, `series_profile.json`, `style_preset.json`, `migration.py`), `interfaces/`, `visual/` (OCR tracker, dynamic `maskedmerge` blur, Vietnamese line-breaker, CapCut ASS), `audio/` (diarization, vocal separation, hybrid gating, multi-voice TTS, `-14 LUFS` mixer, waveform), `qc_mcp/` (storage, QC guard, auto-fixer, continuity memory, batch checkpoints, 24 MCP `v4_*` tools), `runtime.py`, `api.py` (`/api/v4/*` & SSE), `pipeline_hooks.py` |
 | `vietsub/editor/`, `vietsub/sources/`, `vietsub/uploader/` | Engine render/TTS/runtime Auto Edit, bộ tải video đa nền tảng & vòng đời trình duyệt, quản lý profile/adapter/queue Publish Hub |
 | `templates/`, `static/` | Giao diện desktop Neutral Studio Dark (vanilla JS/CSS, font cục bộ, i18n `static/locales/vi.js` & `en.js`, `api-token.js`) |
 | `app.py`, `automate.py` | Điểm khởi chạy desktop (`pywebview`) / `--browser` / `--server` và CLI một video |
@@ -122,7 +128,8 @@ flowchart LR
 - **[Hướng dẫn Publish Hub đa nền tảng](docs/PUBLISH_HUB_GUIDE.md)** — Ma trận hỗ trợ Public/Private/Draft cho 6 nền tảng, Assisted Upload và lịch đăng cục bộ.
 - **[Plugin SDK (API v1)](docs/PLUGIN_SDK.md)** — Viết phần mở rộng provider (`translation`, `ocr`, `asr`, `tts`, `source`, `publish`), cấu trúc `vietsub-plugin.json`, cổng quyền và ranh giới tin cậy *trust-on-install*.
 - **[MCP Server cục bộ](docs/MCP_SERVER.md)** — Kết nối AI agent qua `stdio` hoặc loopback Streamable HTTP với token riêng để kiểm tra trạng thái, hàng đợi và điều phối workflow.
-- **[Đặc tả OpenAPI cục bộ](docs/openapi.json)** — Danh sách toàn bộ endpoint cục bộ (88 đường dẫn, 100 thao tác), đồng bộ tự động qua CI.
+- **[Kiến trúc Studio v4.0 & Frozen Contracts](docs/V4_ARCHITECTURE.md)** · **[Luồng MCP Autopilot v4](docs/MCP_AUTOPILOT_WORKFLOW.md)** — Đặc tả schema `project.vss.json` / `series_profile.json` / `style_preset.json`, toàn bộ endpoint `/api/v4/*` và kịch bản sản xuất tự động nhiều tập qua AI agent.
+- **[Đặc tả OpenAPI cục bộ](docs/openapi.json)** — Danh sách toàn bộ endpoint cục bộ (126 đường dẫn, gồm `VietSub`, `Auto Edit`, `Publish Hub` và `Studio v4`), đồng bộ tự động qua CI.
 - **[Lịch sử thay đổi (Changelog)](CHANGELOG.md)** · **[Chính sách bảo mật](SECURITY.md)** · **[Hướng dẫn đóng góp](CONTRIBUTING.md)** · **[Quy trình phát hành](RELEASING.md)** · **[Cấu hình mẫu](app_config.example.json)**.
 
 ---
@@ -155,7 +162,23 @@ flowchart LR
 | **VideOCR CLI** | Khi dùng OCR phụ đề cứng | Tự dò ở các nơi cài thông dụng hoặc chọn thủ công tại **Thiết lập → Chung → Thư mục VideOCR** |
 | **Google Chrome / Microsoft Edge / Chromium** | Khi dùng Notebook, nguồn cần browser hoặc Publish Hub | Chạy trong profile riêng biệt của ứng dụng trên cổng DevTools ngẫu nhiên |
 | **Deno 2.3+ hoặc Node.js 22+** | Khi tải YouTube / chạy test frontend | Xử lý JavaScript challenge cho YouTube (`yt-dlp`); CI chạy test frontend trên Node.js 24 |
-| **GPU NVIDIA hỗ trợ CUDA** | Tùy chọn | Tăng tốc nhận dạng giọng nói **ASR (`faster-whisper`)** và mã hóa video **NVENC (`h264_nvenc`)**; luôn có chế độ dự phòng CPU (`libx264` / `int8`) |
+| **GPU NVIDIA (CUDA) hoặc AMD/Intel (DirectML)** | Tùy chọn | Tăng tốc tách giọng AI (`UVR MDX-NET` / `Mel-Band RoFormer`), diarization ONNX, ASR (`faster-whisper`) và mã hóa video (`h264_nvenc` / `h264_qsv` / `h264_amf`); luôn có chế độ dự phòng CPU thuần |
+
+### Gói tùy chọn tăng tốc AI Studio v4.0 trên Windows (giữ sạch `requirements.txt`)
+
+Nhân ứng dụng chỉ cần đúng 6 gói gọn nhẹ trong `requirements.txt` và luôn hoạt động ổn định bằng FFmpeg + DSP thuần Python. Nếu muốn tăng tốc GPU cho tách vocal ONNX, nhận diện người nói neural hoặc nhân bản giọng nói cục bộ, cài thêm các gói tùy chọn vào môi trường Python của bạn:
+
+```powershell
+# 1. ONNX Runtime tăng tốc GPU (chọn 1 trong 3):
+python -m pip install onnxruntime-gpu numpy         # GPU NVIDIA (CUDA)
+python -m pip install onnxruntime-directml numpy    # GPU AMD / Intel / NVIDIA (DirectML trên Windows)
+python -m pip install onnxruntime numpy             # Chỉ dùng CPU
+
+# 2. Tùy chọn TTS & tách giọng mở rộng:
+python -m pip install edge-tts                      # Giọng đọc neural Edge TTS (vi-VN)
+# python -m pip install demucs                      # Tuỳ chọn tách nhạc nền Demucs
+# python -m pip install f5-tts                      # Tuỳ chọn Zero-Shot Voice Cloning cục bộ
+```
 
 ---
 
