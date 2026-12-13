@@ -43,6 +43,7 @@ from vietsub.v4.audio._dsp import (
 from vietsub.v4.audio.model_manager import AudioModelManager
 from vietsub.v4.contracts.common import refuse_links
 from vietsub.v4.contracts.project import AudioConfig, CueV4
+from vietsub.v4.ffmpeg_compat import filter_complex_file_flag
 from vietsub.v4.interfaces.audio import IVocalIsolator, VocalIsolationResult
 from vietsub.v4.interfaces.visual import ProgressFn
 
@@ -454,7 +455,7 @@ class VocalSeparator(IVocalIsolator):
                 "-y",
                 "-i",
                 str(source_wav),
-                "-filter_complex_script",
+                filter_complex_file_flag(ffmpeg),
                 str(script_path),
                 "-map",
                 "[voc]",

@@ -38,10 +38,10 @@ def validate_safe_path(
     if not allow_parent_refs and ".." in parts:
         raise ContractValidationError("path traversal ('..') is not allowed", field)
     refuse_links(text)
-    resolved = Path(os.path.abspath(text))
+    resolved = Path(text).resolve(strict=False)
     if base_dir is not None:
         refuse_links(base_dir)
-        base_abs = Path(os.path.abspath(base_dir))
+        base_abs = Path(base_dir).resolve(strict=False)
         try:
             resolved.relative_to(base_abs)
         except ValueError:

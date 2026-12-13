@@ -4,4 +4,5 @@ bandit==1.9.4
 pip-audit==2.10.1
 pyright==1.1.414
 radon==6.0.1
+-r requirements.txt
 -r requirements-test.txt

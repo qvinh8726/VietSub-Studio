@@ -177,6 +177,8 @@ def _build_synthetic_16s_video(work_dir: Path) -> Path:
         "yuv420p",
         "-c:a",
         "aac",
+        "-aac_coder",
+        "fast",
         "-b:a",
         "192k",
         "-shortest",

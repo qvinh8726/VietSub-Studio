@@ -75,6 +75,7 @@ include = [
     "vietsub/services/tts/settings.py",
     "vietsub/v4/__init__.py",
     "vietsub/v4/api.py",
+    "vietsub/v4/ffmpeg_compat.py",
     "vietsub/v4/pipeline_hooks.py",
     "vietsub/v4/runtime.py",
     "vietsub/v4/contracts/__init__.py",

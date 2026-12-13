@@ -1,6 +1,7 @@
 """Unit tests for OCR BBox Tracker, Multi-Zone Mask Resolver, MultiZoneOcrEngine, and path guards."""
 from __future__ import annotations
 
+import ctypes
 import os
 import tempfile
 import unittest
@@ -49,6 +50,20 @@ class PathGuardTests(unittest.TestCase):
                 validate_input_file(inside)
             with self.assertRaises(ContractValidationError):
                 validate_output_path(base)
+
+    def test_validate_safe_path_canonicalizes_windows_short_paths(self) -> None:
+        if os.name != "nt":
+            self.skipTest("Windows 8.3 short paths only apply on Windows.")
+        with tempfile.TemporaryDirectory(prefix="vietsub-long-sandbox-") as tmp:
+            base = Path(tmp) / "sandbox"
+            base.mkdir()
+            buf = ctypes.create_unicode_buffer(1024)
+            short_len = ctypes.windll.kernel32.GetShortPathNameW(str(base), buf, 1024)
+            short_base = Path(buf.value) if short_len else base
+            inside_short = short_base / "ok.json"
+            inside_long = base.resolve() / "ok.json"
+            self.assertEqual(validate_safe_path(inside_short, base_dir=base), inside_long)
+            self.assertEqual(validate_safe_path(inside_long, base_dir=short_base), inside_long)
 
     def test_escape_ffmpeg_filter_path_handles_vietnamese_and_spaces(self) -> None:
         raw = r"C:\Video Tiếng Việt\Thử Nghiệm [1]\phụ đề's.ass"

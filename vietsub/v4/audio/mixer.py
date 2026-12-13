@@ -40,6 +40,7 @@ from vietsub.v4.audio._dsp import (
 from vietsub.v4.audio.vocal_separation import HybridBedBuilder
 from vietsub.v4.contracts.common import refuse_links
 from vietsub.v4.contracts.project import AudioConfig, CueV4, VoiceCastEntry
+from vietsub.v4.ffmpeg_compat import filter_complex_file_flag
 from vietsub.v4.interfaces.audio import AudioMixResult, IHybridAudioMixer
 from vietsub.v4.interfaces.visual import ProgressFn
 
@@ -689,7 +690,7 @@ class HybridAudioMixer(IHybridAudioMixer):
         for lane_wav in lane_paths:
             cmd.extend(["-i", str(lane_wav)])
         cmd.extend([
-            "-filter_complex_script",
+            filter_complex_file_flag(ffmpeg),
             str(script_file),
             "-map",
             "[premaster]",

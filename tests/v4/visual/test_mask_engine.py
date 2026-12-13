@@ -8,6 +8,7 @@ import time
 import unittest
 from pathlib import Path
 from threading import Event
+from unittest import mock
 
 from vietsub.v4.contracts.project import (
     AudioConfig,
@@ -17,6 +18,12 @@ from vietsub.v4.contracts.project import (
     ProjectV4,
     SubtitleStylePreset,
     VideoMeta,
+)
+from vietsub.v4.ffmpeg_compat import (
+    FILTER_COMPLEX_LEGACY_FLAG,
+    FILTER_COMPLEX_MODERN_FLAG,
+    clear_ffmpeg_compat_cache,
+    filter_complex_file_flag,
 )
 from vietsub.v4.interfaces.visual import IDynamicMaskBuilder, ISubtitleRendererV4
 from vietsub.v4.visual.mask_engine import (
@@ -278,9 +285,41 @@ class DynamicMaskAndHysteresisTests(unittest.TestCase):
                 encoder_choice=det_cpu.select_best("ffmpeg"),
                 extra_audio_path="mix.wav",
             )
-            self.assertIn("-filter_complex_script", cmd)
-            self.assertIn(str(script), cmd)
+            expected_flag = filter_complex_file_flag("ffmpeg")
+            self.assertIn(expected_flag, {FILTER_COMPLEX_MODERN_FLAG, FILTER_COMPLEX_LEGACY_FLAG})
+            self.assertIn(expected_flag, cmd)
+            self.assertEqual(cmd[cmd.index(expected_flag) + 1], str(script))
             self.assertIn("aac", cmd)
+            self.assertIn("-aac_coder", cmd)
+            self.assertEqual(cmd[cmd.index("-aac_coder") + 1], "fast")
+
+    def test_ffmpeg_compat_filter_complex_flag_modern_legacy_and_unresolvable(self) -> None:
+        clear_ffmpeg_compat_cache()
+        self.assertEqual(filter_complex_file_flag(None), FILTER_COMPLEX_MODERN_FLAG)
+        self.assertEqual(
+            filter_complex_file_flag("definitely_missing_ffmpeg_binary_xyz"),
+            FILTER_COMPLEX_MODERN_FLAG,
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_bin = Path(tmp) / "ffmpeg.exe"
+            fake_bin.write_bytes(b"stub")
+
+            # Modern FFmpeg 7/8/9+ supports -/filter_complex directly.
+            clear_ffmpeg_compat_cache()
+            with mock.patch("vietsub.v4.ffmpeg_compat._probe_flag", side_effect=[True]) as probe_modern:
+                self.assertEqual(filter_complex_file_flag(str(fake_bin)), FILTER_COMPLEX_MODERN_FLAG)
+                # Second call must hit cache without re-probing.
+                self.assertEqual(filter_complex_file_flag(str(fake_bin)), FILTER_COMPLEX_MODERN_FLAG)
+                self.assertEqual(probe_modern.call_count, 1)
+
+            # Older FFmpeg 5/6 rejects -/filter_complex and succeeds with -filter_complex_script.
+            clear_ffmpeg_compat_cache()
+            with mock.patch("vietsub.v4.ffmpeg_compat._probe_flag", side_effect=[False, True]) as probe_legacy:
+                self.assertEqual(filter_complex_file_flag(str(fake_bin)), FILTER_COMPLEX_LEGACY_FLAG)
+                self.assertEqual(filter_complex_file_flag(str(fake_bin)), FILTER_COMPLEX_LEGACY_FLAG)
+                self.assertEqual(probe_legacy.call_count, 2)
+        clear_ffmpeg_compat_cache()
 
     def test_hysteresis_bridge_different_widths_and_multi_box_frame_overlap(self) -> None:
         meta = VideoMeta(width=1920, height=1080, fps=30.0, duration_ms=8000)

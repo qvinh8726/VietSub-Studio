@@ -18,6 +18,7 @@ from pathlib import Path
 from threading import Event
 
 from vietsub.v4.contracts.project import BlurZone, CueV4, MaskType, VideoMeta
+from vietsub.v4.ffmpeg_compat import AAC_FAST_ARGS, filter_complex_file_flag
 from vietsub.v4.interfaces.visual import (
     IDynamicMaskBuilder,
     MaskPreviewResult,
@@ -1045,12 +1046,12 @@ class FfmpegVisualFilterBuilder(IDynamicMaskBuilder):
             audio_input_idx = 1 + len(mask_assets)
             cmd.extend(["-i", str(extra_audio_path)])
 
-        cmd.extend(["-filter_complex_script", str(filter_script_path)])
+        cmd.extend([filter_complex_file_flag(ffmpeg_path), str(filter_script_path)])
         cmd.extend(["-map", output_pad])
         if mute_audio:
             cmd.append("-an")
         elif audio_input_idx is not None:
-            cmd.extend(["-map", f"{audio_input_idx}:a:0", "-c:a", "aac", "-b:a", "192k", "-shortest"])
+            cmd.extend(["-map", f"{audio_input_idx}:a:0", *AAC_FAST_ARGS, "-b:a", "192k", "-shortest"])
         else:
             cmd.extend(["-map", "0:a?", "-c:a", "copy"])
 
