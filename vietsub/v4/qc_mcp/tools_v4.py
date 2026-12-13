@@ -726,7 +726,7 @@ def create_v4_mcp_server(
     checkpoint_dir: str | os.PathLike[str] | None = None,
     stage_hook: StageHook | None = None,
     verify_tts_files: bool = False,
-    version: str = "4.0.0",
+    version: str = "4.0.1",
 ) -> tuple[McpServer, V4McpRuntime]:
     """Create a standalone JSON-RPC 2.0 ``McpServer`` loaded with all v4 tools and resources."""
     active_registry = registry if registry is not None else create_mock_registry(seed_demo=True)

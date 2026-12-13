@@ -6,6 +6,16 @@ Mọi thay đổi đáng chú ý của **VietSub Studio** được ghi nhận t�
 
 ## [Unreleased]
 
+## [4.0.1] - 2026-12-13
+
+### Fixed
+
+- **Tương thích FFmpeg 9.1 (và giữ tương thích ngược FFmpeg 6/7/8) trong toàn bộ pipeline Studio v4 (`vietsub/v4/ffmpeg_compat.py`, `mixer.py`, `vocal_separation.py`, `mask_engine.py`):**
+  - Bổ sung bộ dò tương thích `filter_complex_file_flag()` cache theo `(binary, mtime_ns)`: tự động dùng `-/filter_complex` trên FFmpeg 7/8/9+ (khắc phục lỗi `Unrecognized option 'filter_complex_script'` do FFmpeg 9 đã gỡ bỏ tùy chọn này) và tự fallback sang `-filter_complex_script` trên FFmpeg ≤6.
+  - Bổ sung `-aac_coder fast` cho nhánh đóng gói audio AAC trong `FfmpegVisualFilterBuilder` nhằm tránh lỗi treo vô hạn trên FFmpeg 9.1 khi mã hóa đoạn gần im lặng trước thoại (FFmpeg issue #25580).
+- **Chuẩn hóa đường dẫn ngắn Windows 8.3 trong kiểm tra an toàn đường dẫn (`vietsub/v4/visual/paths.py`):** Chuyển `validate_safe_path()` sang `Path(...).resolve(strict=False)` sau khi `refuse_links()` đã chặn symlink/junction, loại bỏ lệch giữa tên ngắn 8.3 (`RUNNER~1`, `ADMINI~1`) và tên đầy đủ trên Windows.
+- **Đồng bộ môi trường kiểm tra kiểu tĩnh (`requirements-dev.txt`, `pyproject.toml`):** Bổ sung `-r requirements.txt` vào `requirements-dev.txt` để cổng `pyright` strict có đầy đủ dependency runtime (`flask`) khi kiểm tra các module Flask Blueprint v4, đồng thời đăng ký `vietsub/v4/ffmpeg_compat.py` vào phạm vi kiểm tra strict.
+
 ## [4.0.0] - 2026-12-13
 
 ### Added
