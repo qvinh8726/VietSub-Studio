@@ -79,7 +79,11 @@ class QcGuardEngine(IQcAnalyzer):
             if measured_lufs is not None
             else (metrics.measured_lufs if metrics.measured_lufs is not None else project.qc_report.measured_lufs)
         )
-        effective_peak = true_peak_dbtp if true_peak_dbtp is not None else metrics.true_peak_dbtp
+        effective_peak = (
+            true_peak_dbtp
+            if true_peak_dbtp is not None
+            else (metrics.true_peak_dbtp if metrics.true_peak_dbtp is not None else project.qc_report.true_peak_dbtp)
+        )
         effective_audio_ms = audio_duration_ms if audio_duration_ms is not None else metrics.audio_duration_ms
         effective_video_ms = video_duration_ms if video_duration_ms is not None else metrics.video_duration_ms
         check_disk = self._verify_tts_files if verify_tts_files is None else verify_tts_files
@@ -108,6 +112,7 @@ class QcGuardEngine(IQcAnalyzer):
             score=score,
             passed=passed,
             measured_lufs=effective_lufs,
+            true_peak_dbtp=effective_peak,
             issues=issues,
             checked_at=now_iso(),
         )

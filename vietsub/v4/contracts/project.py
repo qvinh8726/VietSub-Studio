@@ -19,7 +19,7 @@ from vietsub.v4.contracts.common import (
     ContractValidationError,
 )
 
-BlurMode = Literal["static", "dynamic"]
+BlurMode = Literal["static", "dynamic", "time_gated"]
 MaskType = Literal["boxblur", "gaussian", "delogo", "solid_bar"]
 TtsStatus = Literal["pending", "synthesizing", "ready", "skipped", "error"]
 BorderStyle = Literal["auto", "outline", "box"]
@@ -29,7 +29,7 @@ AudioMode = Literal["original", "mute", "instrumental"]
 QcSeverity = Literal["info", "warning", "error", "critical"]
 RenderStatus = Literal["idle", "queued", "running", "success", "error", "cancelled"]
 
-BLUR_MODES: tuple[str, ...] = ("static", "dynamic")
+BLUR_MODES: tuple[str, ...] = ("static", "dynamic", "time_gated")
 MASK_TYPES: tuple[str, ...] = ("boxblur", "gaussian", "delogo", "solid_bar")
 TTS_STATUSES: tuple[str, ...] = ("pending", "synthesizing", "ready", "skipped", "error")
 BORDER_STYLES: tuple[str, ...] = ("auto", "outline", "box")
@@ -430,6 +430,7 @@ class SubtitleStylePreset:
     case_mode: CaseMode = "original"
     max_chars_per_line: int = 42
     max_lines: int = 2
+    rounded_box_bg: bool = False
 
     _COLORS = ("primary_color", "secondary_color", "outline_color", "shadow_color", "back_color", "highlight_color")
 
@@ -454,6 +455,7 @@ class SubtitleStylePreset:
         common.require_choice(self.case_mode, f"{path}.case_mode", CASE_MODES)
         common.require_int(self.max_chars_per_line, f"{path}.max_chars_per_line", min_val=10, max_val=120)
         common.require_int(self.max_lines, f"{path}.max_lines", min_val=1, max_val=4)
+        common.require_bool(self.rounded_box_bg, f"{path}.rounded_box_bg")
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -484,6 +486,7 @@ class AudioConfig:
     bgm_volume: float = 0.35
     tts_enabled: bool = False
     diarization_enabled: bool = False
+    auto_shorten_enabled: bool = True
 
     def validate(self, path: str = "audio_config") -> None:
         common.require_bool(self.vocal_isolation_enabled, f"{path}.vocal_isolation_enabled")
@@ -499,6 +502,7 @@ class AudioConfig:
         common.require_float(self.bgm_volume, f"{path}.bgm_volume", min_val=0, max_val=2)
         common.require_bool(self.tts_enabled, f"{path}.tts_enabled")
         common.require_bool(self.diarization_enabled, f"{path}.diarization_enabled")
+        common.require_bool(self.auto_shorten_enabled, f"{path}.auto_shorten_enabled")
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -555,6 +559,7 @@ class QcReport:
     score: float = 100.0
     passed: bool = True
     measured_lufs: float | None = None
+    true_peak_dbtp: float | None = None
     issues: list[QcIssue] = field(default_factory=list[QcIssue])
     checked_at: str = ""
 
@@ -563,6 +568,8 @@ class QcReport:
         common.require_bool(self.passed, f"{path}.passed")
         if self.measured_lufs is not None:
             common.require_float(self.measured_lufs, f"{path}.measured_lufs", min_val=-100, max_val=20)
+        if self.true_peak_dbtp is not None:
+            common.require_float(self.true_peak_dbtp, f"{path}.true_peak_dbtp", min_val=-100, max_val=20)
         common.require_str(self.checked_at, f"{path}.checked_at", max_len=64)
         for number, issue in enumerate(common.require_list(self.issues, f"{path}.issues", max_len=10_000)):
             if not isinstance(issue, QcIssue):
@@ -575,12 +582,14 @@ class QcReport:
 
     @classmethod
     def from_dict(cls, data: object, path: str = "qc_report") -> QcReport:
-        raw = check_mapping(data, path, ("score", "passed", "measured_lufs", "issues", "checked_at"))
+        raw = check_mapping(data, path, ("score", "passed", "measured_lufs", "true_peak_dbtp", "issues", "checked_at"))
         issues = common.require_list(raw.get("issues", []), f"{path}.issues", max_len=10_000)
         lufs = raw.get("measured_lufs")
+        peak = raw.get("true_peak_dbtp")
         value = cls(
             score=json_number(raw.get("score", 100.0)), passed=raw.get("passed", True),
             measured_lufs=None if lufs is None else json_number(lufs),
+            true_peak_dbtp=None if peak is None else json_number(peak),
             issues=[QcIssue.from_dict(item, f"{path}.issues[{n}]") for n, item in enumerate(issues)],
             checked_at=raw.get("checked_at", ""),
         )

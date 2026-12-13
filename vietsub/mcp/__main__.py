@@ -113,7 +113,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     "'Cầu nối MCP cục bộ' trong Thiết lập → Chung & Hệ thống."
                 )
         backend = _resolve_backend(args)
-        server = create_server(backend)
+        server = create_server(backend, include_v4=(args.backend in ("direct", "auto")))
         if args.transport == "stdio":
             return serve_stdio(server, sys.stdin, sys.stdout)
         explicit_token = args.token or os.environ.get("VIETSUB_MCP_TOKEN", "")

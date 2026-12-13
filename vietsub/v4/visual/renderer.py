@@ -171,6 +171,7 @@ class SubtitleRendererV4(ISubtitleRendererV4):
         project: ProjectV4,
         output_path: str,
         *,
+        extra_audio_path: str | os.PathLike[str] | None = None,
         cancel: Event | None = None,
         on_progress: ProgressFn | None = None,
     ) -> RenderState:
@@ -191,6 +192,11 @@ class SubtitleRendererV4(ISubtitleRendererV4):
         try:
             source_path = validate_input_file(project.source_video_path, field="source_video_path")
             target_path = validate_output_path(output_path, field="output_path")
+            resolved_extra_audio = (
+                validate_input_file(extra_audio_path, field="extra_audio_path")
+                if extra_audio_path is not None
+                else None
+            )
             target_path.parent.mkdir(parents=True, exist_ok=True)
             video_meta = self._resolve_video_meta(project, source_path)
             return self._execute_render(
@@ -198,6 +204,7 @@ class SubtitleRendererV4(ISubtitleRendererV4):
                 video_meta=video_meta,
                 source_path=source_path,
                 target_path=target_path,
+                extra_audio_path=resolved_extra_audio,
                 ffmpeg_bin=ffmpeg_bin,
                 cancel=cancel,
                 on_progress=on_progress,
@@ -232,6 +239,7 @@ class SubtitleRendererV4(ISubtitleRendererV4):
         video_meta: VideoMeta,
         source_path: Path,
         target_path: Path,
+        extra_audio_path: Path | None,
         ffmpeg_bin: str,
         cancel: Event | None,
         on_progress: ProgressFn | None,
@@ -283,7 +291,8 @@ class SubtitleRendererV4(ISubtitleRendererV4):
                 output_path=temp_output,
                 encoder_choice=encoder_choice,
                 output_pad=spec.output_pad,
-                mute_audio=(project.audio_config.audio_mode == "mute"),
+                extra_audio_path=extra_audio_path,
+                mute_audio=(project.audio_config.audio_mode == "mute" and extra_audio_path is None),
             )
 
             _notify(on_progress, 40.0, f"Encoding video with {encoder_choice.encoder}")

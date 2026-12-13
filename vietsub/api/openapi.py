@@ -13,7 +13,7 @@ from vietsub.api.schema import body_of
 
 AUTH_HEADER = "X-VietSub-Token"
 _PARAMETER = re.compile(r"<(?:(?P<converter>[^:<>]+):)?(?P<name>[^<>]+)>")
-_TAGS = (("/api/editor", "Auto Edit"), ("/api/uploader", "Publish Hub"))
+_TAGS = (("/api/editor", "Auto Edit"), ("/api/uploader", "Publish Hub"), ("/api/v4", "Studio v4"))
 _IGNORED_METHODS = frozenset({"HEAD", "OPTIONS"})
 _DESCRIPTION = (
     "Local control plane of the VietSub Studio desktop app. It listens on loopback only. "
@@ -86,6 +86,6 @@ def build_document(flask_app: _FlaskApp, version: str) -> dict[str, Any]:
                      "description": "--server mode. The desktop window serves the same API on a random loopback port."}],
         "security": [{"apiToken": []}],
         "components": {"securitySchemes": {"apiToken": {"type": "apiKey", "in": "header", "name": AUTH_HEADER}}},
-        "tags": [{"name": name} for name in ("VietSub", "Auto Edit", "Publish Hub")],
+        "tags": [{"name": name} for name in ("VietSub", "Auto Edit", "Publish Hub", "Studio v4")],
         "paths": dict(sorted(paths.items())),
     }

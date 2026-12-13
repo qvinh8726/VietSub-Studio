@@ -84,7 +84,7 @@ class HostSurfaceTests(unittest.TestCase):
         source = (ROOT / "app.py").read_text(encoding="utf-8")
         self.assertNotIn("@app.route(", source)
         owners = {rule.endpoint.split(".")[0] for rule in app.app.url_map.iter_rules() if "." in rule.endpoint}
-        self.assertEqual(owners, {"system", "settings", "vietsub", "audio", "editor", "uploader"})
+        self.assertEqual(owners, {"system", "settings", "vietsub", "audio", "editor", "uploader", "v4"})
         self.assertFalse([rule.endpoint for rule in app.app.url_map.iter_rules() if "." not in rule.endpoint],
                          "every route belongs to a blueprint")
         for name in ("system", "settings", "vietsub", "audio"):

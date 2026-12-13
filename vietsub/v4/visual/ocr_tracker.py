@@ -330,6 +330,8 @@ class MultiZoneMaskResolver:
             return zone_mode_overrides[zone.id]
         if zone.mode == "static":
             return "static"
+        if zone.mode == "time_gated":
+            return "time_gated"
         if _TIME_GATED_TAG_RE.search(zone.label):
             return "time_gated"
         return "dynamic_ocr" if has_zone_bboxes else "time_gated"

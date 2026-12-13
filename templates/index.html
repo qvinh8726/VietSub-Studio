@@ -9,6 +9,7 @@
     <link rel="stylesheet" href="/static/fonts.css">
     <link rel="stylesheet" href="/static/style.css">
     <link rel="stylesheet" href="/static/motion.css">
+    <link rel="stylesheet" href="/static/v4/ui/v4-studio.css">
 </head>
 <body data-motion="off">
     <a id="preview-skip-link" class="skip-link" href="#preview-viewport" data-i18n="shell.den_man_hinh_preview">Đến màn hình preview</a>
@@ -274,7 +275,7 @@
  <section aria-labelledby="workspace-editor-tab" class="staging-workspace editor-workspace" hidden id="workspace-editor" inert role="tabpanel">
 <div class="editor-tabs-bar" id="editor-tabs-bar">
 <div aria-label="Các project đang mở trong Auto Edit" class="editor-tabs-strip" id="editor-project-tabs" role="tablist" data-i18n-attr="aria-label:editor.cac_project_dang_mo"><span class="editor-tabs-empty" id="editor-tabs-empty" data-i18n="editor.chua_co_tab_project">Chưa mở project nào — bấm + để chọn video</span></div>
-<div class="editor-tabs-actions"><button aria-controls="editor-tabs-picker" aria-expanded="false" aria-haspopup="dialog" aria-label="Mở thêm project vào tab mới" class="btn-ghost editor-tabs-add-btn" id="editor-tabs-add-btn" title="Mở thêm project vào tab mới" type="button" data-i18n-attr="aria-label:editor.mo_them_project_tab_moi;title:editor.mo_them_project_tab_moi">+</button><button class="btn-ghost editor-tabs-close-done-btn" hidden id="editor-tabs-close-done-btn" title="Đóng nhanh các tab đã hoàn tất (giữ nguyên tab đang chạy)" type="button" data-i18n="editor.dong_tab_da_xong" data-i18n-attr="title:editor.dong_nhanh_tab_da_xong">Đóng tab đã xong</button></div>
+<div class="editor-tabs-actions"><button aria-controls="editor-tabs-picker" aria-expanded="false" aria-haspopup="dialog" aria-label="Mở thêm project vào tab mới" class="btn-ghost editor-tabs-add-btn" id="editor-tabs-add-btn" title="Mở thêm project vào tab mới" type="button" data-i18n-attr="aria-label:editor.mo_them_project_tab_moi;title:editor.mo_them_project_tab_moi">+</button><button class="btn-ghost editor-tabs-close-done-btn" hidden id="editor-tabs-close-done-btn" title="Đóng nhanh các tab đã hoàn tất (giữ nguyên tab đang chạy)" type="button" data-i18n="editor.dong_tab_da_xong" data-i18n-attr="title:editor.dong_nhanh_tab_da_xong">Đóng tab đã xong</button><button aria-pressed="false" class="btn-secondary editor-v4-mode-btn" data-i18n-attr="title:editor.mo_khong_gian_studio_v4" id="editor-v4-mode-btn" title="Mở không gian VietSub Studio v4.0 (Waveform Timeline, Multi-Voice, Series Profile, Batch Queue &amp; QC)" type="button">✨ Studio v4.0</button></div>
 <div aria-label="Chọn project mở tab mới" class="editor-tabs-picker" hidden id="editor-tabs-picker" role="dialog" data-i18n-attr="aria-label:editor.chon_project_mo_tab_moi"><div class="editor-tabs-picker-head"><strong data-i18n="editor.mo_project_trong_tab_moi">Mở project trong tab mới</strong><button class="btn-ghost editor-tabs-picker-source" id="editor-tabs-go-vietsub-btn" type="button" data-i18n="editor.them_video_moi_vietsub">+ Thêm video từ VietSub</button></div><p aria-live="polite" class="field-help editor-tabs-picker-status" id="editor-tabs-picker-status" role="status"></p><div class="editor-tabs-picker-list" id="editor-tabs-picker-list" role="list"></div></div>
 </div>
 <header class="staging-header editor-header">
@@ -282,6 +283,7 @@
 <div class="editor-header-actions"><span class="editor-save-state" id="editor-dirty" data-i18n="editor.chua_co_project">Chưa có project</span><button class="btn-secondary" disabled id="editor-save-btn" type="button" data-i18n="editor.luu_cau_hinh">Lưu cấu hình</button><button class="btn-primary" disabled id="editor-render-btn" type="button">Render video →</button></div>
 </header>
 <div class="staging-scroll editor-scroll">
+<div class="v4-host-container" hidden id="v4-studio-host"></div>
 <div class="staging-project editor-project desktop-workspace-grid" id="editor-project"><aside aria-label="Tài nguyên Auto Edit" class="editor-assets workspace-assets" data-i18n-attr="aria-label:editor.tai_nguyen_auto_edit"><div class="pane-heading"><span class="pane-kicker">PROJECT</span><h3 data-i18n="editor.tai_nguyen">Tài nguyên</h3></div><div class="staging-empty" id="editor-empty"><div class="staging-empty-head"><svg class="icon" data-anim-icon="subtitles" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/></svg><strong data-i18n="editor.chua_nhan_project">Chưa nhận project</strong></div><p data-i18n="editor.trong_ket_qua_hoac_lich">Trong Kết quả hoặc lịch sử job thành công, chọn “Chuyển sang Auto Edit →”. Video gốc và phụ đề Việt phải còn trên máy.</p></div><details class="editor-project-summary" open><summary data-i18n="editor.project_phu_de_metadata">Project, phụ đề &amp; metadata</summary><div class="handoff-details">
 <section aria-labelledby="editor-project-title" class="handoff-card"><h3 id="editor-project-title" data-i18n="editor.project_da_nhan">Project đã nhận</h3><strong class="handoff-name" id="editor-project-name"></strong><div class="editor-summary-chips"><span class="editor-meta-chip" id="editor-resolution"></span></div><div class="editor-crop-line" id="editor-crop"></div><div class="editor-stages-line" id="editor-stages"></div><div aria-live="polite" class="editor-srt-stale-alert" hidden id="editor-srt-stale-alert" role="status"><strong data-i18n="editor.srt_vua_duoc_chinh_sua">SRT vừa được chỉnh sửa</strong><span data-i18n="editor.video_da_render_hoac_giong">Video đã render hoặc giọng đọc TTS cũ hơn bản SRT hiện tại — hãy Tạo TTS / Render lại trước khi đăng.</span></div></section>
 <section aria-labelledby="editor-metadata-title" class="handoff-card"><h3 id="editor-metadata-title" data-i18n="editor.metadata_dang_video">Metadata đăng video</h3><dl class="handoff-facts"><dt data-i18n="editor.tieu_de">Tiêu đề</dt><dd id="editor-title"></dd><dt data-i18n="editor.mo_ta">Mô tả</dt><dd class="handoff-description" id="editor-description"></dd><dt>Hashtag</dt><dd id="editor-hashtags"></dd></dl></section>
@@ -1084,5 +1086,16 @@
     <script src="/static/editor.js" defer></script>
     <script src="/static/uploader.js" defer></script>
     <script src="/static/app.js" defer></script>
+    <script src="/static/v4/contracts.js" defer></script>
+    <script src="/static/v4/ui/v4-utils.js" defer></script>
+    <script src="/static/v4/ui/v4-api.js" defer></script>
+    <script src="/static/v4/ui/waveform-timeline.js" defer></script>
+    <script src="/static/v4/ui/voice-cast-panel.js" defer></script>
+    <script src="/static/v4/ui/zone-overlay.js" defer></script>
+    <script src="/static/v4/ui/series-profile-manager.js" defer></script>
+    <script src="/static/v4/ui/batch-render-queue.js" defer></script>
+    <script src="/static/v4/ui/qc-panel.js" defer></script>
+    <script src="/static/v4/ui/v4-studio-shell.js" defer></script>
+    <script src="/static/v4/ui/v4-host-bridge.js" defer></script>
 </body>
 </html>

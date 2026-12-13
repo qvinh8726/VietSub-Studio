@@ -1,12 +1,18 @@
 """MCP tool and resource definitions for VietSub Studio."""
 from __future__ import annotations
 
+import os
 from collections.abc import Mapping
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from vietsub.core.mcp import McpServer, ResourceSpec, ToolError, ToolSpec
 from vietsub.core.providers import PROVIDER_KINDS
 from vietsub.mcp.backend import QUEUE_KINDS, DirectBackend, McpBackend
+
+if TYPE_CHECKING:
+    from vietsub.v4.mocks.providers import V4ServiceRegistry
+    from vietsub.v4.qc_mcp.providers import LlmProvider
+    from vietsub.v4.qc_mcp.tools_v4 import V4McpRuntime
 
 SERVER_INSTRUCTIONS = (
     "VietSub Studio local MCP server. Use read-only tools to inspect system readiness, "
@@ -408,7 +414,51 @@ def _editor_tools(active_backend: McpBackend) -> tuple[ToolSpec, ...]:
     )
 
 
-def create_server(backend: McpBackend | None = None, *, version: str = "3.3.0") -> McpServer:
+def _attach_v4_tools(
+    server: McpServer,
+    *,
+    v4_runtime: V4McpRuntime | None,
+    v4_registry: V4ServiceRegistry | None,
+    v4_llm: LlmProvider | None,
+    v4_checkpoint_dir: str | os.PathLike[str] | None,
+) -> None:
+    from vietsub.v4.qc_mcp.tools_v4 import register_v4_tools
+
+    if v4_runtime is not None:
+        register_v4_tools(
+            server,
+            v4_runtime.registry,
+            llm_provider=v4_llm if v4_llm is not None else v4_runtime.llm_provider,
+            visual_provider=v4_runtime.visual_provider,
+            audio_provider=v4_runtime.audio_provider,
+            qc_analyzer=v4_runtime.qc_analyzer,
+            qc_fixer=v4_runtime.qc_fixer,
+            continuity_service=v4_runtime.continuity_service,
+            checkpoint_store=v4_runtime.checkpoint_store,
+            batch_orchestrator=v4_runtime.batch_orchestrator,
+            verify_tts_files=True,
+        )
+        return
+    if v4_registry is not None:
+        register_v4_tools(
+            server,
+            v4_registry,
+            llm_provider=v4_llm,
+            checkpoint_dir=v4_checkpoint_dir,
+            verify_tts_files=True,
+        )
+
+
+def create_server(
+    backend: McpBackend | None = None,
+    *,
+    version: str = "4.0.0",
+    v4_runtime: V4McpRuntime | None = None,
+    v4_registry: V4ServiceRegistry | None = None,
+    v4_llm: LlmProvider | None = None,
+    v4_checkpoint_dir: str | os.PathLike[str] | None = None,
+    include_v4: bool = False,
+) -> McpServer:
     """Build an ``McpServer`` populated with all VietSub Studio tools and resources."""
     active_backend: McpBackend = backend if backend is not None else DirectBackend()
     server = McpServer(name="vietsub-studio", version=version, instructions=SERVER_INSTRUCTIONS)
@@ -451,5 +501,24 @@ def create_server(backend: McpBackend | None = None, *, version: str = "3.3.0") 
 
     for resource in resources:
         server.register_resource(resource)
+
+    resolved_runtime = v4_runtime
+    if resolved_runtime is None and v4_registry is None and include_v4:
+        config_dir = os.environ.get("VIETSUB_STUDIO_CONFIG_DIR", "").strip()
+        if not config_dir:
+            appdata = os.environ.get("APPDATA", "").strip()
+            config_dir = os.path.join(appdata, "VietSub Studio") if appdata else os.path.join(os.path.expanduser("~"), ".vietsub-studio")
+        from vietsub.v4.runtime import create_v4_live_runtime
+
+        resolved_runtime = create_v4_live_runtime(config_dir, llm_provider=v4_llm).mcp_runtime
+
+    if resolved_runtime is not None or v4_registry is not None:
+        _attach_v4_tools(
+            server,
+            v4_runtime=resolved_runtime,
+            v4_registry=v4_registry,
+            v4_llm=v4_llm,
+            v4_checkpoint_dir=v4_checkpoint_dir,
+        )
 
     return server

@@ -12,7 +12,7 @@
     const MAX_TIMELINE_MS = 86400000;
 
     const OCR_LANGS = Object.freeze(['ch', 'en', 'ja', 'ko', 'vi']);
-    const BLUR_MODES = Object.freeze(['static', 'dynamic']);
+    const BLUR_MODES = Object.freeze(['static', 'dynamic', 'time_gated']);
     const MASK_TYPES = Object.freeze(['boxblur', 'gaussian', 'delogo', 'solid_bar']);
     const TTS_STATUSES = Object.freeze(['pending', 'synthesizing', 'ready', 'skipped', 'error']);
     const BORDER_STYLES = Object.freeze(['auto', 'outline', 'box']);
@@ -25,7 +25,7 @@
     const EVENT_TYPES = Object.freeze([
         'v4.hello', 'v4.project.updated', 'v4.visual.progress', 'v4.visual.completed',
         'v4.audio.progress', 'v4.audio.completed', 'v4.qc.completed',
-        'v4.render.progress', 'v4.render.completed', 'v4.error',
+        'v4.render.progress', 'v4.render.completed', 'v4.batch.progress', 'v4.batch.completed', 'v4.error',
     ]);
 
     const ID_RE = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/;
@@ -78,7 +78,7 @@
             border_style: 'outline', alignment: 2, margin_l: 40, margin_r: 40, margin_v: 60,
             highlight_color: '#ffd54a', pop_in_animation: 'word_pop',
             safe_zone: createDefaultSafeZone(overrides.safe_zone || {}),
-            case_mode: 'original', max_chars_per_line: 42, max_lines: 2, ...overrides,
+            case_mode: 'original', max_chars_per_line: 42, max_lines: 2, rounded_box_bg: false, ...overrides,
         };
     }
 
@@ -87,12 +87,12 @@
             vocal_isolation_enabled: false, model_name: 'UVR-MDX-NET-Inst_HQ_3.onnx',
             hybrid_gating_enabled: true, gating_crossfade_ms: 80, ducking_db: -12.0,
             target_lufs: -14.0, max_tts_speed: 1.35, audio_mode: 'original',
-            bgm_volume: 0.35, tts_enabled: false, diarization_enabled: false, ...overrides,
+            bgm_volume: 0.35, tts_enabled: false, diarization_enabled: false, auto_shorten_enabled: true, ...overrides,
         };
     }
 
     function createDefaultQcReport(overrides = {}) {
-        return {score: 100.0, passed: true, measured_lufs: null, issues: [], checked_at: '', ...overrides};
+        return {score: 100.0, passed: true, measured_lufs: null, true_peak_dbtp: null, issues: [], checked_at: '', ...overrides};
     }
 
     function createDefaultRenderState(overrides = {}) {

@@ -844,9 +844,9 @@
             if (token) headers[TOKEN_HEADER] = token;
 
             const init = {method, headers};
-            if (body !== null && body !== undefined && method !== 'GET' && method !== 'HEAD') {
+            if (method !== 'GET' && method !== 'HEAD') {
                 headers['Content-Type'] = 'application/json';
-                init.body = JSON.stringify(body);
+                init.body = JSON.stringify(body !== null && body !== undefined ? body : {});
             }
 
             let response;

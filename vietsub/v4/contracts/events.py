@@ -21,7 +21,8 @@ from vietsub.v4.contracts.common import ContractValidationError
 
 EVENT_TYPES: tuple[str, ...] = (
     "v4.hello", "v4.project.updated", "v4.visual.progress", "v4.visual.completed", "v4.audio.progress",
-    "v4.audio.completed", "v4.qc.completed", "v4.render.progress", "v4.render.completed", "v4.error",
+    "v4.audio.completed", "v4.qc.completed", "v4.render.progress", "v4.render.completed",
+    "v4.batch.progress", "v4.batch.completed", "v4.error",
 )
 MAX_EVENT_HISTORY = 1000
 EventCallback = Callable[["V4Event"], None]

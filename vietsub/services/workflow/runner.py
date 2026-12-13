@@ -5,6 +5,7 @@ import os
 from vietsub import channel_presets, redaction
 from vietsub.core.context import HOST as host
 from vietsub.services.asr import settings as asr_settings
+from vietsub.v4 import pipeline_hooks as v4_hooks
 
 
 class _JobRun:
@@ -41,11 +42,19 @@ def _translation_setup(config, channel_preset_id, channel_preset_pinned):
     if effective_preset is not None:
         resolved_preset = channel_presets.resolve_preset(host.CONFIG_DIR, effective_preset)
         override_glossary_id = resolved_preset["glossary_id"]
-    return host.get_translation_runtime_config(
+    runtime = host.get_translation_runtime_config(
         config,
         require_ready=True,
         glossary_id=override_glossary_id,
     )
+    series_id = config.get("active_series_profile_id") or None
+    if series_id:
+        context_block = v4_hooks.build_series_translation_context(host.CONFIG_DIR, str(series_id))
+        if context_block:
+            runtime = dict(runtime)
+            runtime["continuity_context"] = context_block
+            runtime["series_profile_id"] = str(series_id)
+    return runtime
 
 
 def _resume_project(run, resume_project, resume_step, prepared_video, video_url):
@@ -172,6 +181,14 @@ def _ocr_step(project, resume_step, ocr_lang, crop_coords, use_saved_crop, video
     geometry = getattr(host.workflow_context, "ocr_geometry", None)
     if isinstance(geometry, dict):
         project.update(copy.deepcopy(geometry))
+    series_id = (config or {}).get("active_series_profile_id") if isinstance(config, dict) else None
+    v4_hooks.sync_v4_project_after_ocr(
+        project,
+        raw_srt,
+        config_dir=host.CONFIG_DIR,
+        ocr_bboxes_by_index=getattr(host.workflow_context, "ocr_bboxes_by_index", None),
+        series_profile_id=str(series_id) if series_id else None,
+    )
     host.update_progress(result={**project, "raw_srt": raw_srt})
     return raw_srt
 
@@ -200,6 +217,13 @@ def _finalize(run, raw_srt, translated_srt, config, translation_config):
     if config.get("generate_publish_metadata") is True:
         host.generate_publish_pack(project, translation_config)
     run.write_manifest("success", reset_manual_srt=True)
+    series_id = translation_config.get("series_profile_id") or config.get("active_series_profile_id")
+    v4_hooks.sync_v4_project_and_continuity_after_translate(
+        project,
+        translated_srt,
+        config_dir=host.CONFIG_DIR,
+        series_profile_id=str(series_id) if series_id else None,
+    )
 
 
 def _clean_source_video(run):

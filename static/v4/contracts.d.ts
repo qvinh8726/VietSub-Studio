@@ -7,7 +7,7 @@
 
 export type SchemaVersionV4 = '4.0';
 export type OcrLang = 'ch' | 'en' | 'ja' | 'ko' | 'vi';
-export type BlurMode = 'static' | 'dynamic';
+export type BlurMode = 'static' | 'dynamic' | 'time_gated';
 export type MaskType = 'boxblur' | 'gaussian' | 'delogo' | 'solid_bar';
 export type TtsStatus = 'pending' | 'synthesizing' | 'ready' | 'skipped' | 'error';
 export type BorderStyle = 'auto' | 'outline' | 'box';
@@ -29,6 +29,8 @@ export type V4EventType =
   | 'v4.qc.completed'
   | 'v4.render.progress'
   | 'v4.render.completed'
+  | 'v4.batch.progress'
+  | 'v4.batch.completed'
   | 'v4.error';
 
 export interface VideoMeta {
@@ -143,6 +145,7 @@ export interface SubtitleStylePreset {
   case_mode: CaseMode;
   max_chars_per_line: number;
   max_lines: number;
+  rounded_box_bg?: boolean;
 }
 
 export interface AudioConfig {
@@ -157,6 +160,7 @@ export interface AudioConfig {
   bgm_volume: number;
   tts_enabled: boolean;
   diarization_enabled: boolean;
+  auto_shorten_enabled?: boolean;
 }
 
 export interface QcIssue {
@@ -173,6 +177,7 @@ export interface QcReport {
   score: number;
   passed: boolean;
   measured_lufs: number | null;
+  true_peak_dbtp?: number | null;
   issues: QcIssue[];
   checked_at: string;
 }

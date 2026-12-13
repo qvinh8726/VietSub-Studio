@@ -218,6 +218,7 @@ def _register_core_audio_routes(bp: Blueprint, services: AudioPipelineServices) 
             on_progress=_progress_emitter(services.event_bus, project_id, task_id, "mix"),
         )
         project.qc_report.measured_lufs = result.measured_lufs
+        project.qc_report.true_peak_dbtp = result.peak_dbfs
         project.updated_at = _now_iso()
         services.projects.save(project)
         services.event_bus.publish("v4.audio.completed", project_id, task_id=task_id, stage="mix", progress_pct=100.0)

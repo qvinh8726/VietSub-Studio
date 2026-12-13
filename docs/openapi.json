@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "VietSub Studio local API",
-    "version": "3.3.0",
+    "version": "4.0.0",
     "description": "Local control plane of the VietSub Studio desktop app. It listens on loopback only. Every request needs the per-launch token in the X-VietSub-Token header; requests that change state must send a JSON body. Request bodies are described where a route declares their shape; response bodies are not described here."
   },
   "servers": [
@@ -34,6 +34,9 @@
     },
     {
       "name": "Publish Hub"
+    },
+    {
+      "name": "Studio v4"
     }
   ],
   "paths": {
@@ -2639,6 +2642,934 @@
         "parameters": [
           {
             "name": "identifier",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v4/audio/models": {
+      "get": {
+        "operationId": "v4_audio_models_get",
+        "summary": "List local ONNX audio models and active hardware execution provider",
+        "tags": [
+          "Studio v4"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        }
+      }
+    },
+    "/api/v4/batch-jobs": {
+      "get": {
+        "operationId": "v4_batch_collection_get",
+        "summary": "List batch render jobs or start/resume a crash-resilient batch render job",
+        "tags": [
+          "Studio v4"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        }
+      },
+      "post": {
+        "operationId": "v4_batch_collection_post",
+        "summary": "List batch render jobs or start/resume a crash-resilient batch render job",
+        "tags": [
+          "Studio v4"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        }
+      }
+    },
+    "/api/v4/batch-jobs/{job_id}": {
+      "get": {
+        "operationId": "v4_batch_item_get",
+        "summary": "Inspect status and stage checkpoints of a batch render job",
+        "tags": [
+          "Studio v4"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v4/batch-jobs/{job_id}/cancel": {
+      "post": {
+        "operationId": "v4_batch_cancel_post",
+        "summary": "Cancel a running or queued batch render job",
+        "tags": [
+          "Studio v4"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v4/events": {
+      "get": {
+        "operationId": "v4_stream_events_get",
+        "summary": "Stream real-time v4 progress and completion events over Server-Sent Events",
+        "tags": [
+          "Studio v4"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        }
+      }
+    },
+    "/api/v4/health": {
+      "get": {
+        "operationId": "v4_health_get",
+        "summary": "Inspect v4.0 runtime readiness, counts, ONNX provider, and GPU encoder",
+        "tags": [
+          "Studio v4"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        }
+      }
+    },
+    "/api/v4/projects": {
+      "get": {
+        "operationId": "v4_projects_collection_get",
+        "summary": "List v4 projects or create/migrate a v4 project",
+        "tags": [
+          "Studio v4"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        }
+      },
+      "post": {
+        "operationId": "v4_projects_collection_post",
+        "summary": "List v4 projects or create/migrate a v4 project",
+        "tags": [
+          "Studio v4"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        }
+      }
+    },
+    "/api/v4/projects/{project_id}": {
+      "delete": {
+        "operationId": "v4_project_item_delete",
+        "summary": "Read, save, or delete a single v4 project",
+        "tags": [
+          "Studio v4"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "get": {
+        "operationId": "v4_project_item_get",
+        "summary": "Read, save, or delete a single v4 project",
+        "tags": [
+          "Studio v4"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "put": {
+        "operationId": "v4_project_item_put",
+        "summary": "Read, save, or delete a single v4 project",
+        "tags": [
+          "Studio v4"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v4/projects/{project_id}/audio/diarize": {
+      "post": {
+        "operationId": "v4_audio_diarize_post",
+        "summary": "Run speaker diarization and automatic multi-voice casting for a v4 project",
+        "tags": [
+          "Studio v4"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v4/projects/{project_id}/audio/isolate-vocals": {
+      "post": {
+        "operationId": "v4_audio_isolate_post",
+        "summary": "Separate vocals and instrumental/SFX stem for a v4 project",
+        "tags": [
+          "Studio v4"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v4/projects/{project_id}/audio/mix": {
+      "post": {
+        "operationId": "v4_audio_mix_post",
+        "summary": "Mix multi-lane TTS cues with hybrid bed, sidechain ducking, and -14 LUFS mastering",
+        "tags": [
+          "Studio v4"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v4/projects/{project_id}/audio/preview-cue": {
+      "post": {
+        "operationId": "v4_audio_preview_cue_post",
+        "summary": "Synthesize cached single-cue TTS preview metadata",
+        "tags": [
+          "Studio v4"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v4/projects/{project_id}/audio/synthesize-tts": {
+      "post": {
+        "operationId": "v4_audio_synthesize_post",
+        "summary": "Synthesize multi-voice TTS cues with auto-shorten and tempo optimization",
+        "tags": [
+          "Studio v4"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v4/projects/{project_id}/audio/waveform": {
+      "post": {
+        "operationId": "v4_audio_waveform_post",
+        "summary": "Extract dual-track normalized waveform peaks for the Mini Waveform Timeline",
+        "tags": [
+          "Studio v4"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v4/projects/{project_id}/cues": {
+      "patch": {
+        "operationId": "v4_patch_cues_patch",
+        "summary": "Replace subtitle cues on a v4 project",
+        "tags": [
+          "Studio v4"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v4/projects/{project_id}/cues/{cue_id}/preview-tts": {
+      "post": {
+        "operationId": "v4_cue_preview_tts_post",
+        "summary": "Synthesize a single cue and stream audio/wav bytes for instant UI audition",
+        "tags": [
+          "Studio v4"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cue_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v4/projects/{project_id}/cues/{cue_id}/shorten": {
+      "post": {
+        "operationId": "v4_cue_shorten_post",
+        "summary": "Condense a single over-speed Vietnamese cue and persist the updated cues list",
+        "tags": [
+          "Studio v4"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cue_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v4/projects/{project_id}/cues/{cue_id}/source-audio": {
+      "get": {
+        "operationId": "v4_cue_source_audio_get",
+        "summary": "Extract and stream the original video audio slice for a single cue",
+        "tags": [
+          "Studio v4"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cue_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v4/projects/{project_id}/qc/analyze": {
+      "post": {
+        "operationId": "v4_qc_analyze_post",
+        "summary": "Run Pre-Publish QC Guard analysis across all 6 rule groups",
+        "tags": [
+          "Studio v4"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v4/projects/{project_id}/qc/autofix": {
+      "post": {
+        "operationId": "v4_qc_autofix_post",
+        "summary": "Run automated multi-round QC repair on auto-fixable issues",
+        "tags": [
+          "Studio v4"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v4/projects/{project_id}/style": {
+      "put": {
+        "operationId": "v4_put_style_put",
+        "summary": "Update subtitle style preset on a v4 project",
+        "tags": [
+          "Studio v4"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v4/projects/{project_id}/visual/format-subtitles": {
+      "post": {
+        "operationId": "v4_visual_format_subtitles_post",
+        "summary": "Format Vietnamese subtitle lines semantically and extract keyword highlights",
+        "tags": [
+          "Studio v4"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v4/projects/{project_id}/visual/mask-preview": {
+      "post": {
+        "operationId": "v4_visual_mask_preview_post",
+        "summary": "Build a maskedmerge FFmpeg filtergraph preview for dynamic and static blur zones",
+        "tags": [
+          "Studio v4"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v4/projects/{project_id}/visual/ocr": {
+      "post": {
+        "operationId": "v4_run_visual_ocr_post",
+        "summary": "Extract multi-zone OCR cues with bounding boxes for a v4 project",
+        "tags": [
+          "Studio v4"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v4/projects/{project_id}/visual/render": {
+      "post": {
+        "operationId": "v4_visual_render_post",
+        "summary": "Render final MP4 with dynamic maskedmerge blur, ASS subtitles, and optional mastered audio",
+        "tags": [
+          "Studio v4"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v4/projects/{project_id}/voice-cast": {
+      "put": {
+        "operationId": "v4_put_voice_cast_put",
+        "summary": "Update speaker voice casting and audio configuration on a v4 project",
+        "tags": [
+          "Studio v4"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v4/projects/{project_id}/zones": {
+      "put": {
+        "operationId": "v4_put_zones_put",
+        "summary": "Update OCR and blur zone geometry on a v4 project",
+        "tags": [
+          "Studio v4"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v4/series-profiles": {
+      "get": {
+        "operationId": "v4_series_collection_get",
+        "summary": "List or create Series Profiles",
+        "tags": [
+          "Studio v4"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        }
+      },
+      "post": {
+        "operationId": "v4_series_collection_post",
+        "summary": "List or create Series Profiles",
+        "tags": [
+          "Studio v4"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        }
+      }
+    },
+    "/api/v4/series-profiles/{profile_id}": {
+      "delete": {
+        "operationId": "v4_series_item_delete",
+        "summary": "Get, update, or delete one Series Profile",
+        "tags": [
+          "Studio v4"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "parameters": [
+          {
+            "name": "profile_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "get": {
+        "operationId": "v4_series_item_get",
+        "summary": "Get, update, or delete one Series Profile",
+        "tags": [
+          "Studio v4"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "parameters": [
+          {
+            "name": "profile_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "put": {
+        "operationId": "v4_series_item_put",
+        "summary": "Get, update, or delete one Series Profile",
+        "tags": [
+          "Studio v4"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "parameters": [
+          {
+            "name": "profile_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v4/series-profiles/{profile_id}/apply/{project_id}": {
+      "post": {
+        "operationId": "v4_series_apply_post",
+        "summary": "Apply a Series Profile's zones, style, voice cast, and audio config to a project",
+        "tags": [
+          "Studio v4"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "parameters": [
+          {
+            "name": "profile_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v4/series-profiles/{profile_id}/continuity/sync": {
+      "post": {
+        "operationId": "v4_series_continuity_sync_post",
+        "summary": "Extract episode summary, characters, and pronoun rules into Series Continuity Memory",
+        "tags": [
+          "Studio v4"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "parameters": [
+          {
+            "name": "profile_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v4/style-presets": {
+      "get": {
+        "operationId": "v4_style_collection_get",
+        "summary": "List or save portable v4 subtitle style presets",
+        "tags": [
+          "Studio v4"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        }
+      },
+      "post": {
+        "operationId": "v4_style_collection_post",
+        "summary": "List or save portable v4 subtitle style presets",
+        "tags": [
+          "Studio v4"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        }
+      }
+    },
+    "/api/v4/style-presets/import": {
+      "post": {
+        "operationId": "v4_style_import_post",
+        "summary": "Import and validate a portable style_preset.json payload",
+        "tags": [
+          "Studio v4"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        }
+      }
+    },
+    "/api/v4/style-presets/{preset_id}": {
+      "delete": {
+        "operationId": "v4_style_delete_delete",
+        "summary": "Delete a user style preset",
+        "tags": [
+          "Studio v4"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "parameters": [
+          {
+            "name": "preset_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v4/style-presets/{preset_id}/export": {
+      "get": {
+        "operationId": "v4_style_export_get",
+        "summary": "Export one style preset as validated style_preset.json",
+        "tags": [
+          "Studio v4"
+        ],
+        "responses": {
+          "default": {
+            "description": "JSON result, or a JSON object with an \"error\" message."
+          }
+        },
+        "parameters": [
+          {
+            "name": "preset_id",
             "in": "path",
             "required": true,
             "schema": {

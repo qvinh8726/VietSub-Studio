@@ -761,6 +761,7 @@ window.VietSubI18n.register('en', {
     "editor.chon_project_mo_tab_moi": "Choose a project for a new tab",
     "editor.mo_project_trong_tab_moi": "Open project in a new tab",
     "editor.them_video_moi_vietsub": "+ Add video from VietSub",
+    "editor.mo_khong_gian_studio_v4": "Open VietSub Studio v4.0 workspace (Waveform Timeline, Multi-Voice, Series Profile, Batch Queue & QC)",
     "editor.dong_tab_value": "Close tab {value}",
     "editor.tab_dang_chay_xac_nhan_dong": "Project \"{name}\" has a task running on the server. Closing the tab only hides it from the tab bar (the task keeps running); close this tab?",
     "editor.tab_chua_luu_xac_nhan_dong": "Project \"{name}\" has unsaved settings or SRT edits. Close this tab?",

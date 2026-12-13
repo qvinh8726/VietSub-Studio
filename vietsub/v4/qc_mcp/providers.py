@@ -6,12 +6,13 @@ Pure standard library; wraps either real v4 implementations or deterministic moc
 from __future__ import annotations
 
 import copy
+import inspect
 import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from threading import Event
-from typing import Any, Protocol, runtime_checkable
+from typing import Any, Protocol, cast, runtime_checkable
 
 from vietsub.v4.contracts import common
 from vietsub.v4.contracts.common import ContractValidationError
@@ -247,9 +248,24 @@ class RegistryVisualProvider:
         project: ProjectV4,
         output_path: str,
         *,
+        extra_audio_path: str | None = None,
         cancel: Event | None = None,
         on_progress: ProgressFn | None = None,
     ) -> RenderState:
+        if extra_audio_path is not None:
+            sig = inspect.signature(self.renderer.render_video)
+            if "extra_audio_path" in sig.parameters:
+                renderer_any: Any = self.renderer
+                return cast(
+                    "RenderState",
+                    renderer_any.render_video(
+                        project,
+                        output_path,
+                        extra_audio_path=extra_audio_path,
+                        cancel=cancel,
+                        on_progress=on_progress,
+                    ),
+                )
         return self.renderer.render_video(project, output_path, cancel=cancel, on_progress=on_progress)
 
 

@@ -8,6 +8,7 @@ videos (``folder_path`` + ``series_profile_id``), persisting every stage
 from __future__ import annotations
 
 import copy
+import inspect
 import os
 import re
 import threading
@@ -20,7 +21,7 @@ from typing import Any, Literal, cast
 from vietsub.v4.contracts import common
 from vietsub.v4.contracts.common import ContractValidationError
 from vietsub.v4.contracts.events import V4EventBus
-from vietsub.v4.contracts.project import ProjectV4
+from vietsub.v4.contracts.project import ProjectV4, RenderState
 from vietsub.v4.contracts.series import SeriesProfileV4
 from vietsub.v4.interfaces.storage import IProjectV4Repository, ISeriesProfileRepository
 from vietsub.v4.mocks.providers import V4ServiceRegistry
@@ -765,6 +766,7 @@ class BatchRenderOrchestrator:
             cancel=cancel,
         )
         project.qc_report.measured_lufs = mix_result.measured_lufs
+        project.qc_report.true_peak_dbtp = mix_result.peak_dbfs
         project.updated_at = now_iso()
         self._projects.save(project)
         self._event_bus.publish(
@@ -813,7 +815,19 @@ class BatchRenderOrchestrator:
                 message=msg,
             )
 
-        state = self._visual.render_video(project, item.output_path, cancel=cancel, on_progress=_on_progress)
+        mixed_wav = Path(job.output_dir) / ".v4_work" / project.project_id / "mixed.wav"
+        extra_audio = str(mixed_wav) if mixed_wav.is_file() else None
+        if extra_audio is not None and "extra_audio_path" in inspect.signature(self._visual.render_video).parameters:
+            visual_any: Any = self._visual
+            state: RenderState = visual_any.render_video(
+                project,
+                item.output_path,
+                extra_audio_path=extra_audio,
+                cancel=cancel,
+                on_progress=_on_progress,
+            )
+        else:
+            state = self._visual.render_video(project, item.output_path, cancel=cancel, on_progress=_on_progress)
         state.task_id = job.job_id
         project.render_state = state
         project.updated_at = now_iso()

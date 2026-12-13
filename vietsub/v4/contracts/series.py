@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 import re
 import string
+import time
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field
 from typing import Any, Literal
@@ -30,7 +31,7 @@ DEFAULT_OUTPUT_NAME_TEMPLATE = "{series}_Tap{ep}_{title}.mp4"
 MAX_EPISODE_SUMMARIES = 10
 Gender = Literal["male", "female", "unknown"]
 GENDERS: tuple[str, ...] = ("male", "female", "unknown")
-_TEMPLATE_FIELDS = frozenset({"series", "ep", "title"})
+_TEMPLATE_FIELDS = frozenset({"series", "ep", "title", "date", "preset"})
 _VIDEO_SUFFIXES = (".mp4", ".mkv", ".mov")
 _WINDOWS_FORBIDDEN = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 _WINDOWS_RESERVED = frozenset({"CON", "PRN", "AUX", "NUL", *(f"COM{n}" for n in range(1, 10)),
@@ -212,7 +213,7 @@ def validate_output_template(template: object, path: str = "output_name_template
     except ValueError as error:
         raise ContractValidationError(f"invalid template ({error})", path) from None
     if not names <= _TEMPLATE_FIELDS:
-        raise ContractValidationError("only {series}, {ep} and {title} are allowed", path)
+        raise ContractValidationError("only {series}, {ep}, {title}, {date} and {preset} are allowed", path)
     if not text.lower().endswith(_VIDEO_SUFFIXES):
         raise ContractValidationError("must end with .mp4, .mkv or .mov", path)
     return text
@@ -269,14 +270,26 @@ class SeriesProfileV4:
         common.require_str(self.created_at, "created_at", max_len=64)
         common.require_str(self.updated_at, "updated_at", max_len=64)
 
-    def render_output_filename(self, episode_number: int | None, title: str) -> str:
+    def render_output_filename(
+        self,
+        episode_number: int | None,
+        title: str,
+        *,
+        date: str = "",
+        preset: str = "",
+    ) -> str:
         """The output file name for one episode, safe on Windows."""
         template = validate_output_template(self.output_name_template)
         suffix = template[template.rfind("."):]
+        resolved_date = date.strip() if date.strip() else time.strftime("%Y%m%d")
+        resolved_preset = preset.strip() if preset.strip() else self.subtitle_style_preset.preset_id
         stem = template[: -len(suffix)].format(
             series=sanitize_filename_part(self.series_name, limit=60),
             ep="" if episode_number is None else str(episode_number),
-            title=sanitize_filename_part(title, limit=80))
+            title=sanitize_filename_part(title, limit=80),
+            date=sanitize_filename_part(resolved_date, limit=24),
+            preset=sanitize_filename_part(resolved_preset, limit=40),
+        )
         stem = sanitize_filename_part(stem, limit=150)
         if stem.split(".")[0].upper() in _WINDOWS_RESERVED:
             stem = f"_{stem}"

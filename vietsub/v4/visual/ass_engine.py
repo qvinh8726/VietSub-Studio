@@ -215,7 +215,7 @@ class AssSubtitleEngine:
         layout: SafeZoneLayout,
     ) -> str:
         lines: list[str] = ["[Events]", f"Format: {_EVENTS_FORMAT}"]
-        use_vector_box = self.enable_rounded_box_bg and style.border_style == "box"
+        use_vector_box = (self.enable_rounded_box_bg or style.rounded_box_bg) and style.border_style == "box"
         for slot in scheduled:
             start_ts = format_ass_timestamp(slot.cue.start_ms, ceil_cs=False)
             end_ts = format_ass_timestamp(max(slot.cue.start_ms + 10, slot.cue.end_ms), ceil_cs=True)

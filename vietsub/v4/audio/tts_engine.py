@@ -1001,6 +1001,8 @@ class MultiVoiceTtsEngine(IMultiVoiceTtsEngine):
                 raw_durations_ms[cue.id] = _synth_raw(cue, voice, raw_path)
                 notify_progress(on_progress, (idx / total) * 55.0, f"Synthesized raw TTS {idx}/{total}")
 
+            effective_batch_shorten = self._batch_shorten_callback if audio_config.auto_shorten_enabled else None
+            effective_shorten = shorten_callback if audio_config.auto_shorten_enabled else None
             self._optimizer.optimize_cues(
                 cloned_cues,
                 raw_paths,
@@ -1009,8 +1011,8 @@ class MultiVoiceTtsEngine(IMultiVoiceTtsEngine):
                 audio_config,
                 out_root,
                 _synth_raw,
-                batch_shorten_callback=self._batch_shorten_callback,
-                shorten_callback=shorten_callback,
+                batch_shorten_callback=effective_batch_shorten,
+                shorten_callback=effective_shorten,
                 cancel=cancel,
                 on_progress=on_progress,
             )
