@@ -34,8 +34,8 @@ const siteUrl = process.env.NEXT_PUBLIC_SITE_URL
       ? `https://${process.env.VERCEL_URL}`
       : undefined;
 
-const TITLE = `VietSub Studio v${VERSION} — Tự động hóa phụ đề & lồng tiếng video trên Windows`;
-const DESCRIPTION = `VietSub Studio v${VERSION}: Công cụ desktop Windows mã nguồn mở tự động hóa trọn quy trình làm phụ đề & lồng tiếng video — Douyin/MP4, ASR cục bộ faster-whisper hoặc VideOCR, dịch AI song song, trình sửa SRT ảo hóa, lồng tiếng ElevenLabs & Azure AI Speech bảo mật DPAPI, render FFmpeg NVENC, MCP Server, Plugin SDK và CLI automate.py.`;
+const TITLE = `VietSub Studio v${VERSION} — Lồng tiếng đa nhân vật & phụ đề tự động chuẩn phòng thu`;
+const DESCRIPTION = `VietSub Studio v${VERSION}: Công cụ desktop Windows mã nguồn mở nâng tầm lên Studio v4 — lồng tiếng đa nhân vật & tách vocal AI chuẩn -14 LUFS, xóa sub Dynamic Adaptive Blur không lộ vệt mờ, phụ đề CapCut Pro, Mini Waveform Timeline 60fps, Hồ sơ Series & Trí nhớ xuyên tập, Batch Render, Pre-Publish QC Guard, 46 công cụ MCP và hỗ trợ FFmpeg 7/8/9+.`;
 
 export const metadata: Metadata = {
   ...(siteUrl ? { metadataBase: new URL(siteUrl) } : {}),
@@ -45,16 +45,18 @@ export const metadata: Metadata = {
   keywords: [
     "VietSub Studio",
     `VietSub Studio v${VERSION}`,
-    "làm phụ đề tự động",
-    "lồng tiếng video AI",
+    "Studio v4",
+    "lồng tiếng đa nhân vật",
+    "tách giọng gốc AI",
+    "Dynamic Adaptive Blur",
+    "phụ đề CapCut Pro",
+    "Mini Waveform Timeline",
+    "Series Continuity Memory",
+    "Batch Render",
+    "Pre-Publish QC",
+    "MCP Autopilot",
     "faster-whisper ASR",
-    "VideOCR",
-    "ElevenLabs TTS",
-    "Azure AI Speech",
-    "trình sửa SRT ảo hóa",
-    "FFmpeg NVENC",
-    "MCP Server",
-    "Plugin SDK",
+    "FFmpeg 9",
     "Windows mã nguồn mở",
   ],
   authors: [{ name: "qvinh8726", url: REPO_URL }],
@@ -66,7 +68,7 @@ export const metadata: Metadata = {
   openGraph: {
     title: TITLE,
     description:
-      "Công cụ desktop Windows mã nguồn mở tự động hóa trọn quy trình phụ đề & lồng tiếng video: ASR faster-whisper, ElevenLabs & Azure TTS, SRT ảo hóa, SQLite + SSE, MCP Server & CLI.",
+      "Studio v4 trên Windows: lồng tiếng đa nhân vật chuẩn -14 LUFS, tách vocal ONNX giữ nhạc nền, Dynamic Adaptive Blur không lộ vệt mờ, Mini Waveform Timeline, Batch Render & 46 công cụ MCP.",
     type: "website",
     locale: "vi_VN",
     siteName: "VietSub Studio",
@@ -75,7 +77,7 @@ export const metadata: Metadata = {
     card: "summary_large_image",
     title: TITLE,
     description:
-      "Douyin/MP4 → OCR hoặc ASR faster-whisper → Dịch AI song song → Sửa SRT ảo hóa → Lồng tiếng ElevenLabs/Azure → Render FFmpeg NVENC.",
+      "Multi-Zone OCR / ASR → Trí nhớ xuyên tập → Dynamic Blur & CapCut Pro ASS → Lồng tiếng đa vai -14 LUFS → Mini Waveform & QC → Batch Render & 46 công cụ MCP.",
   },
 };
 

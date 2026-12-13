@@ -224,11 +224,22 @@ export function DownloadHub() {
         </div>
       </div>
 
-      <p className="final-install">
-        Yêu cầu Windows 10/11 (64-bit). VideOCR, FFmpeg và trình duyệt cài thêm
-        theo nhu cầu sử dụng; ASR cục bộ chạy trực tiếp qua{" "}
-        <code>faster-whisper</code>.
-      </p>
+      <div className="install-notes" aria-label="Ghi chú FFmpeg và gói tăng tốc GPU tùy chọn">
+        <p className="final-install">
+          <strong>Yêu cầu &amp; FFmpeg:</strong> Windows 10/11 (64-bit) cùng{" "}
+          <strong>FFmpeg / FFprobe 7, 8 hoặc 9+</strong> trong <code>PATH</code>{" "}
+          (tự thích ứng <code>-/filter_complex</code> và{" "}
+          <code>-aac_coder fast</code>). Nhân ứng dụng chỉ 6 gói gọn nhẹ, chạy
+          mượt ngay bằng FFmpeg + DSP thuần Python.
+        </p>
+        <p className="final-install">
+          <strong>Gói tăng tốc GPU &amp; giọng đọc tùy chọn:</strong> Cài thêm
+          vào Python khi bật tách vocal ONNX (UVR / RoFormer), Diarization
+          neural hoặc Edge TTS — <code>onnxruntime-gpu</code> (NVIDIA CUDA) hoặc{" "}
+          <code>onnxruntime-directml</code> (AMD / Intel / NVIDIA DirectML),{" "}
+          <code>edge-tts</code> và <code>faster-whisper</code>.
+        </p>
+      </div>
     </Reveal>
   );
 }

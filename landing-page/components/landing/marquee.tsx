@@ -16,7 +16,7 @@ function Item({ item }: { item: MarqueeItem }) {
 
 /**
  * Static, grouped ecosystem layout replacing the auto-scrolling marquee
- * so every supported platform and v3 technology is readable at rest.
+ * so every supported platform and v4 technology is readable at rest.
  */
 export function Marquee({
   platforms,
@@ -39,7 +39,7 @@ export function Marquee({
         </ul>
       </div>
       <div className="ecosystem-group">
-        <h3 className="ecosystem-group-title">Công nghệ &amp; kiến trúc v3</h3>
+        <h3 className="ecosystem-group-title">Công nghệ &amp; kiến trúc v4</h3>
         <ul
           className="ecosystem-list ecosystem-tech"
           aria-label="Công nghệ và chuẩn"

@@ -65,7 +65,7 @@ try {
       assert.equal(response.status(), 200);
       await page.evaluate(() => document.fonts.ready);
       await page.waitForFunction(() => Boolean(window.SakugaFX));
-      assert.match(await page.title(), /v3\.3\.0/);
+      assert.match(await page.title(), /v4\.0\.1/);
       const tabs = page.getByRole("tab");
       assert.equal(await tabs.count(), 3);
       const snapshots = [];
@@ -245,7 +245,7 @@ try {
       );
       await quickVoice.click();
       await tabs.nth(0).click();
-      // All download surfaces share the exact v3.3.0 release target, and winget copy works.
+      // All download surfaces share the exact v4.0.1 release target, and winget copy works.
       const releaseLinks = await page
         .locator('a[href*="/releases/tag/"]')
         .evaluateAll((links) => links.map((link) => link.getAttribute("href")));
@@ -254,7 +254,7 @@ try {
         releaseLinks.every(
           (link) =>
             link ===
-            "https://github.com/qvinh8726/VietSub-Studio/releases/tag/v3.3.0",
+            "https://github.com/qvinh8726/VietSub-Studio/releases/tag/v4.0.1",
         ),
       );
       const wingetCode = await page.locator(".winget-code").innerText();

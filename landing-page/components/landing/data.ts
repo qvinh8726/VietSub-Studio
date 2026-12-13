@@ -1,6 +1,6 @@
 // One source of truth for every download surface.
-export const VERSION = "3.3.0";
-export const VERSION_SHORT = "3.3";
+export const VERSION = "4.0.1";
+export const VERSION_SHORT = "4.0";
 export const REPO_URL = "https://github.com/qvinh8726/VietSub-Studio";
 export const BUILD_URL = `${REPO_URL}/actions`;
 export const RELEASES_URL = `${REPO_URL}/releases`;
@@ -10,12 +10,12 @@ export const CHANGELOG_URL = `${REPO_URL}/blob/main/CHANGELOG.md`;
 export const WINGET_COMMAND = "winget install qvinh8726.VietSubStudio";
 
 export const HERO_PIPELINE_STEPS = [
-  "Douyin / MP4",
-  "OCR hoặc ASR",
-  "Dịch AI",
-  "Sửa SRT ảo hóa",
-  "Lồng tiếng TTS",
-  "Render FFmpeg",
+  "OCR đa vùng / ASR",
+  "Trí nhớ xuyên tập",
+  "Dynamic Blur & ASS",
+  "Lồng tiếng đa vai",
+  "Waveform & QC",
+  "Batch & MCP",
 ] as const;
 
 export type DownloadOption = {
@@ -37,7 +37,7 @@ export const DOWNLOAD_OPTIONS: DownloadOption[] = [
     title: "Windows Installer (.exe)",
     format: ".exe · onedir",
     description:
-      "Trình cài đặt chuẩn cho Windows 10/11 (64-bit). Tự tạo lối tắt Start Menu, gỡ cài đặt gọn gàng qua Windows Settings, cập nhật qua bộ cài mới hoặc winget và không dùng nén UPX.",
+      "Trình cài đặt chuẩn cho Windows 10/11 (64-bit). Tự tạo lối tắt Start Menu, gỡ cài đặt gọn gàng qua Windows Settings, hỗ trợ cập nhật qua bộ cài mới hoặc winget và không dùng nén UPX.",
     cta: `Tải Installer v${VERSION}`,
     href: RELEASE_URL,
     meta: "Windows 10/11 x64 · GitHub Releases · Kèm checksum SHA256",
@@ -49,10 +49,39 @@ export const DOWNLOAD_OPTIONS: DownloadOption[] = [
     title: "Bản Portable (.zip)",
     format: ".zip · giải nén chạy ngay",
     description:
-      "Giải nén là chạy ngay trên Windows 10/11 không cần quyền cài đặt. Hỗ trợ cập nhật 1-click xác thực chữ ký Ed25519 (.sig), tiện mang theo thư mục dự án hoặc dùng song song.",
+      "Giải nén là chạy ngay trên Windows 10/11 không cần quyền cài đặt. Hỗ trợ cập nhật 1-click xác thực chữ ký Ed25519 (.sig) fail-closed, tiện mang theo thư mục dự án hoặc dùng song song.",
     cta: `Tải Portable v${VERSION}`,
     href: RELEASE_URL,
     meta: "Windows 10/11 x64 · GitHub Releases · Kèm SHA256 & Ed25519 (.sig)",
+  },
+];
+
+export type ReleaseSummary = {
+  version: string;
+  date: string;
+  summary: string;
+  latest?: boolean;
+};
+
+export const RECENT_RELEASES: ReleaseSummary[] = [
+  {
+    version: "v4.0.1",
+    date: "12/2026",
+    summary:
+      "Tương thích hoàn toàn FFmpeg 9.1/8/7 (-/filter_complex & -aac_coder fast) và chuẩn hóa đường dẫn ngắn Windows 8.3.",
+    latest: true,
+  },
+  {
+    version: "v4.0.0",
+    date: "12/2026",
+    summary:
+      "Ra mắt Studio v4.0: Dynamic Adaptive Blur, phụ đề CapCut Pro, lồng tiếng đa nhân vật + tách vocal ONNX (-14 LUFS), Mini Waveform Timeline, Series Continuity Memory, Batch Render & 46 công cụ MCP.",
+  },
+  {
+    version: "v3.3.0",
+    date: "12/2026",
+    summary:
+      "Thanh Tab nhiều Project trong Auto Edit, hợp nhất Cao độ & Tốc độ TTS, tối ưu bố cục đối chiếu song song 3 cột.",
   },
 ];
 
@@ -71,70 +100,73 @@ export const PLATFORM_ITEMS: MarqueeItem[] = [
 ];
 
 export const TECH_ITEMS: MarqueeItem[] = [
+  { label: "Dynamic Adaptive Blur" },
+  { label: "CapCut Pro ASS Engine" },
+  { label: "Multi-Zone OCR" },
+  { label: "Speaker Diarization" },
+  { label: "UVR MDX-Net / RoFormer" },
+  { label: "Hybrid Gating" },
+  { label: "Mastering -14 LUFS" },
+  { label: "Mini Waveform 60fps" },
+  { label: "Series Continuity Memory" },
+  { label: "Batch Render Checkpoint" },
+  { label: "Pre-Publish QC Guard" },
+  { label: "46 MCP Autopilot Tools" },
   { label: "faster-whisper ASR" },
-  { label: "ElevenLabs TTS" },
-  { label: "Azure AI Speech" },
-  { label: "Windows DPAPI" },
+  { label: "ElevenLabs / Azure / Edge TTS" },
+  { label: "FFmpeg 7 / 8 / 9+" },
+  { label: "NVENC / QSV / AMF" },
   { label: "SQLite WAL + SSE" },
-  { label: "Virtual SRT Editor" },
-  { label: "OCR Prefetch Worker" },
-  { label: "Parallel AI Translate" },
-  { label: "Provider Registry" },
-  { label: "MCP Server" },
-  { label: "Plugin SDK" },
-  { label: "CLI automate.py" },
-  { label: "NVIDIA NVENC" },
-  { label: "VI / EN Bilingual UI" },
-  { label: "Ed25519 Signed" },
+  { label: "Windows DPAPI & Ed25519" },
 ];
 
 export const PIPELINE_STEPS = [
   {
-    title: "Bóc băng giọng nói hoặc quét chữ.",
-    label: "VIETSUB · OCR & ASR",
-    body: "Dán link Douyin, Bilibili, Xiaohongshu, Kuaishou, TikTok, YouTube hoặc mở file MP4/MKV. Bóc băng trực tiếp bằng ASR cục bộ faster-whisper hoặc VideOCR worker thường trú, rồi dịch AI song song có giới hạn tốc độ kèm Từ điển\u00a0Glossary.",
-    note: "faster-whisper ASR · OCR Worker · Dịch song song · Glossary JSON",
+    title: "Quét đa vùng hoặc bóc thoại. Nhớ xuyên tập.",
+    label: "VIETSUB · MULTI-ZONE OCR, ASR & CONTINUITY",
+    body: "Dán link Douyin, Bilibili, Xiaohongshu, Kuaishou, TikTok, YouTube hoặc mở MP4/MKV. Bóc băng bằng ASR cục bộ faster-whisper hoặc Multi-Zone OCR tracking khung chữ từng câu, rồi dịch AI song song có Hồ sơ Series & Trí nhớ xuyên tập (10 tập gần nhất) giữ chuẩn nhân vật và xưng\u00a0hô.",
+    note: "Multi-Zone OCR · faster-whisper ASR · Series Profile · Continuity Memory",
     icon: "scan",
   },
   {
-    title: "Sửa SRT mượt. Lồng tiếng chuẩn.",
-    label: "AUTO EDIT · VIRTUAL SRT & TTS",
-    body: "Biên tập file lớn mượt mà trên Trình sửa SRT ảo hóa (kiểm tra CPS, giãn câu, dời mốc, xuất WebVTT/song ngữ), gắn phụ đề động ASS, lồng tiếng ElevenLabs hoặc Azure AI Speech tới 20.000 câu / 12 giờ và render FFmpeg\u00a0NVENC.",
-    note: "Virtual SRT · ElevenLabs / Azure DPAPI · FFmpeg NVENC / CPU",
+    title: "Xóa sub sạch. Lồng tiếng đa vai chuẩn -14 LUFS.",
+    label: "STUDIO V4 · BLUR ĐỘNG, WAVEFORM & ĐA NHÂN VẬT",
+    body: "Dynamic Adaptive Blur (maskedmerge) tự bật/tắt theo khung chữ không lộ vệt mờ, phụ đề CapCut Pro tự ngắt dòng & tô màu từ khóa. Phân cụm giọng nói (Diarization), tách vocal ONNX kèm Hybrid Gating giữ trọn tiếng động/nhạc nền và chỉnh trực tiếp trên Mini Waveform Timeline nghe thử < 0,5\u00a0giây.",
+    note: "Dynamic Blur · CapCut Pro ASS · Voice Cast · UVR/RoFormer · -14 LUFS",
     icon: "edit",
   },
   {
-    title: "Xuất bản an toàn. Mở rộng cho AI.",
-    label: "PUBLISH HUB & HỆ SINH THÁI V3",
-    body: "Hàng đợi SQLite bền vững cùng tiến độ thời gian thực qua SSE. Đăng đa nền tảng với Assisted Upload và YouTube Data API v3; tự động hóa và mở rộng qua Provider Registry, MCP Server, Plugin SDK và CLI\u00a0automate.py.",
-    note: "SQLite WAL · SSE · Provider Registry · MCP · Plugin SDK · CLI",
+    title: "Kiểm duyệt tự động. Xuất hàng loạt cả series.",
+    label: "QC GUARD · BATCH RENDER & 46 CÔNG CỤ MCP",
+    body: "Pre-Publish QC Guard tự chấm điểm 0–100 (sót chữ Hán, tua tốc độ, sai glossary, lệch -14 LUFS) và AI tự sửa nhiều vòng. Batch Render toàn bộ tab có checkpoint khôi phục 6 pha, mở rộng 46 công cụ MCP cho AI Agent tự chạy cả thư mục video và xuất bản an toàn qua Publish\u00a0Hub.",
+    note: "Pre-Publish QC · Batch Checkpoint · 46 MCP Tools · Publish Hub",
     icon: "publish",
   },
 ] as const;
 
 export const FAQS = [
   {
-    q: "Tôi nên chọn bản cài đặt nào cho Windows 10/11?",
-    a: "VietSub Studio v3.3.0 phát hành trên GitHub Releases với ba cách cài đặt cho Windows 10/11 (64-bit): Windows Installer (.exe) tiện lợi với lối tắt Start Menu, bản Portable (.zip) giải nén chạy ngay không cần cài, và lệnh cài nhanh qua winget. Cả bản cài đặt lẫn Portable đều tắt nén UPX để hạn chế báo nhầm diệt virus; bản Windows Installer (.exe) đi kèm tệp kiểm tra SHA256 (cập nhật qua bộ cài mới hoặc winget), còn bản Portable (.zip) đi kèm SHA256 cùng chữ ký số Ed25519 (.sig) và hỗ trợ cập nhật 1-click trong ứng dụng.",
+    q: `Có gì mới trong VietSub Studio v${VERSION} và bản nâng cấp lớn v4.0?`,
+    a: `Bản v${VERSION} hoàn thiện tương thích FFmpeg 9.1 (và FFmpeg 7/8) trên toàn bộ pipeline Studio v4 bằng bộ dò cờ -/filter_complex và -aac_coder fast, đồng thời chuẩn hóa đường dẫn ngắn Windows 8.3. Bản nâng cấp lớn v4.0 bổ sung không gian Studio v4.0 ngay trên Auto Edit với 5 trụ cột: Dynamic Adaptive Blur (maskedmerge) & phụ đề chuẩn CapCut Pro; Lồng tiếng đa nhân vật (Diarization + Voice Cast), tách vocal ONNX (UVR MDX-Net / RoFormer) kèm Hybrid Gating và chuẩn -14 LUFS; Mini Waveform Timeline 60fps nghe thử < 0,5 giây; Hồ sơ Series, Trí nhớ xuyên tập (10 tập) & Batch Render toàn bộ tab; cùng Pre-Publish QC Guard và 46 công cụ MCP Autopilot.`,
   },
   {
-    q: "ASR cục bộ (faster-whisper) khác và bổ trợ VideOCR thế nào?",
-    a: "Khi video không có phụ đề cứng (hardsub), chữ nền phức tạp hoặc bạn muốn bóc băng trực tiếp từ lời thoại, ASR cục bộ dùng faster-whisper xử lý âm thanh ngay trên máy và tích hợp xuyên suốt cả luồng VietSub lẫn Auto Edit. Khi cần quét chữ trên khung hình, VideOCR có thể tự dò đường dẫn cài đặt cùng OCR worker thường trú chạy trước video kế tiếp trong hàng đợi khi GPU rảnh.",
+    q: "Tôi nên chọn bản cài đặt nào cho Windows 10/11 và cần cài thêm gói gì?",
+    a: `VietSub Studio v${VERSION} phát hành trên GitHub Releases với ba cách cài đặt cho Windows 10/11 (64-bit): Windows Installer (.exe), bản Portable (.zip) giải nén chạy ngay kèm chữ ký Ed25519 (.sig) cập nhật 1-click, và lệnh cài nhanh qua winget (tất cả đều tắt nén UPX). Cần có FFmpeg/FFprobe (hỗ trợ đầy đủ FFmpeg 7, 8 và 9+) trong PATH. Nhân ứng dụng gọn nhẹ chạy được ngay bằng FFmpeg + DSP thuần Python; nếu muốn tăng tốc GPU cho tách vocal ONNX / nhận diện người nói hoặc dùng Edge TTS, có thể cài thêm tùy chọn onnxruntime-gpu (CUDA), onnxruntime-directml (AMD/Intel/NVIDIA trên Windows), edge-tts và faster-whisper.`,
   },
   {
-    q: "ElevenLabs, Azure AI Speech và mã hóa API key bằng DPAPI hoạt động ra sao?",
-    a: "v3.0.0 bổ sung hai nhà cung cấp TTS chính thức là ElevenLabs (eleven_flash_v2_5, eleven_multilingual_v2) và Azure AI Speech bên cạnh CapCut TTS (dịch vụ không chính thức). Hệ thống hỗ trợ xử lý file SRT dài tới 20.000 câu hoặc 12 giờ. Toàn bộ API key, cookie và OAuth2 token được lưu mã hóa bằng Windows DPAPI trên máy bạn, đồng thời bị che tự động khỏi file nhật ký và gói chẩn đoán.",
+    q: "Dynamic Adaptive Blur và phụ đề chuẩn CapCut Pro hoạt động ra sao?",
+    a: "Multi-Zone OCR theo dõi khung chữ (ocr_bboxes) cho từng câu trên nhiều vùng cùng lúc. Bộ mặt nạ alpha động Dynamic Adaptive Blur (FFmpeg maskedmerge) tự bật/tắt mượt mà với hysteresis 350ms, fade 100ms và feather 10px — chỉ làm mờ khi có chữ gốc nên không lộ vệt mờ ở cảnh trống và không chớp giật. Bộ phụ đề CapCut Pro ASS tự ngắt dòng theo ngữ nghĩa tiếng Việt (bảo vệ cụm danh từ và xưng hô), tô sáng 1–2 từ khóa đắt giá mỗi câu, hỗ trợ hiệu ứng pop-in, chống đè đa nhân vật và lưới Safe Zone 9:16 / 16:9.",
   },
   {
-    q: "Kiến trúc v3.0 (SQLite, SSE, Trình sửa SRT ảo hóa, giao diện VI/EN) cải thiện gì?",
-    a: "Hàng đợi chuyển sang SQLite (chế độ WAL) giúp lưu bền trạng thái và tự ghi nhận job gián đoạn sau khi tắt mở lại app. Tiến độ thật và ETA được đẩy thời gian thực qua SSE thay vì polling liên tục. Dịch AI qua API chạy song song có giới hạn tốc độ và tự lùi theo Retry-After. Trình sửa SRT ảo hóa giúp cuộn mượt file hàng chục nghìn câu, hỗ trợ kiểm tra tốc độ đọc (CPS), giãn câu, dời mốc, xuất WebVTT/SRT song ngữ, và toàn bộ giao diện ứng dụng hỗ trợ song ngữ Việt / Anh.",
+    q: "Lồng tiếng đa nhân vật, tách giọng gốc AI và chuẩn -14 LUFS có cần card NVIDIA?",
+    a: "Không bắt buộc có GPU NVIDIA. Studio v4 tự phân cụm giọng nói (ONNX WeSpeaker/CAM++ hoặc fallback DSP theo cao độ F0), lưu bảng phân vai Voice Cast theo từng bộ phim và tách giọng gốc bằng ONNX UVR MDX-Net / Mel-Band RoFormer kết hợp Hybrid Gating giữ 100% tiếng súng, nhạc nền, tiếng cười ở khoảng lặng > 500ms. Hệ thống tự rút gọn câu dài tránh tua giọng, hỗ trợ nói chồng đa làn, chuẩn hóa âm lượng EBU R128 -14 LUFS và tự chọn GPU (NVENC / QSV / AMF) hoặc CPU libx264; gói tăng tốc ONNX hỗ trợ cả onnxruntime-gpu (NVIDIA) lẫn onnxruntime-directml (AMD/Intel/NVIDIA).",
   },
   {
-    q: "Provider Registry, MCP Server, Plugin SDK và CLI automate.py dùng để làm gì?",
-    a: "Kiến trúc Provider Registry của v3.0.0 chuẩn hóa cách đăng ký nguồn tải, OCR, ASR, dịch AI, TTS và xuất bản. Nhà phát triển và người dùng nâng cao có thể viết phần mở rộng qua Plugin SDK, tích hợp quy trình vào script bằng CLI automate.py (cùng tài liệu OpenAPI 3.1 cục bộ), hoặc kết nối AI agent qua MCP Server cục bộ để điều phối tác vụ có kiểm soát token.",
+    q: "Hồ sơ Series, Trí nhớ xuyên tập và Batch Render giúp gì khi làm phim dài tập?",
+    a: "Thay vì chỉnh tay lại từ đầu mỗi tập, Hồ sơ Series (series_profile.json) lưu trọn bộ vùng crop, Dynamic Blur, style phụ đề, từ điển Glossary và bảng phân vai Voice Cast. Trí nhớ xuyên tập (Continuity Memory) tự động lưu tuyến nhân vật, quan hệ xưng hô A → B và tóm tắt 10 tập gần nhất để đưa vào prompt dịch cho các tập kế tiếp. Batch Render cho phép xuất hàng loạt toàn bộ tab đang mở theo mẫu tên {series}_{ep} với checkpoint atomic 6 giai đoạn tự khôi phục nếu bị gián đoạn.",
   },
   {
-    q: "Tôi có cần card NVIDIA? Dữ liệu cá nhân và Publish Hub được bảo vệ thế nào?",
-    a: "Không bắt buộc có GPU NVIDIA: app tự kiểm tra khả năng h264_nvenc thực tế và tự động chuyển sang CPU libx264 khi cần. Video được xử lý cục bộ trên máy bạn; chỉ văn bản cần dịch hoặc lồng tiếng mới gửi tới nhà cung cấp AI/TTS bạn chọn, và video chỉ tải lên kênh khi bạn xác nhận trong Publish Hub (chế độ Assisted Upload mặc định an toàn hoặc YouTube Data API v3 qua OAuth2 PKCE). Khi dọn video nguồn hàng loạt, tệp .vi.srt luôn được giữ lại mặc định.",
+    q: "Pre-Publish QC Guard, 46 công cụ MCP Autopilot và bảo mật dữ liệu hoạt động ra sao?",
+    a: "Trước khi xuất bản, Pre-Publish QC Guard chấm điểm 0–100 trên 6 nhóm luật (sót chữ Hán/CJK, tốc độ TTS quá nhanh, sai thuật ngữ glossary, CPS/tràn dòng, lệch tiếng-hình và lệch chuẩn -14 LUFS), cho phép bấm lỗi nhảy thẳng mốc video hoặc để AI Auto-Fix tự sửa nhiều vòng. MCP Server cục bộ (stdio / HTTP loopback có token bảo vệ) mở rộng lên 46 công cụ và 9 tài nguyên giúp AI Agent tự xử lý trọn bộ cả thư mục video. Video chạy cục bộ trên máy bạn; API key (ElevenLabs, Azure AI Speech, LLM) mã hóa bằng Windows DPAPI và video chỉ đăng qua Publish Hub (Assisted Upload hoặc YouTube Data API v3) khi bạn xác nhận.",
   },
 ];

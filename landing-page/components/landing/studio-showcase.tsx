@@ -477,11 +477,11 @@ function VietSubPanel({ enabled, id }: PanelProps) {
           <span>01</span> TỪ VIDEO ĐẾN TIẾNG VIỆT
         </div>
         <p className="studio-panel-intro">
-          Chọn nguồn video, bật VideOCR hoặc ASR cục bộ faster-whisper rồi để
-          Studio dịch song song theo Từ điển Glossary.
+          Chọn nguồn video, bật Multi-Zone OCR hoặc ASR cục bộ faster-whisper
+          rồi để Studio dịch song song kèm Hồ sơ Series &amp; Trí nhớ xuyên tập.
         </p>
         <fieldset className="studio-fieldset studio-mode-fieldset">
-          <legend className="studio-field-label">Chế độ trích xuất v3.0</legend>
+          <legend className="studio-field-label">Chế độ trích xuất v4.0</legend>
           <div className="studio-mode-switch">
             <button
               type="button"
@@ -615,9 +615,9 @@ function VietSubPanel({ enabled, id }: PanelProps) {
           </div>
         </div>
         <p className="studio-truth-note">
-          OCR worker thường trú đọc trước video kế tiếp khi GPU rảnh. HTTP Range
-          ×6 chỉ khi máy chủ hỗ trợ; gặp Captcha, app hiện trình duyệt để xác
-          minh.
+          Multi-Zone OCR theo dõi khung chữ từng câu cho Dynamic Blur; Trí nhớ
+          xuyên tập lưu 10 tập gần nhất. HTTP Range ×6 khi máy chủ hỗ trợ; gặp
+          Captcha, app hiện trình duyệt để xác minh.
         </p>
         <span className="studio-sr-only" role="status" aria-live="polite">
           {announcement}
@@ -682,7 +682,10 @@ function AutoEditPanel({ enabled, reduced, id }: PanelProps) {
     <div className="studio-stage-grid">
       <div className="studio-media-column">
         <div className="studio-scene studio-edit-scene">
-          <SceneBadges label="BẢN DỰNG MÔ PHỎNG" source="NVENC / FFmpeg" />
+          <SceneBadges
+            label="BẢN DỰNG MÔ PHỎNG · V4"
+            source="NVENC / FFmpeg 7–9+"
+          />
           <div className="studio-photo-credit" aria-hidden="true">
             <span>MỘT CHÚT BÌNH YÊN</span>
             <span>Giữ lại điều mình yêu.</span>
@@ -738,16 +741,17 @@ function AutoEditPanel({ enabled, reduced, id }: PanelProps) {
       </div>
       <div className="studio-controls">
         <h2>
-          Sửa SRT mượt mà.
+          Xóa sub không vệt mờ.
           <br />
-          <span>Giọng đọc tự nhiên.</span>
+          <span>Lồng tiếng đa vai chuẩn -14 LUFS.</span>
         </h2>
         <div className="studio-step-label">
-          <span>02</span> SRT ẢO HÓA &amp; LỒNG TIẾNG CHÍNH THỨC
+          <span>02</span> DYNAMIC BLUR, TIMELINE &amp; ĐA NHÂN VẬT
         </div>
         <p className="studio-panel-intro">
-          Che chữ gốc, biên tập trên trình sửa SRT ảo hóa, chọn TTS chính thức
-          và xuất bản dựng FFmpeg NVENC.
+          Bật Dynamic Adaptive Blur, phụ đề CapCut Pro, phân vai đa nhân vật
+          kèm tách vocal ONNX và nghe thử từng câu dưới 0,5 giây trên Mini
+          Waveform Timeline.
         </p>
         <div className="studio-switches">
           <StudioSwitch
@@ -755,21 +759,21 @@ function AutoEditPanel({ enabled, reduced, id }: PanelProps) {
             onChange={() => setBlur(!blur)}
             icon={ScanLine}
             title="Che chữ Trung"
-            description="Mô phỏng vùng boxblur"
+            description="Dynamic Adaptive Blur (maskedmerge) theo khung chữ"
           />
           <StudioSwitch
             checked={burn}
             onChange={() => setBurn(!burn)}
             icon={Subtitles}
             title="Burn sub Việt"
-            description="Phụ đề tĩnh hoặc ASS động vào khung hình"
+            description="CapCut Pro ASS: ngắt dòng ngữ nghĩa, nhấn từ khóa & pop-in"
           />
           <StudioSwitch
             checked={tts}
             onChange={() => setTts(!tts)}
             icon={AudioLines}
             title="Lồng tiếng TTS"
-            description="ElevenLabs, Azure AI Speech hoặc CapCut · tới 20.000 câu"
+            description="Đa nhân vật, tách vocal AI, Auto-Shorten & -14 LUFS"
           />
           <StudioSwitch
             checked={speed === 1.15 && pitch === 2}
@@ -841,10 +845,10 @@ function AutoEditPanel({ enabled, reduced, id }: PanelProps) {
           </fieldset>
         </div>
         <p className="studio-truth-note">
-          ElevenLabs (<code>eleven_flash_v2_5</code> /{" "}
-          <code>eleven_multilingual_v2</code>) và Azure AI Speech lưu key mã hóa
-          DPAPI, hỗ trợ SRT tới 20.000 câu / 12 giờ. CapCut là dịch vụ không
-          chính thức; gói CapCut Draft vẫn mang tính thử nghiệm.
+          Studio v4 hỗ trợ ElevenLabs, Azure AI Speech (mã hóa DPAPI), edge-tts
+          và nhân bản giọng cục bộ; tách vocal ONNX kèm Hybrid Gating giữ nhạc
+          nền chuẩn -14 LUFS. CapCut là dịch vụ không chính thức; gói CapCut
+          Draft vẫn mang tính thử nghiệm.
         </p>
       </div>
     </div>
@@ -932,7 +936,7 @@ function PublishPanel({ id }: PanelProps) {
         <div className="studio-publish-art">
           <div className="studio-publish-art-top">
             <span className="studio-editorial-kicker">
-              SQLITE WAL · SSE LIVE
+              PRE-PUBLISH QC · BATCH · 46 MCP
             </span>
             <span className="studio-draft-badge">
               <span />
@@ -1000,8 +1004,9 @@ function PublishPanel({ id }: PanelProps) {
           <span>03</span> ĐƯA CÂU CHUYỆN ĐI XA HƠN
         </div>
         <p className="studio-panel-intro">
-          Chọn nhiều hồ sơ độc lập, quản lý hàng đợi SQLite bền vững và lên lịch
-          cục bộ. Bạn luôn là người duyệt đăng.
+          Chạy Pre-Publish QC Guard &amp; Batch Render toàn bộ tab, chọn nhiều
+          hồ sơ độc lập trên hàng đợi SQLite và lên lịch cục bộ. Bạn luôn là
+          người duyệt đăng.
         </p>
         <fieldset className="studio-fieldset">
           <legend className="studio-field-label">
@@ -1131,7 +1136,7 @@ export function StudioShowcase() {
                 <Clapperboard size={15} aria-hidden="true" />
               </span>
               Creator workbench v{VERSION_SHORT}
-              <span className="studio-project-name">/ song-nui.project</span>
+              <span className="studio-project-name">/ song-nui.vss.json</span>
             </span>
             <span className="studio-demo-badge">
               <Sparkles size={12} aria-hidden="true" />

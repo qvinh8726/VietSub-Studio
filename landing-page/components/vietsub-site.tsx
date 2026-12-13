@@ -18,6 +18,7 @@ import {
   FAQS,
   HERO_PIPELINE_STEPS,
   PLATFORM_ITEMS,
+  RECENT_RELEASES,
   RELEASE_URL,
   REPO_URL,
   TECH_ITEMS,
@@ -43,7 +44,7 @@ const SOFTWARE_JSON_LD = {
   url: REPO_URL,
   downloadUrl: RELEASE_URL,
   description:
-    "Công cụ desktop Windows mã nguồn mở tự động hóa trọn quy trình làm phụ đề và lồng tiếng video: tải Douyin/MP4, OCR hoặc ASR cục bộ faster-whisper, dịch AI song song, trình sửa SRT ảo hóa, lồng tiếng ElevenLabs & Azure AI Speech bảo mật DPAPI và render FFmpeg NVENC.",
+    "Công cụ desktop Windows mã nguồn mở nâng tầm lên Studio v4: lồng tiếng đa nhân vật chuẩn -14 LUFS với tách giọng gốc ONNX (UVR MDX-Net / RoFormer) và Hybrid Gating, xóa sub Dynamic Adaptive Blur không lộ vệt mờ, phụ đề CapCut Pro, Mini Waveform Timeline 60fps, Hồ sơ Series & Trí nhớ xuyên tập, Batch Render, Pre-Publish QC Guard, 46 công cụ MCP và tương thích FFmpeg 7/8/9+.",
   offers: {
     "@type": "Offer",
     price: "0",
@@ -87,14 +88,16 @@ export default function VietSubSite() {
               >
                 <span className="release-tag">MỚI · v{VERSION}</span>
                 <span>
-                  ASR faster-whisper · ElevenLabs &amp; Azure TTS · Kiến trúc v3
+                  Studio v4 · Lồng tiếng đa vai · Dynamic Blur · 46 công cụ MCP
                 </span>
                 <ArrowUpRight size={14} aria-hidden="true" />
               </a>
               <h1 id="hero-title">
-                Phụ đề &amp; lồng tiếng video.
+                Lồng tiếng đa nhân vật.
                 <br />
-                <span className="hero-emphasis">Tự động trọn quy trình.</span>
+                <span className="hero-emphasis">
+                  Xóa sub sạch, dựng phim tự động.
+                </span>
               </h1>
               <p className="hero-workflow" aria-label="Quy trình xử lý tự động">
                 {HERO_PIPELINE_STEPS.map((step, index) => (
@@ -107,10 +110,11 @@ export default function VietSubSite() {
                 ))}
               </p>
               <p className="hero-sub">
-                Công cụ desktop Windows mã nguồn mở tự động hóa trọn quy trình
-                làm phụ đề &amp; lồng tiếng video — từ Douyin/MP4, bóc băng OCR
-                hoặc ASR cục bộ, dịch AI song song đến trình sửa SRT ảo hóa,
-                lồng tiếng TTS chính thức và render FFmpeg.
+                Công cụ desktop Windows mã nguồn mở nâng tầm lên{" "}
+                <strong>Studio v4</strong> — lồng tiếng đa nhân vật chuẩn phòng
+                thu, xóa sub thông minh không lộ vệt mờ, dựng timeline sóng âm
+                trực quan và tự động hóa hàng loạt tập với Pre-Publish QC &amp;
+                46 công cụ&nbsp;MCP.
               </p>
               <div className="hero-actions">
                 <SakugaCta
@@ -131,10 +135,10 @@ export default function VietSubSite() {
           <div className="wrap hero-studio" id="demo">
             <div className="showcase-label-row">
               <span className="eyebrow">
-                <span className="live-dot" /> MỘT STUDIO. TRỌN QUY TRÌNH V3.0.
+                <span className="live-dot" /> MỘT STUDIO. TRỌN QUY TRÌNH V4.0.
               </span>
               <span className="studio-invite">
-                Thử tương tác ASR, OCR, TTS &amp; Publish{" "}
+                Thử tương tác OCR, ASR, TTS &amp; Publish{" "}
                 <ArrowDown size={13} aria-hidden="true" />
               </span>
             </div>
@@ -161,21 +165,24 @@ export default function VietSubSite() {
               <h2 id="pipeline-title">
                 Một quy trình liền mạch.
                 <br />
-                <span className="serif-note">Không còn bước rời rạc.</span>
+                <span className="serif-note">
+                  Từ từng clip lẻ đến trọn bộ series.
+                </span>
               </h2>
               <p className="section-body">
-                Nối gọn từ tải nguồn, bóc băng bằng OCR hoặc ASR cục bộ, dịch AI
-                song song, biên tập SRT ảo hóa, lồng tiếng chính thức đến render
-                FFmpeg và xuất&nbsp;bản.
+                Nối gọn từ tải nguồn, Multi-Zone OCR hoặc ASR cục bộ, dịch AI
+                nhớ xuyên tập, xóa sub Dynamic Blur &amp; lồng tiếng đa nhân vật
+                chuẩn <code>-14 LUFS</code>, kiểm duyệt QC đến Batch Render và
+                xuất&nbsp;bản.
               </p>
             </Reveal>
             <PipelineBeam />
             <Reveal className="workflow-caption">
               <ShieldCheck size={15} aria-hidden="true" />
               <p>
-                Hàng đợi lưu bền trong SQLite WAL và đẩy tiến độ trực tiếp qua
-                SSE. Bạn luôn làm chủ tệp trên máy và duyệt nội dung trước khi
-                xuất bản.
+                Hàng đợi lưu bền trong SQLite WAL, đẩy tiến độ trực tiếp qua SSE
+                và tương thích đầy đủ FFmpeg 7/8/9+. Bạn luôn làm chủ tệp trên
+                máy và duyệt nội dung trước khi xuất bản.
               </p>
             </Reveal>
           </div>
@@ -190,15 +197,17 @@ export default function VietSubSite() {
             <Reveal className="section-head split-head">
               <div>
                 <h2 id="features-title">
-                  Mạnh ở kiến trúc lõi.
+                  Năm trụ cột Studio v4.0.
                   <br />
-                  <span className="serif-note">Sẵn sàng để mở rộng.</span>
+                  <span className="serif-note">
+                    Chuẩn phòng thu. Tự động trọn&nbsp;tập.
+                  </span>
                 </h2>
               </div>
               <p className="section-body">
-                ASR cục bộ, TTS chính thức bảo mật DPAPI, trình sửa SRT ảo hóa,
-                SQLite + SSE, giao diện song ngữ VI/EN cùng hệ sinh thái mở rộng
-                MCP &amp; Plugin&nbsp;SDK.
+                Dynamic Adaptive Blur, phụ đề CapCut Pro, lồng tiếng đa vai tách
+                vocal ONNX chuẩn -14 LUFS, Mini Waveform Timeline, Series Memory
+                &amp; Batch Render, Pre-Publish QC cùng 46 công cụ&nbsp;MCP.
               </p>
             </Reveal>
             <BentoGrid />
@@ -214,7 +223,7 @@ export default function VietSubSite() {
               </h2>
               <p>
                 Hỗ trợ link nền tảng quen thuộc lẫn tệp MP4/MKV cục bộ, cùng hệ
-                công nghệ v3.0 tối ưu cho&nbsp;Windows.
+                công nghệ v4.0 tối ưu cho&nbsp;Windows.
               </p>
             </Reveal>
           </div>
@@ -235,13 +244,41 @@ export default function VietSubSite() {
             <Reveal className="faq-intro">
               <h2 id="faq-title">
                 Những câu hỏi <br />
-                <span className="serif-note">thường gặp về v3.0.</span>
+                <span className="serif-note">thường gặp về v4.0.</span>
               </h2>
               <p className="section-body">
                 Công cụ mã nguồn mở minh bạch bắt đầu từ mô tả đúng sự thật. Đây
                 là cách VietSub Studio v{VERSION} vận hành trên máy Windows
                 của&nbsp;bạn.
               </p>
+              <div className="release-highlights" aria-label="Bản cập nhật gần đây">
+                <div className="release-highlights-head">
+                  <h3>Bản cập nhật gần đây</h3>
+                  <a
+                    href={CHANGELOG_URL}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="release-highlights-link"
+                  >
+                    CHANGELOG.md <ArrowUpRight size={13} aria-hidden="true" />
+                  </a>
+                </div>
+                <ol className="release-highlights-list">
+                  {RECENT_RELEASES.map((release) => (
+                    <li key={release.version}>
+                      <div className="release-item-meta">
+                        <span
+                          className={`release-ver-chip ${release.latest ? "is-latest" : ""}`}
+                        >
+                          {release.version}
+                        </span>
+                        <span className="release-date">{release.date}</span>
+                      </div>
+                      <p>{release.summary}</p>
+                    </li>
+                  ))}
+                </ol>
+              </div>
               <a
                 href={`${REPO_URL}#readme`}
                 target="_blank"
@@ -256,8 +293,9 @@ export default function VietSubSite() {
                 <p>
                   <strong>Video &amp; khóa bí mật ở lại trên máy bạn.</strong>
                   <br />
-                  ASR, OCR và render FFmpeg chạy cục bộ; API key mã hóa bằng
-                  Windows DPAPI. Video chỉ tải lên kênh khi bạn xác nhận đăng.
+                  ASR, OCR, tách vocal ONNX và render FFmpeg chạy cục bộ; API
+                  key mã hóa bằng Windows DPAPI. Video chỉ tải lên kênh khi bạn
+                  xác nhận đăng.
                 </p>
               </div>
             </Reveal>

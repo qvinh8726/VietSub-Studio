@@ -8,16 +8,16 @@ import {
   Cpu,
   Database,
   FileCheck2,
-  Languages,
   Layers3,
   LockKeyhole,
-  Mic,
-  Plug,
+  Play,
   Radio,
   ScanText,
+  ShieldCheck,
   Sparkles,
   Subtitles,
   Terminal,
+  Users,
   Zap,
 } from "lucide-react";
 import { motion } from "motion/react";
@@ -45,7 +45,9 @@ function Card({
   );
 }
 
-const ASR_WAVE = [16, 28, 20, 34, 24, 30, 14, 32, 26, 18, 35, 22, 29, 17, 25];
+const TIMELINE_WAVE = [
+  14, 28, 22, 34, 24, 30, 12, 32, 26, 18, 35, 22, 29, 17, 25,
+];
 
 export function BentoGrid() {
   const ref = useRef<HTMLDivElement>(null);
@@ -92,42 +94,33 @@ export function BentoGrid() {
       <Card className="bento-asr">
         <div className="bento-topline">
           <span className="bento-icon sun-icon">
-            <Mic size={20} aria-hidden="true" />
+            <Subtitles size={20} aria-hidden="true" />
           </span>
-          <span className="feature-badge">MỚI · ASR CỤC BỘ + OCR</span>
+          <span className="feature-badge">
+            STUDIO V4 · DYNAMIC BLUR &amp; CAPCUT PRO
+          </span>
         </div>
         <h3>
-          Bóc băng bằng faster-whisper.
+          Dynamic Adaptive Blur &amp;
           <br />
-          Thay thế hoặc bổ trợ OCR.
+          Phụ đề chuẩn CapCut Pro.
         </h3>
         <p>
-          Trích xuất lời thoại trực tiếp bằng <code>faster-whisper</code> chạy
-          cục bộ trên máy cho cả <strong>VietSub</strong> lẫn{" "}
-          <strong>Auto Edit</strong> khi video không có phụ đề cứng. Song song
-          đó, <strong>OCR worker thường trú</strong> tự đọc trước video tiếp
-          theo trong hàng đợi khi GPU rảnh, kết hợp tải đa luồng HTTP Range.
+          Che đa vùng với <strong>Multi-Zone OCR</strong> và mặt nạ{" "}
+          <code>maskedmerge</code> tự bật/tắt mượt theo khung chữ (hysteresis{" "}
+          <code>350ms</code>, fade <code>100ms</code>, feather{" "}
+          <code>10px</code>) không lộ vệt mờ ở cảnh trống. Ngắt dòng theo{" "}
+          <strong>ngữ nghĩa tiếng Việt</strong>, tự tô màu nhấn từ khóa, hiệu
+          ứng <strong>pop-in</strong> và lưới{" "}
+          <strong>Safe Zone 9:16 / 16:9</strong>.
         </p>
         <div className="asr-dual-art" aria-hidden="true">
           <div className="asr-track-box">
             <div className="asr-track-head">
               <span>
-                <Mic size={12} /> ASR · faster-whisper
+                <ScanText size={12} /> Dynamic Blur · maskedmerge
               </span>
-              <span className="asr-pill-mint">VIETSUB + AUTO EDIT</span>
-            </div>
-            <div className="asr-mini-wave">
-              {ASR_WAVE.map((height, index) => (
-                <i key={index} style={{ height: `${height}px` }} />
-              ))}
-            </div>
-          </div>
-          <div className="asr-track-box">
-            <div className="asr-track-head">
-              <span>
-                <ScanText size={12} /> OCR WORKER THƯỜNG TRÚ
-              </span>
-              <span className="asr-pill-sun">PREFETCH GPU</span>
+              <span className="asr-pill-sun">KHÔNG LỘ VỆT MỜ</span>
             </div>
             <div className="range-streams">
               {Array.from({ length: 3 }, (_, i) => (
@@ -135,215 +128,240 @@ export function BentoGrid() {
                   <i
                     style={{
                       animationDelay: `${i * -0.7}s`,
-                      width: `${52 + i * 16}%`,
+                      width: `${56 + i * 16}%`,
                     }}
                   />
-                  <b>0{i + 1}</b>
+                  <b>Z{i + 1}</b>
                 </span>
               ))}
             </div>
           </div>
+          <div className="asr-track-box">
+            <div className="asr-track-head">
+              <span>
+                <Sparkles size={12} /> CapCut Pro ASS
+              </span>
+              <span className="asr-pill-mint">SAFE ZONE 9:16 · 16:9</span>
+            </div>
+            <div className="v4-sub-preview">
+              <p>
+                Giữ nguyên <strong>khí chất</strong>
+                <br />
+                trong từng <em>khung hình</em>
+              </p>
+              <span>Pop-in · Ngắt dòng ngữ nghĩa · 5 Preset JSON</span>
+            </div>
+          </div>
         </div>
         <span className="bento-footnote">
-          <span className="live-dot" /> Tự dò đường dẫn VideOCR · Xử lý âm thanh
-          &amp; khung hình ngay trên máy.
+          <span className="live-dot" /> Tự chọn GPU (NVENC / QSV / AMF) hoặc CPU
+          x264 · Tương thích FFmpeg 7/8/9+.
         </span>
       </Card>
 
       <Card className="bento-tts">
         <div className="bento-topline">
           <span className="bento-icon mint-icon">
-            <AudioLines size={20} aria-hidden="true" />
+            <Users size={20} aria-hidden="true" />
           </span>
-          <span className="feature-badge mint-badge">TTS CHÍNH THỨC</span>
+          <span className="feature-badge mint-badge">
+            ĐA NHÂN VẬT &amp; TÁCH VOCAL AI
+          </span>
         </div>
         <h3>
-          ElevenLabs &amp; Azure Speech.
+          Lồng tiếng đa nhân vật &amp;
           <br />
-          Bảo mật khóa bằng DPAPI.
+          Tách giọng gốc chuẩn -14 LUFS.
         </h3>
         <p>
-          Hỗ trợ TTS chính thức <strong>ElevenLabs</strong> (
-          <code>eleven_flash_v2_5</code> / <code>eleven_multilingual_v2</code>)
-          và <strong>Azure AI Speech</strong> bên cạnh CapCut TTS. Mọi API key,
-          cookie và token đều mã hóa bằng <strong>Windows DPAPI</strong>; xử lý
-          bền bỉ file SRT dài tới <strong>20.000 câu / 12 giờ</strong>.
+          Phân cụm giọng nói (<strong>Diarization</strong>) kèm bảng phân vai{" "}
+          <strong>Voice Cast</strong> lưu theo phim. Tách vocal ONNX (
+          <strong>UVR MDX-Net / RoFormer</strong>) với{" "}
+          <strong>Hybrid Gating</strong> giữ trọn tiếng súng, nhạc nền, tiếng
+          cười; tự rút gọn câu dài tránh tua giọng, hỗ trợ nói chồng đa làn và
+          chuẩn âm lượng <strong>-14 LUFS</strong>.
         </p>
         <div className="tts-stack-art" aria-hidden="true">
           <div className="tts-row">
-            <strong>ElevenLabs</strong>
-            <span>eleven_flash_v2_5 · multilingual_v2</span>
+            <strong>Diarization &amp; Voice Cast</strong>
+            <span>ONNX WeSpeaker / CAM++ · F0</span>
           </div>
           <div className="tts-row">
-            <strong>Azure AI Speech</strong>
-            <span>
-              <LockKeyhole size={11} /> Mã hóa Windows DPAPI
-            </span>
+            <strong>UVR MDX-Net / RoFormer</strong>
+            <span>Hybrid Gating · Giữ trọn SFX</span>
           </div>
           <div className="tts-capacity-bar">
             <span>
-              <Check size={12} /> Chia lô bền bỉ tới 20.000 câu · 12 giờ
+              <Check size={12} /> Auto-Shorten · Nói chồng · EBU R128 -14 LUFS
             </span>
           </div>
         </div>
         <span className="bento-footnote">
-          Bí mật luôn bị che khỏi file log và gói chẩn đoán xuất ra.
+          <LockKeyhole size={12} aria-hidden="true" /> ElevenLabs, Azure AI
+          Speech (DPAPI), edge-tts &amp; nhân bản giọng cục bộ.
         </span>
       </Card>
 
       <Card className="bento-engine">
         <div className="bento-topline">
-          <span className="bento-icon sun-icon">
-            <Database size={20} aria-hidden="true" />
+          <span className="bento-icon coral-icon">
+            <AudioLines size={20} aria-hidden="true" />
           </span>
-          <span className="feature-badge">HIỆU NĂNG &amp; KIẾN TRÚC V3</span>
+          <span className="feature-badge coral-badge">
+            MINI WAVEFORM TIMELINE
+          </span>
         </div>
         <h3>
-          Hàng đợi SQLite bền vững.
+          Timeline sóng âm 60fps.
           <br />
-          Tiến độ thời gian thực qua SSE.
+          Nghe thử riêng từng câu dưới 0,5 giây.
         </h3>
         <p>
-          Toàn bộ hàng đợi lưu trên <strong>SQLite (WAL)</strong>, tự phục hồi
-          trạng thái sau khi khởi động lại. Cập nhật tiến độ &amp; ETA thời gian
-          thực qua <strong>SSE</strong>, <strong>dịch AI song song</strong> có
-          giới hạn tốc độ &amp; retry theo <code>Retry-After</code> (DeepSeek,
-          OpenRouter, Gemini, Custom API), cùng giao diện ứng dụng{" "}
-          <strong>song ngữ Việt / Anh</strong>.
+          Kéo thả chỉnh trực tiếp khối phụ đề trên sóng âm 2 track (snap{" "}
+          <code>50ms</code>) song song Trình sửa SRT ảo hóa. Cảnh báo tốc độ đọc
+          (<strong>CPS</strong>) theo màu trực quan, AI rút gọn 1-click và{" "}
+          <strong>nghe thử tức thì &lt; 0,5s</strong> ngay trước khi render.
         </p>
-        <div className="v3-metrics-grid" aria-hidden="true">
-          <div className="v3-metric">
-            <Database size={14} />
-            <div>
-              <strong>SQLite WAL</strong>
-              <span>Bền vững, phân trang</span>
+        <div className="srt-nvenc-art" aria-hidden="true">
+          <div className="srt-virtual-preview">
+            <div className="srt-virtual-head">
+              <span>WAVEFORM TIMELINE · 60FPS</span>
+              <span className="srt-cps-ok">14.2 CPS · OK</span>
             </div>
+            <div className="asr-mini-wave">
+              {TIMELINE_WAVE.map((height, index) => (
+                <i key={index} style={{ height: `${height}px` }} />
+              ))}
+            </div>
+            <p className="v4-timeline-meta">
+              <span className="v4-cps-warn">24.8 CPS · Rút gọn AI</span>
+              <span>Kéo mép snap 50ms · 20.000 câu</span>
+            </p>
           </div>
-          <div className="v3-metric">
-            <Radio size={14} />
-            <div>
-              <strong>SSE Live + ETA</strong>
-              <span>Không polling thừa</span>
-            </div>
-          </div>
-          <div className="v3-metric">
-            <Zap size={14} />
-            <div>
-              <strong>Dịch song song</strong>
-              <span>Rate-limit &amp; retry</span>
-            </div>
-          </div>
-          <div className="v3-metric">
-            <Languages size={14} />
-            <div>
-              <strong>Song ngữ VI / EN</strong>
-              <span>Đổi ngôn ngữ giao diện</span>
-            </div>
+          <div className="nvenc-mini-chip">
+            <Play size={20} strokeWidth={1.6} />
+            <strong>&lt; 0.5s</strong>
+            <span>Nghe thử từng câu</span>
           </div>
         </div>
         <span className="bento-footnote">
-          Cổng DevTools ngẫu nhiên · CSP chặt · Xuất gói chẩn đoán 1-click.
+          <span className="live-dot" /> Bật 1-click ✨ Studio v4.0 ngay trên
+          thanh Project Tabs của Auto Edit.
         </span>
       </Card>
 
       <Card className="bento-srt">
         <div className="bento-topline">
-          <span className="bento-icon coral-icon">
-            <Subtitles size={20} aria-hidden="true" />
+          <span className="bento-icon sun-icon">
+            <Database size={20} aria-hidden="true" />
           </span>
-          <span className="feature-badge coral-badge">SRT ẢO HÓA + NVENC</span>
+          <span className="feature-badge">SERIES MEMORY &amp; BATCH RENDER</span>
         </div>
         <h3>
-          Trình sửa SRT ảo hóa mượt mà.
+          Hồ sơ Series, Trí nhớ xuyên tập
           <br />
-          Render FFmpeg tốc độ cao.
+          &amp; Batch Render toàn bộ tab.
         </h3>
         <p>
-          Danh sách phụ đề ảo hóa xử lý mượt file hàng chục nghìn dòng, tích hợp
-          kiểm tra tốc độ đọc (CPS), giãn câu, dời mốc, xuất WebVTT &amp; SRT
-          song ngữ, Từ điển Glossary và phụ đề động ASS. Render{" "}
-          <strong>NVIDIA NVENC</strong> (<code>h264_nvenc</code>, tự kiểm tra
-          &amp; fallback CPU <code>libx264</code>) với làm mờ nền reframe dọc
-          tối ưu.
+          Lưu trọn bộ <strong>crop, blur, style, glossary và giọng đọc</strong>{" "}
+          vào <code>series_profile.json</code>.{" "}
+          <strong>Continuity Memory</strong> tự ghi nhớ nhân vật, bảng xưng hô{" "}
+          <code>A → B</code> qua 10 tập gần nhất và{" "}
+          <strong>Batch Render</strong> toàn bộ tab đang mở kèm checkpoint khôi
+          phục 6 pha.
         </p>
-        <div className="srt-nvenc-art" aria-hidden="true">
-          <div className="srt-virtual-preview">
-            <div className="srt-virtual-head">
-              <span>VIRTUALIZED SRT</span>
-              <span className="srt-cps-ok">14.2 CPS · OK</span>
+        <div className="v3-metrics-grid" aria-hidden="true">
+          <div className="v3-metric">
+            <Layers3 size={14} />
+            <div>
+              <strong>Series Profile</strong>
+              <span>Trọn bộ crop, blur, style &amp; voice</span>
             </div>
-            <div className="srt-virtual-row">
-              <b>12,480</b>
-              <span>01:42:18,400 → 01:42:21,200</span>
-            </div>
-            <p>Cuộn mượt tới 20.000 câu · Hoàn tác .bak tự động</p>
           </div>
-          <div className="nvenc-mini-chip">
-            <Cpu size={22} strokeWidth={1.4} />
-            <strong>NVENC</strong>
-            <span>CPU x264 fallback</span>
+          <div className="v3-metric">
+            <Zap size={14} />
+            <div>
+              <strong>Trí nhớ 10 tập</strong>
+              <span>Đồng bộ nhân vật &amp; xưng hô</span>
+            </div>
+          </div>
+          <div className="v3-metric">
+            <Cpu size={14} />
+            <div>
+              <strong>Batch Render</strong>
+              <span>Xuất loạt mọi tab · Checkpoint</span>
+            </div>
+          </div>
+          <div className="v3-metric">
+            <Radio size={14} />
+            <div>
+              <strong>SQLite WAL + SSE</strong>
+              <span>Tiến độ &amp; ETA thời gian thực</span>
+            </div>
           </div>
         </div>
         <span className="bento-footnote">
-          <span className="live-dot" /> Xuất WebVTT, SRT song ngữ &amp; Glossary
-          JSON.
+          Đặt tên xuất tự động theo mẫu{" "}
+          <code>{"{series}_{ep}_{preset}"}</code> · Giao diện song ngữ VI / EN.
         </span>
       </Card>
 
       <Card className="bento-ext">
         <div className="bento-topline">
           <span className="bento-icon mint-icon">
-            <Blocks size={20} aria-hidden="true" />
+            <ShieldCheck size={20} aria-hidden="true" />
           </span>
           <span className="feature-badge mint-badge">
-            KHẢ NĂNG MỞ RỘNG · V3.0
+            PRE-PUBLISH QC &amp; 46 CÔNG CỤ MCP
           </span>
         </div>
         <h3>
-          Provider Registry, MCP Server,
+          Pre-Publish QC chấm điểm 0–100.
           <br />
-          Plugin SDK &amp; CLI automate.py.
+          46 công cụ MCP tự chạy cả thư mục.
         </h3>
         <p>
-          Kiến trúc <strong>Provider Registry</strong> thống nhất cho nguồn tải,
-          OCR, ASR, dịch AI, TTS và xuất bản. Kết nối AI agent qua{" "}
-          <strong>MCP Server</strong> cục bộ, viết phần mở rộng theo chuẩn với{" "}
-          <strong>Plugin SDK</strong>, và chạy tự động hóa hàng loạt qua{" "}
-          <strong>CLI </strong>
-          <code>automate.py</code> cùng tài liệu OpenAPI 3.1.
+          <strong>Pre-Publish QC Guard</strong> rà soát 6 nhóm luật trước khi
+          đăng — phát hiện <strong>sót chữ Hán</strong>,{" "}
+          <strong>tua tốc độ TTS</strong>, <strong>sai thuật ngữ</strong>,{" "}
+          <strong>tràn dòng/CPS</strong> và <strong>lệch -14 LUFS</strong> — kèm{" "}
+          <strong>AI Auto-Fix</strong> tự sửa nhiều vòng. Mở rộng{" "}
+          <strong>MCP Server lên 46 công cụ &amp; 9 tài nguyên</strong> để AI
+          Agent chạy tự động cả thư mục video.
         </p>
         <div className="ext-modules-grid" aria-hidden="true">
           <div className="ext-module">
-            <Blocks size={15} />
+            <ShieldCheck size={15} />
             <div>
-              <strong>Provider Registry</strong>
-              <span>Chuẩn hóa 6 nhóm nhà cung cấp</span>
+              <strong>Pre-Publish QC Guard</strong>
+              <span>6 nhóm luật · Chấm điểm 0–100</span>
+            </div>
+          </div>
+          <div className="ext-module">
+            <Sparkles size={15} />
+            <div>
+              <strong>AI Auto-Fix</strong>
+              <span>Tự sửa nhiều vòng · Nhảy mốc lỗi</span>
             </div>
           </div>
           <div className="ext-module">
             <Bot size={15} />
             <div>
-              <strong>MCP Server</strong>
-              <span>Điều phối cục bộ cho AI agent</span>
-            </div>
-          </div>
-          <div className="ext-module">
-            <Plug size={15} />
-            <div>
-              <strong>Plugin SDK</strong>
-              <span>Mở rộng quy trình &amp; provider</span>
+              <strong>46 công cụ MCP</strong>
+              <span>24 tool v4_* + 22 v3 · 9 tài nguyên</span>
             </div>
           </div>
           <div className="ext-module">
             <Terminal size={15} />
             <div>
-              <strong>CLI automate.py</strong>
-              <span>Tự động hóa script &amp; OpenAPI 3.1</span>
+              <strong>Plugin SDK &amp; CLI</strong>
+              <span>automate.py · 126 OpenAPI routes</span>
             </div>
           </div>
         </div>
         <span className="bento-footnote">
-          API cục bộ bảo vệ bằng token phiên từ cầu nối native desktop.
+          <Blocks size={13} aria-hidden="true" /> MCP Server cục bộ (stdio /
+          loopback HTTP) bảo vệ bằng token phiên từ cầu nối native.
         </span>
       </Card>
 
@@ -364,7 +382,8 @@ export function BentoGrid() {
           <strong>Bán tự động (Assisted Upload)</strong> mặc định an toàn, Debug
           Trace ký HMAC, <code>selectors.json</code> ghi đè nóng và{" "}
           <strong>YouTube Data API v3</strong> (OAuth2 PKCE). Khi dọn video
-          nguồn hàng loạt, tệp <code>.vi.srt</code> luôn được giữ lại mặc định.
+          nguồn hàng loạt, tệp <code>.vi.srt</code> và{" "}
+          <code>project.vss.json</code> luôn được giữ lại mặc định.
         </p>
         <div className="profile-art" aria-hidden="true">
           {[
@@ -398,10 +417,10 @@ export function BentoGrid() {
         <ScanText size={17} aria-hidden="true" />
         <p>
           <strong>Đúng những gì có trong v{VERSION}.</strong> Mã nguồn mở MIT
-          cho Windows 10/11 (x64), bản Portable hỗ trợ cập nhật 1-click ký số
-          Ed25519 (.sig) fail-closed, tắt nén UPX hạn chế báo nhầm diệt virus,
-          hỗ trợ xuất MP4, SRT, WebVTT, SRT song ngữ và gói CapCut Draft thử
-          nghiệm.
+          cho Windows 10/11 (x64) với nhân chỉ 6 gói gọn nhẹ; bản Portable cập
+          nhật 1-click ký số Ed25519 (.sig) fail-closed, tắt nén UPX, tương
+          thích đầy đủ FFmpeg 7/8/9+, tăng tốc GPU ONNX tùy chọn và hỗ trợ xuất
+          MP4, SRT, WebVTT, SRT song ngữ cùng gói CapCut Draft thử nghiệm.
         </p>
         <Sparkles size={17} aria-hidden="true" />
       </div>

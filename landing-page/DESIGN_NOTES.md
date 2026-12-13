@@ -1,4 +1,4 @@
-# VietSub Studio v3.0.0 — Soft Cinema landing
+# VietSub Studio v4.0.1 — Soft Cinema landing
 
 ## Design & scope
 
