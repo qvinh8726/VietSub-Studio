@@ -135,9 +135,116 @@ canvas.back{position:absolute;left:-200px;top:-200px;width:calc(100% + 400px);he
         return range.createContextualFragment(String(markup || ''));
     }
 
-    // 1. Patch SakugaFX.Base.prototype.connectedCallback cleanly (zero vendor edits, zero `<style>` tags)
+    // 1. Patch SakugaFX.Base.prototype.connectedCallback cleanly (zero vendor edits, zero `<style>` tags, zero idle RAF)
+    const awakeElements = new Set();
+    const WAKE_METHODS = [
+        'cutIn', 'done', 'show', 'open', 'close', 'push', 'setState', 'trigger',
+        'fire', 'reset', 'refresh', 'toggle', 'select', 'swipe', 'clearAll',
+    ];
+    let wakeElementFn = () => {};
+    let sleepAllAwakeFn = () => {};
+
     if (fx && fx.Base && fx.Base.prototype && typeof fx.Base.prototype.connectedCallback === 'function') {
         const origConnected = fx.Base.prototype.connectedCallback;
+        const origDisconnected = fx.Base.prototype.disconnectedCallback;
+
+        const isElementVisible = el => {
+            if (!el || !el.isConnected || el.hidden) return false;
+            if (el.offsetParent !== null) return true;
+            try {
+                const style = root.getComputedStyle ? root.getComputedStyle(el) : null;
+                return Boolean(style && style.display !== 'none' && style.visibility !== 'hidden' && style.position === 'fixed');
+            } catch (_) {
+                return false;
+            }
+        };
+
+        const shouldStayAwake = el => {
+            if (!el || !el.isConnected) return false;
+            if (preload && !preload.isActive()) return false;
+            if (el._skPointerActive) return true;
+            const tag = String(el.tagName || '').toLowerCase();
+            if (tag === 'sakuga-agent-status' && isElementVisible(el)) {
+                const st = String(el.getAttribute('state') || el.state || 'idle').toLowerCase();
+                if (st !== 'idle') return true;
+            }
+            return false;
+        };
+
+        const sleepElement = el => {
+            if (!el || !el._skTickActive) return;
+            el._skTickActive = false;
+            awakeElements.delete(el);
+            if (typeof origDisconnected === 'function') {
+                origDisconnected.call(el);
+            }
+        };
+
+        const wakeElement = (el, durationMs = 2200) => {
+            if (!el || !el.isConnected || !el.ready) return;
+            if (preload && !preload.isActive()) return;
+            const nowMs = (typeof performance !== 'undefined' && typeof performance.now === 'function')
+                ? performance.now()
+                : Date.now();
+            const target = nowMs + Math.max(0, Number(durationMs) || 0);
+            if (!el._skWakeUntil || target > el._skWakeUntil) {
+                el._skWakeUntil = target;
+            }
+            if (!el._skTickActive) {
+                el._skTickActive = true;
+                awakeElements.add(el);
+                origConnected.call(el);
+            }
+        };
+
+        wakeElementFn = wakeElement;
+        sleepAllAwakeFn = () => {
+            for (const el of [...awakeElements]) {
+                el._skPointerActive = false;
+                sleepElement(el);
+            }
+        };
+
+        const bindWakeHooks = el => {
+            if (el._skWakeBound) return;
+            el._skWakeBound = true;
+
+            const onDown = () => { el._skPointerActive = true; wakeElement(el, 2600); };
+            const onUp = () => { el._skPointerActive = false; wakeElement(el, 1800); };
+            const onAct = () => { wakeElement(el, 2200); };
+
+            const targets = el.root ? [el, el.root] : [el];
+            for (const target of targets) {
+                target.addEventListener('pointerdown', onDown, {passive: true});
+                target.addEventListener('pointerup', onUp, {passive: true});
+                target.addEventListener('pointercancel', onUp, {passive: true});
+                for (const evt of ['pointerenter', 'pointermove', 'click', 'focusin', 'keydown', 'input', 'change', 'dragenter', 'dragover', 'drop', 'wheel']) {
+                    target.addEventListener(evt, onAct, {passive: true});
+                }
+            }
+            el.addEventListener('blur', onUp, {passive: true});
+
+            for (const methodName of WAKE_METHODS) {
+                if (typeof el[methodName] === 'function' && !el[methodName]._skWrapped) {
+                    const origMethod = el[methodName];
+                    const wrapped = function skWakeMethod(...args) {
+                        wakeElement(this, 2400);
+                        return origMethod.apply(this, args);
+                    };
+                    wrapped._skWrapped = true;
+                    el[methodName] = wrapped;
+                }
+            }
+
+            if (typeof MutationObserver === 'function') {
+                const mo = new MutationObserver(() => {
+                    if (isElementVisible(el)) wakeElement(el, 1800);
+                });
+                mo.observe(el, {attributes: true});
+                el._skAttrObserver = mo;
+            }
+        };
+
         fx.Base.prototype.connectedCallback = function cspSafeConnectedCallback() {
             if (!this.ready && this.constructor.fromChildren && doc && doc.readyState === 'loading') {
                 return origConnected.call(this);
@@ -153,9 +260,35 @@ canvas.back{position:absolute;left:-200px;top:-200px;width:calc(100% + 400px);he
                     this.root.replaceChildren(frag);
                 }
                 this.setup();
+                bindWakeHooks(this);
             }
-            return origConnected.call(this);
+            if (!this._skWrappedTick) {
+                this._skWrappedTick = true;
+                this.tickFn = dt => {
+                    this.frame(dt);
+                    const nowMs = (typeof performance !== 'undefined' && typeof performance.now === 'function')
+                        ? performance.now()
+                        : Date.now();
+                    if (!shouldStayAwake(this) && nowMs >= (this._skWakeUntil || 0)) {
+                        sleepElement(this);
+                    }
+                };
+            }
+            if (isElementVisible(this) && (!preload || preload.isActive())) {
+                wakeElement(this, 180);
+            } else {
+                try { this.frame(0.016); } catch (_) { /* initial hidden paint */ }
+            }
         };
+
+        if (typeof origDisconnected === 'function') {
+            fx.Base.prototype.disconnectedCallback = function cspSafeDisconnectedCallback() {
+                this._skPointerActive = false;
+                this._skTickActive = false;
+                awakeElements.delete(this);
+                return origDisconnected.call(this);
+            };
+        }
     }
 
     // 2. Claim dedicated `canvas.sakuga-v2-fx` immediately before v3 VietSubVFX creates `canvas.sakuga-fx`
@@ -349,8 +482,12 @@ canvas.back{position:absolute;left:-200px;top:-200px;width:calc(100% + 400px);he
 
     if (preload && typeof preload.subscribe === 'function') {
         preload.subscribe(() => {
+            const active = preload.isActive();
             if (doc && doc.documentElement) {
-                doc.documentElement.dataset.sakugaV2 = preload.isActive() ? 'on' : 'off';
+                doc.documentElement.dataset.sakugaV2 = active ? 'on' : 'off';
+            }
+            if (!active) {
+                sleepAllAwakeFn();
             }
             notifyHostListeners();
         });
@@ -369,6 +506,7 @@ canvas.back{position:absolute;left:-200px;top:-200px;width:calc(100% + 400px);he
         getTheme: () => currentTheme,
         setTune,
         fireSfx,
+        wake: (el, ms) => wakeElementFn(el, ms),
         getCanvas: () => v2CanvasEl,
         onChange(fn) {
             if (typeof fn !== 'function') return () => {};
