@@ -48,6 +48,7 @@ DisableProgramGroupPage=yes
 LicenseFile={#RepoRoot}\LICENSE
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog commandline
+UsePreviousPrivileges=yes
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir={#OutputDir}
@@ -58,8 +59,9 @@ UninstallDisplayName={#MyAppName}
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
-CloseApplications=yes
-RestartApplications=no
+CloseApplications=force
+CloseApplicationsFilter=*.exe,*.dll,*.pyd
+RestartApplications=yes
 ChangesEnvironment=no
 
 [Languages]
@@ -74,6 +76,7 @@ Type: filesandordirs; Name: "{app}\_internal"
 
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#RepoRoot}\packaging\installer\installer.marker"; DestDir: "{app}"; DestName: ".vietsub-installer"; Flags: ignoreversion
 Source: "{#RepoRoot}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#RepoRoot}\HUONG_DAN_SU_DUNG.txt"; DestDir: "{app}"; Flags: ignoreversion
 

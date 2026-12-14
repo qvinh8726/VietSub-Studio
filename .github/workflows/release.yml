@@ -22,6 +22,9 @@ jobs:
   build-portable:
     runs-on: windows-latest
     timeout-minutes: 30
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      is_stable: ${{ steps.meta.outputs.is_stable }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -231,3 +234,168 @@ jobs:
           name: VietSub-Studio-v${{ steps.meta.outputs.version }}-winget-manifests
           path: release_winget/**
           if-no-files-found: error
+
+  publish-release:
+    needs: [build-portable, build-installer]
+    if: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install pinned Ed25519 crypto dependency
+        shell: bash
+        run: |
+          set -euo pipefail
+          PYCRYPTODOMEX_SPEC="$(grep -E '^pycryptodomex==' requirements.txt | tr -d '\r')"
+          python -m pip install "$PYCRYPTODOMEX_SPEC"
+      - name: Download Portable release assets
+        uses: actions/download-artifact@v7
+        with:
+          name: VietSub-Studio-Portable-v${{ needs.build-portable.outputs.version }}-release-assets
+          path: release-dist
+      - name: Download Windows Setup installer assets
+        uses: actions/download-artifact@v7
+        with:
+          name: VietSub-Studio-Setup-v${{ needs.build-portable.outputs.version }}-installer-assets
+          path: release-dist
+      - name: Sign and verify release assets (Portable ZIP + Setup EXE)
+        id: sign
+        shell: bash
+        env:
+          RELEASE_VERSION: ${{ needs.build-portable.outputs.version }}
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+          RELEASE_SIGNING_PASSPHRASE: ${{ secrets.RELEASE_SIGNING_PASSPHRASE }}
+          SIGNING_KEY_FILE: ${{ runner.temp }}/vietsub-release-ed25519.pem
+        run: |
+          set -euo pipefail
+          if [[ -z "${RELEASE_SIGNING_KEY:-}" || -z "${RELEASE_SIGNING_PASSPHRASE:-}" ]]; then
+            echo "::warning::RELEASE_SIGNING_KEY or RELEASE_SIGNING_PASSPHRASE is not configured; skipping Ed25519 signing (.zip.sig and .exe.sig will not be generated)."
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          umask 077
+          python - <<'PY'
+          import base64
+          import os
+          from pathlib import Path
+
+          raw_key = os.environ["RELEASE_SIGNING_KEY"].replace("\r\n", "\n").replace("\r", "\n").strip()
+          if "BEGIN " in raw_key:
+              pem_text = raw_key + "\n"
+          else:
+              decoded = base64.b64decode("".join(raw_key.split()), validate=True).decode("ascii")
+              decoded = decoded.replace("\r\n", "\n").replace("\r", "\n").strip()
+              if "BEGIN " not in decoded:
+                  raise SystemExit("RELEASE_SIGNING_KEY does not contain a valid PEM private key.")
+              pem_text = decoded + "\n"
+          target = Path(os.environ["SIGNING_KEY_FILE"])
+          target.parent.mkdir(parents=True, exist_ok=True)
+          target.write_text(pem_text, encoding="ascii")
+          os.chmod(target, 0o600)
+          PY
+
+          python tools/sign_release.py sign \
+            --release-dir release-dist \
+            --version "$RELEASE_VERSION" \
+            --key "$SIGNING_KEY_FILE" \
+            --passphrase-env RELEASE_SIGNING_PASSPHRASE
+
+          python tools/sign_release.py verify \
+            --release-dir release-dist \
+            --version "$RELEASE_VERSION" \
+            --require-checksum
+
+          echo "signed=true" >> "$GITHUB_OUTPUT"
+      - name: Wipe temporary signing key
+        if: always()
+        shell: bash
+        env:
+          SIGNING_KEY_FILE: ${{ runner.temp }}/vietsub-release-ed25519.pem
+        run: |
+          if [[ -f "$SIGNING_KEY_FILE" ]]; then
+            shred -u "$SIGNING_KEY_FILE" 2>/dev/null || rm -f "$SIGNING_KEY_FILE"
+          fi
+      - name: Extract release notes from CHANGELOG.md
+        id: notes
+        shell: bash
+        env:
+          RELEASE_VERSION: ${{ needs.build-portable.outputs.version }}
+          RELEASE_NOTES_FILE: ${{ runner.temp }}/release-notes.md
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import os
+          import re
+          from pathlib import Path
+
+          version = os.environ["RELEASE_VERSION"].strip()
+          changelog = Path("CHANGELOG.md").read_text(encoding="utf-8")
+          pattern = re.compile(
+              rf"^## \[{re.escape(version)}\](?:\s*-\s*[^\n]+)?\s*\n(.*?)(?=^## \[|\Z)",
+              re.MULTILINE | re.DOTALL,
+          )
+          match = pattern.search(changelog)
+          notes = match.group(1).strip() if match else ""
+          out_path = Path(os.environ["RELEASE_NOTES_FILE"])
+          if notes:
+              out_path.write_text(notes + "\n", encoding="utf-8")
+              has_notes = "true"
+          else:
+              has_notes = "false"
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as handle:
+              handle.write(f"has_notes={has_notes}\n")
+          PY
+      - name: Create or update GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_NAME: ${{ github.ref_name }}
+          RELEASE_VERSION: ${{ needs.build-portable.outputs.version }}
+          IS_STABLE: ${{ needs.build-portable.outputs.is_stable }}
+          RELEASE_SIGNED: ${{ steps.sign.outputs.signed }}
+          HAS_NOTES: ${{ steps.notes.outputs.has_notes }}
+          RELEASE_NOTES_FILE: ${{ runner.temp }}/release-notes.md
+        run: |
+          set -euo pipefail
+          ASSETS=(
+            "release-dist/VietSub-Studio-Portable-v${RELEASE_VERSION}.zip"
+            "release-dist/VietSub-Studio-Portable-v${RELEASE_VERSION}.zip.sha256.txt"
+            "release-dist/VietSub-Studio-Setup-v${RELEASE_VERSION}.exe"
+            "release-dist/VietSub-Studio-Setup-v${RELEASE_VERSION}.exe.sha256.txt"
+          )
+          if [[ "${RELEASE_SIGNED}" == "true" ]]; then
+            ASSETS+=(
+              "release-dist/VietSub-Studio-Portable-v${RELEASE_VERSION}.zip.sig"
+              "release-dist/VietSub-Studio-Setup-v${RELEASE_VERSION}.exe.sig"
+            )
+          fi
+          for asset in "${ASSETS[@]}"; do
+            if [[ ! -f "$asset" ]]; then
+              echo "Missing expected release asset: $asset" >&2
+              exit 1
+            fi
+          done
+
+          if gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            gh release upload "$TAG_NAME" "${ASSETS[@]}" --clobber
+          else
+            CHANNEL_FLAG="--latest"
+            if [[ "$TAG_NAME" == *-* || "$IS_STABLE" != "true" ]]; then
+              CHANNEL_FLAG="--prerelease"
+            fi
+            NOTES_ARGS=("--generate-notes")
+            if [[ "$HAS_NOTES" == "true" && -s "$RELEASE_NOTES_FILE" ]]; then
+              NOTES_ARGS=("--notes-file" "$RELEASE_NOTES_FILE")
+            fi
+            gh release create "$TAG_NAME" "${ASSETS[@]}" \
+              --title "VietSub Studio v${RELEASE_VERSION}" \
+              "$CHANNEL_FLAG" \
+              "${NOTES_ARGS[@]}"
+          fi

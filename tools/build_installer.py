@@ -122,10 +122,14 @@ def validate_iss_script(iss_path: Path = DEFAULT_ISS_PATH) -> Path:
         "VersionInfoVersion={#MyAppNumericVersion}",
         "PrivilegesRequired=lowest",
         "ArchitecturesAllowed=x64compatible",
+        "RestartApplications=yes",
+        ".vietsub-installer",
         "[InstallDelete]",
     ):
         if required_token not in content:
             raise ValueError(f"Inno Setup script {resolved.name} is missing required directive: {required_token}")
+    if "CloseApplications=yes" not in content and "CloseApplications=force" not in content:
+        raise ValueError(f"Inno Setup script {resolved.name} must enable CloseApplications=yes or force")
     return resolved
 
 

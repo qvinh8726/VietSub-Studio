@@ -63,6 +63,7 @@
         let toastTimer = null;
         let automaticUpdateSupported = false;
         let updateBannerIsPrerelease = false;
+        let updateInstallMode = '';
         let pollFailureCount = 0;
         let translationProviderPresets = {};
         let translationApiKeySet = false;
@@ -182,6 +183,7 @@
                 } else if (data.update_available) {
                     automaticUpdateSupported = Boolean(data.automatic_update_supported);
                     updateBannerIsPrerelease = Boolean(data.is_prerelease);
+                    updateInstallMode = String(data.install_mode || '');
                     pill.className = 'status-pill update';
                     pill.querySelector('span').textContent = t('app.co_v_latest_version', {latest_version: data.latest_version});
                     const bannerLabel = byId('update-banner-label');
@@ -189,9 +191,11 @@
                         bannerLabel.textContent = data.is_prerelease ? t('app.ban_cap_nhat_beta') : t('shell.ban_cap_nhat_moi');
                     }
                     byId('update-title').textContent = t('app.vietsub_studio_v_latest_version', {latest_version: data.latest_version});
-                    byId('update-copy').textContent = automaticUpdateSupported
-                        ? t('app.ban_dang_dung_v_current', {current_version: data.current_version})
-                        : t('app.ban_dang_dung_v_current_2', {current_version: data.current_version});
+                    byId('update-copy').textContent = !automaticUpdateSupported
+                        ? t('app.ban_dang_dung_v_current_2', {current_version: data.current_version})
+                        : updateInstallMode === 'installer'
+                            ? t('app.ban_dang_dung_v_current_installer', {current_version: data.current_version})
+                            : t('app.ban_dang_dung_v_current', {current_version: data.current_version});
                     byId('update-btn').textContent = automaticUpdateSupported ? t('app.tai_cai_ngay') : t('app.mo_trang_tai');
                     byId('update-banner').hidden = false;
                     showToast(t('app.co_ban_cap_nhat_v', {latest_version: data.latest_version}));
@@ -246,8 +250,11 @@
                     return;
                 }
                 const data = await fetchJson('/api/update/install', {method: 'POST', timeoutMs: 0});
-                button.textContent = t('app.dang_khoi_dong_lai');
-                byId('update-copy').textContent = data.message || t('app.da_tai_xong_app_dang');
+                const isInstaller = (data.install_mode || updateInstallMode) === 'installer';
+                button.textContent = isInstaller ? t('app.dang_chay_bo_cai_dat') : t('app.dang_khoi_dong_lai');
+                byId('update-copy').textContent = isInstaller
+                    ? t('app.da_xac_minh_bo_cai_dat_moi')
+                    : (data.message || t('app.da_tai_xong_app_dang'));
                 showToast(t('app.dang_cai_vietsub_studio_v', {version: data.version}));
             } catch (error) {
                 if (error.status === 409) {

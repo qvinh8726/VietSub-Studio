@@ -89,6 +89,14 @@ class ReleaseAssetContractTests(unittest.TestCase):
                 "VietSub-Studio-Portable-v1.2.3.zip.sig",
             ),
         )
+        self.assertEqual(
+            app.signed_installer_asset_names("1.2.3"),
+            (
+                "VietSub-Studio-Setup-v1.2.3.exe",
+                "VietSub-Studio-Setup-v1.2.3.exe.sha256.txt",
+                "VietSub-Studio-Setup-v1.2.3.exe.sig",
+            ),
+        )
         self.assertEqual(app.UPDATE_ZIP_EXE_MEMBER, EXPECTED_EXE_MEMBER)
 
     def test_a_checksum_asset_without_the_txt_suffix_is_not_accepted(self):
@@ -310,6 +318,53 @@ class UpdateHelperEnvironmentTests(unittest.TestCase):
         self.assertEqual(helper_env["VIETSUB_UPDATE_TARGET"], package["target_path"])
         for key in inherited:
             self.assertNotIn(key, {name.upper() for name in helper_env})
+
+
+class ReleaseWorkflowContractTests(unittest.TestCase):
+    def test_release_workflow_signs_both_assets_cleans_temp_key_and_isolates_write_permissions(self):
+        workflow_path = REPO_ROOT / ".github" / "workflows" / "release.yml"
+        workflow_text = workflow_path.read_text(encoding="utf-8")
+
+        self.assertIn("publish-release:", workflow_text)
+        self.assertIn("RELEASE_SIGNING_KEY", workflow_text)
+        self.assertIn("RELEASE_SIGNING_PASSPHRASE", workflow_text)
+        self.assertIn("runner.temp", workflow_text)
+        self.assertIn("tools/sign_release.py sign", workflow_text)
+        self.assertIn("tools/sign_release.py verify", workflow_text)
+        self.assertIn("--passphrase-env RELEASE_SIGNING_PASSPHRASE", workflow_text)
+        self.assertIn("--require-checksum", workflow_text)
+        self.assertIn("if: always()", workflow_text)
+        self.assertIn("CHANGELOG.md", workflow_text)
+        self.assertIn("gh release view", workflow_text)
+        self.assertIn("gh release create", workflow_text)
+        self.assertIn("gh release upload", workflow_text)
+        self.assertIn("--clobber", workflow_text)
+        self.assertIn("--prerelease", workflow_text)
+        self.assertIn("--latest", workflow_text)
+        self.assertNotIn("--passphrase ", workflow_text)
+
+        if importlib.util.find_spec("yaml") is not None:
+            import yaml
+
+            parsed = yaml.safe_load(workflow_text)
+            self.assertIsInstance(parsed, dict)
+            self.assertEqual(parsed.get("permissions"), {"contents": "read"})
+            jobs = parsed["jobs"]
+            self.assertNotIn("permissions", jobs["build-portable"])
+            self.assertNotIn("permissions", jobs["build-installer"])
+
+            publish = jobs["publish-release"]
+            self.assertEqual(publish.get("permissions"), {"contents": "write"})
+            self.assertEqual(publish.get("needs"), ["build-portable", "build-installer"])
+            self.assertIn("refs/tags/v", str(publish.get("if", "")))
+            self.assertIn("github.event_name == 'push'", str(publish.get("if", "")))
+
+            cleanup_steps = [
+                step
+                for step in publish.get("steps", [])
+                if step.get("if") == "always()" and "SIGNING_KEY_FILE" in str(step.get("env", {}))
+            ]
+            self.assertTrue(cleanup_steps, "publish-release must have an if: always() key cleanup step")
 
 
 if __name__ == "__main__":

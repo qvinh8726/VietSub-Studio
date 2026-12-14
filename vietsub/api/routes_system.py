@@ -206,20 +206,30 @@ def install_update():
             host.launch_update_helper(update_package)
         except (OSError, RuntimeError, ValueError, urllib.error.URLError, subprocess.SubprocessError) as error:
             if update_package:
+                staged_path = update_package.get("staged_path")
                 try:
-                    if os.path.exists(update_package["staged_path"]):
-                        os.remove(update_package["staged_path"])
+                    if staged_path and os.path.exists(staged_path):
+                        os.remove(staged_path)
                 except OSError:
                     pass
-                shutil.rmtree(update_package["update_dir"], ignore_errors=True)
+                update_dir = update_package.get("update_dir")
+                if update_dir:
+                    shutil.rmtree(update_dir, ignore_errors=True)
             return host.api_error(str(error), 400)
 
         host.schedule_app_exit()
         keep_locked_for_exit = not host.app.config.get("TESTING")
+        install_mode = update_package.get("install_mode", "portable")
+        message = (
+            "Đã xác minh bộ cài đặt bản mới. Ứng dụng sẽ đóng để cập nhật và tự mở lại."
+            if install_mode == "installer"
+            else "Đã xác minh bản cập nhật. App sẽ tự khởi động lại."
+        )
         return jsonify({
             "status": "installing",
             "version": update_package["version"],
-            "message": "Đã xác minh bản cập nhật. App sẽ tự khởi động lại.",
+            "install_mode": install_mode,
+            "message": message,
         }), 202
     finally:
         if not keep_locked_for_exit:

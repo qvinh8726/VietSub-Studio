@@ -144,31 +144,59 @@ Published updaters depend on every point below. `tools/make_release.py` produces
 - Never publish a flat ZIP without the `VietSub Studio/` folder, a checksum named `.zip.sha256`, or the CI artifact ZIP. This is how the 1.5.3 release broke automatic updates for 1.3.0 to 1.5.2.
 - `build-manifest.json`, `dependencies.txt`, and the bare EXE belong to the `VietSub-Studio-build-info-<commit>` artifact. The updater does not need them on the release.
 
-### Ed25519 Signed Releases (v2.1.0+)
+### Ed25519 Signed Releases & Automated CI Publishing (v4.1.1+)
 
-Starting with the Phase 1 Security Hardening updater (`vietsub/updater.py`), in-app automatic updates fail closed unless an Ed25519 signature asset is also present and verified against `RELEASE_PUBLIC_KEYS` embedded in `vietsub/updater.py`:
+Starting with `v2.1.0` (Portable) and expanded in `v4.1.1` (Portable + Windows Setup Installer), in-app 1-click automatic updates fail closed unless matching SHA-256 checksum and Ed25519 signature assets are verified against `RELEASE_PUBLIC_KEYS` embedded in `vietsub/desktop/updater.py`:
 
-- Release assets required for signed auto-updates (3 files):
+- Release assets required for signed 1-click auto-updates (6 files total — 3 for Portable, 3 for Setup Installer):
   ```text
   VietSub-Studio-Portable-v<version>.zip
   VietSub-Studio-Portable-v<version>.zip.sha256.txt
   VietSub-Studio-Portable-v<version>.zip.sig
+  VietSub-Studio-Setup-v<version>.exe
+  VietSub-Studio-Setup-v<version>.exe.sha256.txt
+  VietSub-Studio-Setup-v<version>.exe.sig
   ```
-- Smooth upgrade path: builds from `v2.0.x` upgrading to `v2.1.0` ignore `.zip.sig` and verify SHA-256 + GitHub digest as before; once updated to `v2.1.0`, every subsequent auto-update enforces SHA-256 + `.zip.sig` + hardcoded Ed25519 public keys (with no env override in frozen builds).
-- One-time offline key generation (outside the repository — never commit `*.pem` or upload the private key to GitHub Secrets):
+- Both `.zip.sig` and `.exe.sig` use the same `vietsub-ed25519-v1` / `vietsub-studio-release-v1` canonical message format (`domain\nversion\nasset_name\nsha256:<hex>\n`), preserving 100% backward compatibility with all existing Portable releases.
+- One-time key generation (keep the private PEM strictly outside the Git repository — never commit `*.pem`):
   ```powershell
   python tools/sign_release.py keygen --out "$env:USERPROFILE\.vietsub-signing\release-ed25519.pem"
   ```
-  Paste the printed `"<key_id>": "<public_key_hex>"` into `RELEASE_PUBLIC_KEYS` in `vietsub/updater.py` before tagging `v2.1.0`.
-- Signing CI-built release assets offline after extracting `VietSub-Studio-Portable-v<version>-release-assets`:
-  ```powershell
-  python tools/sign_release.py sign --release-dir "C:\path\to\release" --key "$env:USERPROFILE\.vietsub-signing\release-ed25519.pem"
-  $env:RELEASE_DIR = "C:\path\to\release"
-  $env:REQUIRE_RELEASE_SIGNATURE = "1"
-  python -m unittest discover -s tests -p test_release_contract.py -v
-  Remove-Item Env:RELEASE_DIR, Env:REQUIRE_RELEASE_SIGNATURE
-  ```
-- CI `package-smoke` continues running `make_release.py` in unsigned staging mode (2 files) and validates signing/verification using ephemeral keys inside `MakeReleaseTests`, keeping private keys completely out of GitHub.
+  Paste the printed `"<key_id>": "<public_key_hex>"` into `RELEASE_PUBLIC_KEYS` in `vietsub/desktop/updater.py` before tagging.
+
+#### Option A: Automated CI Signing & GitHub Release (Recommended)
+
+Configure two repository secrets in **GitHub Settings → Secrets and variables → Actions** (and enforce 2FA + tag protection rules on `v*`):
+
+1. `RELEASE_SIGNING_KEY`: contents of the passphrase-encrypted Ed25519 private key PEM file (`BEGIN ENCRYPTED PRIVATE KEY`, raw multi-line PEM or single-line base64).
+2. `RELEASE_SIGNING_PASSPHRASE`: passphrase that unlocks `RELEASE_SIGNING_KEY`.
+
+When you push a version tag (`git tag v<version>` and `git push origin v<version>`):
+- `.github/workflows/release.yml` runs `build-portable` and `build-installer` with read-only permissions (`contents: read`).
+- After both builds and `--self-check-crypto` smoke checks succeed, `publish-release` (the only job with `permissions: contents: write`) downloads both artifacts into `release-dist/`, writes `RELEASE_SIGNING_KEY` to `${{ runner.temp }}` with `0600` permissions (never inside the workspace), runs `python tools/sign_release.py sign --release-dir release-dist --passphrase-env RELEASE_SIGNING_PASSPHRASE` to produce both `.zip.sig` and `.exe.sig`, verifies every checksum and signature against embedded `RELEASE_PUBLIC_KEYS` (`--require-checksum`), and unconditionally shreds/deletes the temporary key file in an `if: always()` step.
+- It extracts the matching `## [<version>]` section from `CHANGELOG.md` (falling back to `--generate-notes`), creates the GitHub Release (`--prerelease` if the tag contains `-`, otherwise `--latest`) or uploads assets with `--clobber` if the release already exists, attaching all 6 signed assets.
+- On forks or `workflow_dispatch` dry runs without secrets configured, signing is skipped cleanly with a warning and no release is published on `workflow_dispatch`.
+
+#### Option B: Offline Manual Signing (Fallback)
+
+If you prefer not to store signing secrets in GitHub Actions or need to re-sign assets manually:
+
+```powershell
+# Place Portable .zip (+ .sha256.txt) and Setup .exe (+ .sha256.txt) in one folder:
+python tools/sign_release.py sign --release-dir "C:\path\to\release-dist" --key "$env:USERPROFILE\.vietsub-signing\release-ed25519.pem"
+python tools/sign_release.py verify --release-dir "C:\path\to\release-dist" --require-checksum
+# Optional non-interactive CI/local shell via env var (never pass passphrase as a CLI arg):
+# $env:RELEASE_SIGNING_PASSPHRASE = "..."
+# python tools/sign_release.py sign --release-dir "C:\path\to\release-dist" --key "$env:USERPROFILE\.vietsub-signing\release-ed25519.pem" --passphrase-env RELEASE_SIGNING_PASSPHRASE
+```
+For the Portable-only contract test:
+```powershell
+$env:RELEASE_DIR = "C:\path\to\portable-release"
+$env:REQUIRE_RELEASE_SIGNATURE = "1"
+python -m unittest discover -s tests -p test_release_contract.py -v
+Remove-Item Env:RELEASE_DIR, Env:REQUIRE_RELEASE_SIGNATURE
+```
+Upload all 6 files unchanged to the GitHub Release tagged `v<version>`. CI `package-smoke` continues running `make_release.py` in unsigned staging mode and validates signing/verification using ephemeral keys in unit tests.
 
 ## Tiếng Việt
 
@@ -237,12 +265,38 @@ Các bản đã phát hành phụ thuộc vào từng điểm dưới đây. `to
 - Không bao giờ phát hành ZIP phẳng thiếu thư mục `VietSub Studio/`, file checksum tên `.zip.sha256`, hoặc file ZIP của artifact CI. Release 1.5.3 hỏng tự cập nhật cho các bản 1.3.0 đến 1.5.2 chính vì lỗi này.
 - `build-manifest.json`, `dependencies.txt` và file EXE rời thuộc artifact `VietSub-Studio-build-info-<commit>`. Trình cập nhật không cần chúng trên release.
 
-Release phát hành chính thức cần ký Ed25519 ngoại tuyến bằng `tools/sign_release.py` (tạo tệp `.zip.sig` thứ 3 bên cạnh `.zip` và `.zip.sha256.txt`); **tuyệt đối không lưu private key trong repo hay GitHub Secrets**, luôn bật 2FA cho tài khoản có quyền phát hành. Bản `v2.0.x` lên `v2.1.0` dùng SHA-256 cũ; từ `v2.1.0` trở đi trình cập nhật bắt buộc xác minh cả SHA-256 và chữ ký Ed25519.
+### Ký Ed25519 & Phát hành tự động (2 quy trình song song)
+
+Từ phiên bản hỗ trợ tự cập nhật 1-click cho **cả bản Portable (`.zip`) lẫn bản cài đặt Windows Setup (`.exe`)**, trình cập nhật trong app (`vietsub/desktop/updater.py`) áp dụng fail-closed **HTTPS + SHA-256 + Ed25519** đối chiếu khóa công khai nhúng cứng `RELEASE_PUBLIC_KEYS` trên trọn bộ **6 tệp release**:
+
+```text
+VietSub-Studio-Portable-v<version>.zip
+VietSub-Studio-Portable-v<version>.zip.sha256.txt
+VietSub-Studio-Portable-v<version>.zip.sig
+VietSub-Studio-Setup-v<version>.exe
+VietSub-Studio-Setup-v<version>.exe.sha256.txt
+VietSub-Studio-Setup-v<version>.exe.sig
+```
+
+- **Quy trình 1 — Tự động hoàn toàn qua GitHub Actions Secrets (Khuyến nghị):**
+  1. Nạp 2 secret trong **Settings → Secrets and variables → Actions** (bật 2FA và bảo vệ tag `v*`):
+     - `RELEASE_SIGNING_KEY`: nội dung tệp PEM private key Ed25519 đã mã hóa passphrase (PEM nhiều dòng hoặc mã hóa base64 1 dòng; **tuyệt đối không commit private key vào Git**).
+     - `RELEASE_SIGNING_PASSPHRASE`: mật khẩu mở khóa `RELEASE_SIGNING_KEY`.
+  2. Sau khi cập nhật `APP_VERSION`, `CHANGELOG.md` và chờ workflow **Tests and package smoke** trên `main` xanh 100%, chỉ cần gắn và đẩy tag `git tag v<version> && git push origin v<version>`.
+  3. `.github/workflows/release.yml` sẽ tự động build song song Portable + Setup Installer (`contents: read`), sau đó job `publish-release` (`contents: write`) tải artifact vào `release-dist/`, ghi khóa tạm trong `${{ runner.temp }}` (quyền `0600`), ký đồng thời `.zip.sig` & `.exe.sig` qua `--passphrase-env RELEASE_SIGNING_PASSPHRASE`, xác minh lại bằng `tools/sign_release.py verify --require-checksum`, xóa vĩnh viễn khóa tạm trong bước `if: always()`, trích xuất ghi chú từ `CHANGELOG.md` và tự tạo/cập nhật GitHub Release kèm đủ 6 tệp.
+- **Quy trình 2 — Ký offline thủ công trên máy (Dự phòng):**
+  1. Tải và giải nén 2 artifact của lượt chạy release vào cùng 1 thư mục `release-dist\`.
+  2. Chạy ký tương tác (nhập passphrase ẩn qua `getpass`, không truyền mật khẩu trên dòng lệnh):
+     ```powershell
+     python tools/sign_release.py sign --release-dir "C:\duong\dan\release-dist" --key "$env:USERPROFILE\.vietsub-signing\release-ed25519.pem"
+     python tools/sign_release.py verify --release-dir "C:\duong\dan\release-dist" --require-checksum
+     ```
+  3. Tải đủ 6 tệp (không đổi tên/nén lại) lên GitHub Release của tag `v<version>`.
 
 ### Windows Setup Installer, Winget, cắt font & kênh Beta
 
 - **Cắt gọn font khi đóng gói:** `build_portable.bat`, `build_app.bat`, `build_installer.bat` và các workflow CI tự động chạy `python tools/subset_fonts.py --output build_fonts_subset --clean` rồi truyền `VIETSUB_SUBSET_FONTS_DIR=build_fonts_subset` cho `VietSub Studio.spec`. Font gốc trong `static/fonts/` được giữ nguyên trong Git; bản cắt giảm dung lượng bộ font từ ~18,5 MB xuống ~6,2 MB mà vẫn giữ đủ bảng chữ cái tiếng Việt (NFC + NFD), ASCII, ký tự phụ đề phổ biến, chữ Hán giản thể (GB2312), chữ phồn thể thông dụng (Big5 Level 1) và Kana.
-- **Bộ cài đặt Windows (Inno Setup 6):** Chạy `build_installer.bat` (hoặc `VIETSUB_BUILD_LAYOUT=onedir` rồi `python tools/build_installer.py --source "dist_installer/VietSub Studio" --output release_installer --clean --winget-output release_winget`). Đầu ra gồm `VietSub-Studio-Setup-v<version>.exe` và `VietSub-Studio-Setup-v<version>.exe.sha256.txt` dùng công thức `packaging/installer/VietSubStudio.iss` (hỗ trợ cả cài theo user `/CURRENTUSER` và toàn máy `/ALLUSERS`).
+- **Bộ cài đặt Windows (Inno Setup 6) & tự cập nhật 1-click:** Chạy `build_installer.bat` (hoặc `VIETSUB_BUILD_LAYOUT=onedir` rồi `python tools/build_installer.py --source "dist_installer/VietSub Studio" --output release_installer --clean --winget-output release_winget`). Đầu ra gồm `VietSub-Studio-Setup-v<version>.exe` và `.exe.sha256.txt` dùng công thức `packaging/installer/VietSubStudio.iss` (hỗ trợ `/CURRENTUSER`, `/ALLUSERS`, `CloseApplications=force`, `RestartApplications=yes` và tệp dấu `.vietsub-installer` giúp trình cập nhật nhận diện chế độ `installer` và chạy nâng cấp im lặng an toàn sau khi xác thực SHA-256 + Ed25519).
 - **Winget manifest:** `tools/generate_winget_manifest.py` sinh bộ 4 file manifest chuẩn Winget 1.6.0 (`packaging/winget/templates/`) tại `release_winget/manifests/q/qvinh8726/VietSubStudio/<version>/` (gồm locale `en-US` và `vi-VN`). Kiểm tra bằng `winget validate --manifest ...` trước khi mở PR lên `microsoft/winget-pkgs`.
-- **Workflow phát hành:** `.github/workflows/release.yml` chạy khi push tag `v*` hoặc chạy tay (`workflow_dispatch`) để build song song cả bản Portable, Windows Setup Installer và Winget manifests dưới dạng artifact chờ ký Ed25519 ngoại tuyến.
-- **Bản thử nghiệm (Beta / pre-release):** Khi phát hành GitHub Release đánh dấu **Pre-release** (ví dụ tag `v3.0.0-beta.1`), chỉ người dùng bật "Nhận bản thử nghiệm (Beta / pre-release)" trong Thiết lập mới nhận thông báo. Bản pre-release vẫn phải có đủ 3 tệp ký Ed25519 (`.zip`, `.zip.sha256.txt`, `.zip.sig`) nếu muốn hỗ trợ tự cập nhật tại chỗ cho bản Portable.
+- **Workflow phát hành:** `.github/workflows/release.yml` chạy khi push tag `v*` (tự build + ký + đăng GitHub Release) hoặc chạy tay `workflow_dispatch` (chế độ dry-run build artifact, không tạo Release).
+- **Bản thử nghiệm (Beta / pre-release):** Khi push tag có hậu tố `-` (ví dụ `v4.2.0-beta.1`), workflow tự đánh dấu **Pre-release** (`--prerelease`). Chỉ người dùng bật "Nhận bản thử nghiệm (Beta / pre-release)" trong Thiết lập mới nhận thông báo; cả bản Portable lẫn Setup Installer đều hỗ trợ tự cập nhật 1-click khi bản pre-release có đủ 3 tệp ký Ed25519 tương ứng.

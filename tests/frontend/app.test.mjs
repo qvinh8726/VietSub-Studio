@@ -1455,3 +1455,47 @@ test('local MCP bridge settings load status, toggle, validate port, and copy HTT
     assert.match(copied[0], /8899\/mcp/);
     assert.match(copied[1], /--backend/);
 });
+
+test('1-click auto-update UI displays localized installer and portable states in vi and en', async () => {
+    for (const [language, expectCopy, expectBtn, expectRunning] of [
+        ['vi', /bản cài đặt Windows.*Ed25519/, 'Tải & cài ngay →', 'Đang chạy bộ cài đặt…'],
+        ['en', /Windows installer build.*Ed25519/, 'Download & install now →', 'Launching installer…'],
+    ]) {
+        const calls = [];
+        const app = loadApp({
+            language,
+            fetch: async (url, options = {}) => {
+                calls.push([url, options.method || 'GET']);
+                if (url === '/api/update') {
+                    return jsonResponse({
+                        current_version: '4.1.0',
+                        latest_version: '4.1.1',
+                        update_available: true,
+                        automatic_update_supported: true,
+                        install_mode: 'installer',
+                        is_prerelease: false,
+                        channel: 'stable',
+                    });
+                }
+                if (url === '/api/update/install' && options.method === 'POST') {
+                    return jsonResponse({
+                        status: 'installing',
+                        version: '4.1.1',
+                        install_mode: 'installer',
+                    }, 202);
+                }
+                return jsonResponse({});
+            },
+        });
+
+        await app.run('checkForUpdate()');
+        assert.equal(app.elements['update-banner'].hidden, false);
+        assert.match(app.elements['update-copy'].textContent, expectCopy);
+        assert.equal(app.elements['update-btn'].textContent, expectBtn);
+
+        await app.run('installUpdate()');
+        assert.deepEqual(calls.at(-1), ['/api/update/install', 'POST']);
+        assert.equal(app.elements['update-btn'].textContent, expectRunning);
+        assert.match(app.elements['update-copy'].textContent, /SHA-256 \+ Ed25519/);
+    }
+});

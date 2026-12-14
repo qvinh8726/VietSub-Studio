@@ -7,6 +7,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import urllib.request
 import uuid
@@ -22,6 +23,22 @@ UPDATE_DOWNLOAD_MAX_BYTES = 512 * 1024 * 1024
 UPDATE_SIGNATURE_MAX_BYTES = 4096
 # Every portable build since v1.3.0 extracts exactly this member from the release ZIP.
 UPDATE_ZIP_EXE_MEMBER = "VietSub Studio/VietSub Studio.exe"
+
+INSTALL_MODE_SOURCE = "source"
+INSTALL_MODE_PORTABLE = "portable"
+INSTALL_MODE_INSTALLER = "installer"
+INSTALL_MODE_ONEDIR = "onedir"
+AUTO_UPDATE_INSTALL_MODES = frozenset({INSTALL_MODE_PORTABLE, INSTALL_MODE_INSTALLER})
+INSTALLER_MARKER_FILENAME = ".vietsub-installer"
+_UNINSTALLER_EXE_RE = re.compile(r"^unins\d{3}\.exe$", re.IGNORECASE)
+INSTALLER_UPDATE_ARGS = (
+    "/SP-",
+    "/SILENT",
+    "/SUPPRESSMSGBOXES",
+    "/CLOSEAPPLICATIONS",
+    "/RESTARTAPPLICATIONS",
+    "/NORESTART",
+)
 
 SIGNATURE_FORMAT_VERSION = "vietsub-ed25519-v1"
 SIGNATURE_DOMAIN = "vietsub-studio-release-v1"
@@ -213,22 +230,101 @@ def signed_release_asset_names(version):
     return zip_name, checksum_name, f"{zip_name}.sig"
 
 
+def installer_asset_names(version):
+    normalized = _strip_version_prefix(version)
+    parse_release_version(normalized)
+    base_name = f"VietSub-Studio-Setup-v{normalized}.exe"
+    return base_name, f"{base_name}.sha256.txt"
+
+
+def installer_signature_name(version):
+    exe_name, _ = installer_asset_names(version)
+    return f"{exe_name}.sig"
+
+
+def signed_installer_asset_names(version):
+    exe_name, checksum_name = installer_asset_names(version)
+    return exe_name, checksum_name, f"{exe_name}.sig"
+
+
+def signed_update_asset_names(version, install_mode=INSTALL_MODE_PORTABLE):
+    if install_mode == INSTALL_MODE_INSTALLER:
+        return signed_installer_asset_names(version)
+    if install_mode == INSTALL_MODE_PORTABLE:
+        return signed_release_asset_names(version)
+    raise ValueError(f"Chế độ cài đặt không hỗ trợ tự cập nhật: {install_mode}")
+
+
+def _has_installer_footprint(executable_dir):
+    if not executable_dir or not os.path.isdir(executable_dir):
+        return False
+    if os.path.isfile(os.path.join(executable_dir, INSTALLER_MARKER_FILENAME)):
+        return True
+    try:
+        for entry in os.listdir(executable_dir):
+            if _UNINSTALLER_EXE_RE.fullmatch(entry) and os.path.isfile(os.path.join(executable_dir, entry)):
+                return True
+    except OSError:
+        return False
+    return False
+
+
+def detect_install_mode(*, is_frozen=None, executable_path=None, platform_name=None):
+    """Classify the running app as source, installer (Inno Setup), onedir, or portable."""
+    resolved_platform = os.name if platform_name is None else platform_name
+    resolved_frozen = bool(getattr(sys, "frozen", False)) if is_frozen is None else bool(is_frozen)
+    if resolved_platform != "nt" or not resolved_frozen:
+        return INSTALL_MODE_SOURCE
+    exe_path = sys.executable if executable_path is None else executable_path
+    if not exe_path:
+        return INSTALL_MODE_SOURCE
+    executable_dir = os.path.dirname(os.path.abspath(str(exe_path)))
+    if _has_installer_footprint(executable_dir):
+        return INSTALL_MODE_INSTALLER
+    if os.path.isdir(os.path.join(executable_dir, "_internal")):
+        return INSTALL_MODE_ONEDIR
+    return INSTALL_MODE_PORTABLE
+
+
+def _resolve_install_mode(install_mode):
+    if install_mode is None:
+        return detect_install_mode()
+    if callable(install_mode):
+        return str(install_mode())
+    return str(install_mode)
+
+
+def build_installer_update_command(installer_path):
+    raw_path = str(installer_path or "").strip()
+    if not raw_path:
+        raise ValueError("Đường dẫn bộ cài đặt cập nhật không hợp lệ.")
+    return [os.path.abspath(raw_path), *INSTALLER_UPDATE_ARGS]
+
+
 def public_key_id(raw_public_bytes):
     if not isinstance(raw_public_bytes, (bytes, bytearray)) or len(raw_public_bytes) != 32:
         raise ValueError("Public key Ed25519 phải dài đúng 32 bytes.")
     return hashlib.sha256(bytes(raw_public_bytes)).hexdigest()[:16]
 
 
-def canonical_release_message(version, zip_name, zip_sha256):
+def canonical_release_message(version, asset_name, asset_sha256):
     normalized_version = _strip_version_prefix(version)
     parse_release_version(normalized_version)
-    normalized_zip = os.path.basename(str(zip_name or "").strip())
-    if not normalized_zip or normalized_zip != str(zip_name or "").strip():
-        raise ValueError("Tên file ZIP khi ký không hợp lệ.")
-    digest_hex = str(zip_sha256 or "").strip().lower()
+    raw_name = str(asset_name or "").strip()
+    normalized_asset = os.path.basename(raw_name)
+    if (
+        not normalized_asset
+        or normalized_asset != raw_name
+        or "/" in raw_name
+        or "\\" in raw_name
+        or ".." in raw_name
+        or any(ord(ch) < 32 or ord(ch) > 126 for ch in raw_name)
+    ):
+        raise ValueError("Tên file phát hành khi ký không hợp lệ.")
+    digest_hex = str(asset_sha256 or "").strip().lower()
     if not re.fullmatch(r"[0-9a-f]{64}", digest_hex):
-        raise ValueError("SHA-256 của file ZIP không hợp lệ.")
-    return f"{SIGNATURE_DOMAIN}\n{normalized_version}\n{normalized_zip}\nsha256:{digest_hex}\n".encode("ascii")
+        raise ValueError("SHA-256 của file phát hành không hợp lệ.")
+    return f"{SIGNATURE_DOMAIN}\n{normalized_version}\n{normalized_asset}\nsha256:{digest_hex}\n".encode("ascii")
 
 
 def format_signature_text(key_id, signature_bytes):
@@ -309,14 +405,14 @@ def has_valid_public_keys(public_keys=None):
         return False
 
 
-def verify_release_signature(version, zip_name, zip_sha256, signature_text, *, public_keys=None):
+def verify_release_signature(version, asset_name, asset_sha256, signature_text, *, public_keys=None):
     """Verify Ed25519 release signature over the canonical domain-separated release message."""
     from Cryptodome.Signature import eddsa
 
     trusted = load_trusted_public_keys(public_keys)
     try:
         key_id, signature_bytes = parse_update_signature(signature_text)
-        message = canonical_release_message(version, zip_name, zip_sha256)
+        message = canonical_release_message(version, asset_name, asset_sha256)
     except ValueError as error:
         raise RuntimeError(f"Chữ ký bản cập nhật không hợp lệ: {error}") from error
     key = trusted.get(key_id)
@@ -404,26 +500,36 @@ def fetch_latest_release_payload(
     return payload
 
 
-def select_update_assets(payload, version, *, require_signature=True, repository=GITHUB_REPOSITORY):
-    zip_name, checksum_name, sig_name = signed_release_asset_names(version)
+def select_update_assets(
+    payload,
+    version,
+    *,
+    require_signature=True,
+    repository=GITHUB_REPOSITORY,
+    install_mode=INSTALL_MODE_PORTABLE,
+):
+    asset_name, checksum_name, sig_name = signed_update_asset_names(version, install_mode=install_mode)
     assets = {
         str(item.get("name", "")): item
         for item in payload.get("assets", [])
         if isinstance(item, dict)
     }
-    zip_asset = assets.get(zip_name)
+    primary_asset = assets.get(asset_name)
     checksum_asset = assets.get(checksum_name)
-    if not zip_asset or not checksum_asset:
+    if not primary_asset or not checksum_asset:
+        if install_mode == INSTALL_MODE_INSTALLER:
+            raise RuntimeError("Release mới chưa có đủ file Setup EXE và checksum để tự cập nhật.")
         raise RuntimeError("Release mới chưa có đủ file ZIP và checksum để tự cập nhật.")
-    validate_release_download_url(zip_asset.get("browser_download_url"), version, repository=repository)
+    validate_release_download_url(primary_asset.get("browser_download_url"), version, repository=repository)
     validate_release_download_url(checksum_asset.get("browser_download_url"), version, repository=repository)
     if not require_signature:
-        return zip_asset, checksum_asset
+        return primary_asset, checksum_asset
     sig_asset = assets.get(sig_name)
     if not sig_asset:
-        raise RuntimeError("Release mới thiếu tệp chữ ký Ed25519 (.zip.sig) bắt buộc để tự cập nhật.")
+        suffix = ".exe.sig" if install_mode == INSTALL_MODE_INSTALLER else ".zip.sig"
+        raise RuntimeError(f"Release mới thiếu tệp chữ ký Ed25519 ({suffix}) bắt buộc để tự cập nhật.")
     validate_release_download_url(sig_asset.get("browser_download_url"), version, repository=repository)
-    return zip_asset, checksum_asset, sig_asset
+    return primary_asset, checksum_asset, sig_asset
 
 
 def get_update_status(
@@ -436,17 +542,21 @@ def get_update_status(
     supports_update,
     public_keys=None,
     include_prereleases=False,
+    install_mode=None,
 ):
     now = __import__("time").time()
     want_prereleases = bool(include_prereleases)
+    detected_mode = _resolve_install_mode(install_mode)
     with cache_lock:
         cached = cache.get("status")
         cached_prereleases = bool(cache.get("include_prereleases", False))
+        cached_mode = cache.get("install_mode")
         checked_at = cache.get("checked_at", 0.0)
         if (
             cached
             and not force
             and cached_prereleases == want_prereleases
+            and (cached_mode is None or cached_mode == detected_mode)
             and now - (0.0 if checked_at is None else checked_at) < UPDATE_CACHE_TTL_SECONDS
         ):
             return dict(cached)
@@ -460,10 +570,24 @@ def get_update_status(
         if is_prerelease and not want_prereleases:
             raise RuntimeError("Kênh ổn định không chấp nhận bản phát hành thử nghiệm (pre-release).")
         release_url = validate_release_url(payload.get("html_url") or LATEST_RELEASE_URL)
-        try:
-            select_update_assets(payload, latest_version, require_signature=True)
-            install_assets_available = has_valid_public_keys(public_keys)
-        except (RuntimeError, ValueError):
+        can_auto_update = bool(supports_update())
+        asset_mode = (
+            detected_mode
+            if detected_mode in AUTO_UPDATE_INSTALL_MODES
+            else (INSTALL_MODE_PORTABLE if can_auto_update else None)
+        )
+        if asset_mode is not None:
+            try:
+                select_update_assets(
+                    payload,
+                    latest_version,
+                    require_signature=True,
+                    install_mode=asset_mode,
+                )
+                install_assets_available = has_valid_public_keys(public_keys)
+            except (RuntimeError, ValueError):
+                install_assets_available = False
+        else:
             install_assets_available = False
         status = {
             "current_version": current_version,
@@ -471,7 +595,8 @@ def get_update_status(
             "update_available": is_newer_release(latest_version, current_version),
             "release_name": str(payload.get("name") or f"VietSub Studio v{latest_version}"),
             "release_url": release_url,
-            "automatic_update_supported": bool(supports_update() and install_assets_available),
+            "automatic_update_supported": bool(can_auto_update and install_assets_available),
+            "install_mode": detected_mode,
             "is_prerelease": is_prerelease,
             "channel": "beta" if want_prereleases else "stable",
         }
@@ -479,6 +604,7 @@ def get_update_status(
             "checked_at": now,
             "status": status,
             "include_prereleases": want_prereleases,
+            "install_mode": detected_mode,
         })
         return dict(status)
 
@@ -531,6 +657,142 @@ def download_release_asset(url, destination, max_bytes, *, current_version="0.0.
     return digest.hexdigest(), total_bytes
 
 
+def _download_and_verify_release_asset(
+    payload,
+    latest_version,
+    install_mode,
+    update_dir,
+    *,
+    download_asset,
+    public_keys=None,
+):
+    trusted_keys = load_trusted_public_keys(public_keys)
+    primary_asset, checksum_asset, sig_asset = select_update_assets(
+        payload,
+        latest_version,
+        require_signature=True,
+        install_mode=install_mode,
+    )
+    asset_name, checksum_name, sig_name = signed_update_asset_names(
+        latest_version, install_mode=install_mode
+    )
+
+    checksum_path = os.path.join(update_dir, checksum_name)
+    download_asset(
+        checksum_asset["browser_download_url"],
+        checksum_path,
+        1024 * 1024,
+    )
+    with open(checksum_path, "r", encoding="utf-8-sig") as checksum_file:
+        expected_hash = parse_update_checksum(checksum_file.read(), asset_name)
+
+    sig_path = os.path.join(update_dir, sig_name)
+    download_asset(
+        sig_asset["browser_download_url"],
+        sig_path,
+        UPDATE_SIGNATURE_MAX_BYTES,
+    )
+    with open(sig_path, "r", encoding="utf-8-sig") as sig_file:
+        signature_text = sig_file.read(UPDATE_SIGNATURE_MAX_BYTES + 1)
+    try:
+        key_id, _ = parse_update_signature(signature_text)
+    except ValueError as error:
+        raise RuntimeError(f"Chữ ký bản cập nhật không hợp lệ: {error}") from error
+    if key_id not in trusted_keys:
+        raise RuntimeError("Chữ ký bản cập nhật dùng khóa không nằm trong danh sách tin cậy.")
+
+    asset_path = os.path.join(update_dir, asset_name)
+    downloaded_hash, downloaded_size = download_asset(
+        primary_asset["browser_download_url"],
+        asset_path,
+        UPDATE_DOWNLOAD_MAX_BYTES,
+    )
+    if downloaded_hash.lower() != expected_hash:
+        label = "bộ cài đặt Setup" if install_mode == INSTALL_MODE_INSTALLER else "ZIP"
+        raise RuntimeError(f"Checksum {label} cập nhật không khớp; đã huỷ cài đặt.")
+    api_digest = str(primary_asset.get("digest") or "").lower()
+    if api_digest and api_digest != f"sha256:{downloaded_hash.lower()}":
+        raise RuntimeError("Digest GitHub của file cập nhật không khớp.")
+    declared_size = int(primary_asset.get("size") or 0)
+    if declared_size and downloaded_size != declared_size:
+        raise RuntimeError("Kích thước file cập nhật không khớp với GitHub.")
+
+    verify_release_signature(
+        latest_version,
+        asset_name,
+        downloaded_hash,
+        signature_text,
+        public_keys=public_keys,
+    )
+    return asset_path
+
+
+def _stage_portable_update(zip_path, update_dir, current_executable, latest_version):
+    extracted_exe = os.path.join(update_dir, "VietSub Studio.exe")
+    try:
+        with zipfile.ZipFile(zip_path) as archive:
+            member = find_update_executable_member(archive)
+            exe_digest = hashlib.sha256()
+            with archive.open(member) as source, open(extracted_exe, "wb") as destination:
+                while True:
+                    chunk = source.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    exe_digest.update(chunk)
+                    destination.write(chunk)
+            names = {item.filename.replace("\\", "/") for item in archive.infolist() if not item.is_dir()}
+            if "VietSub Studio/SHA256.txt" in names:
+                inner_text = archive.read("VietSub Studio/SHA256.txt").decode("ascii")
+                if parse_update_checksum(inner_text, "VietSub Studio.exe") != exe_digest.hexdigest():
+                    raise RuntimeError("SHA256 của file EXE bên trong ZIP không khớp.")
+    except (OSError, UnicodeDecodeError, ValueError, zipfile.BadZipFile) as error:
+        if isinstance(error, RuntimeError):
+            raise
+        raise RuntimeError("Không thể đọc ZIP cập nhật đã tải.") from error
+
+    with open(extracted_exe, "rb") as executable_file:
+        if executable_file.read(2) != b"MZ":
+            raise RuntimeError("File EXE cập nhật không hợp lệ.")
+
+    target_path = os.path.abspath(current_executable)
+    if not os.path.isfile(target_path):
+        raise FileNotFoundError("Không tìm thấy file VietSub Studio.exe hiện tại.")
+    staged_path = os.path.join(
+        os.path.dirname(target_path),
+        f".VietSub Studio.update-{uuid.uuid4().hex}.exe",
+    )
+    shutil.copy2(extracted_exe, staged_path)
+    return {
+        "install_mode": INSTALL_MODE_PORTABLE,
+        "version": latest_version,
+        "target_path": target_path,
+        "staged_path": staged_path,
+        "update_dir": update_dir,
+    }
+
+
+def _stage_installer_update(installer_path, update_dir, current_executable, latest_version):
+    if not os.path.isfile(installer_path) or os.path.getsize(installer_path) <= 0:
+        raise RuntimeError("File cài đặt cập nhật không tồn tại hoặc bị rỗng.")
+    with open(installer_path, "rb") as executable_file:
+        if executable_file.read(2) != b"MZ":
+            raise RuntimeError("File Setup cập nhật không hợp lệ (thiếu header MZ).")
+
+    target_path = os.path.abspath(current_executable)
+    if not os.path.isfile(target_path):
+        raise FileNotFoundError("Không tìm thấy file VietSub Studio.exe hiện tại.")
+    resolved_installer = os.path.abspath(installer_path)
+    return {
+        "install_mode": INSTALL_MODE_INSTALLER,
+        "version": latest_version,
+        "target_path": target_path,
+        "staged_path": resolved_installer,
+        "installer_path": resolved_installer,
+        "installer_command": build_installer_update_command(resolved_installer),
+        "update_dir": update_dir,
+    }
+
+
 def prepare_update_executable(
     payload,
     *,
@@ -540,9 +802,10 @@ def prepare_update_executable(
     download_asset,
     public_keys=None,
     include_prereleases=True,
+    install_mode=None,
 ):
     if not supports_update():
-        raise RuntimeError("Tự cập nhật tại chỗ chỉ hỗ trợ bản portable one-file.")
+        raise RuntimeError("Tự cập nhật tại chỗ chỉ hỗ trợ bản portable hoặc bản cài đặt Windows Setup.")
     if not isinstance(payload, dict) or payload.get("draft"):
         raise RuntimeError("Dữ liệu release từ GitHub không hợp lệ.")
 
@@ -553,102 +816,32 @@ def prepare_update_executable(
     if not is_newer_release(latest_version, current_version):
         raise RuntimeError("Bạn đang dùng phiên bản mới nhất.")
 
-    trusted_keys = load_trusted_public_keys(public_keys)
-    zip_asset, checksum_asset, sig_asset = select_update_assets(
-        payload, latest_version, require_signature=True
-    )
-    zip_name, checksum_name, sig_name = signed_release_asset_names(latest_version)
+    resolved_mode = _resolve_install_mode(install_mode)
+    if resolved_mode not in AUTO_UPDATE_INSTALL_MODES:
+        resolved_mode = INSTALL_MODE_PORTABLE
 
     update_dir = tempfile.mkdtemp(prefix="VietSub-Studio-update-")
     staged_path = ""
     try:
-        checksum_path = os.path.join(update_dir, checksum_name)
-        download_asset(
-            checksum_asset["browser_download_url"],
-            checksum_path,
-            1024 * 1024,
-        )
-        with open(checksum_path, "r", encoding="utf-8-sig") as checksum_file:
-            expected_hash = parse_update_checksum(checksum_file.read(), zip_name)
-
-        sig_path = os.path.join(update_dir, sig_name)
-        download_asset(
-            sig_asset["browser_download_url"],
-            sig_path,
-            UPDATE_SIGNATURE_MAX_BYTES,
-        )
-        with open(sig_path, "r", encoding="utf-8-sig") as sig_file:
-            signature_text = sig_file.read(UPDATE_SIGNATURE_MAX_BYTES + 1)
-        try:
-            key_id, _ = parse_update_signature(signature_text)
-        except ValueError as error:
-            raise RuntimeError(f"Chữ ký bản cập nhật không hợp lệ: {error}") from error
-        if key_id not in trusted_keys:
-            raise RuntimeError("Chữ ký bản cập nhật dùng khóa không nằm trong danh sách tin cậy.")
-
-        zip_path = os.path.join(update_dir, zip_name)
-        downloaded_hash, downloaded_size = download_asset(
-            zip_asset["browser_download_url"],
-            zip_path,
-            UPDATE_DOWNLOAD_MAX_BYTES,
-        )
-        if downloaded_hash.lower() != expected_hash:
-            raise RuntimeError("Checksum ZIP cập nhật không khớp; đã huỷ cài đặt.")
-        api_digest = str(zip_asset.get("digest") or "").lower()
-        if api_digest and api_digest != f"sha256:{downloaded_hash.lower()}":
-            raise RuntimeError("Digest GitHub của file cập nhật không khớp.")
-        declared_size = int(zip_asset.get("size") or 0)
-        if declared_size and downloaded_size != declared_size:
-            raise RuntimeError("Kích thước file cập nhật không khớp với GitHub.")
-
-        verify_release_signature(
+        verified_asset_path = _download_and_verify_release_asset(
+            payload,
             latest_version,
-            zip_name,
-            downloaded_hash,
-            signature_text,
+            resolved_mode,
+            update_dir,
+            download_asset=download_asset,
             public_keys=public_keys,
         )
-
-        extracted_exe = os.path.join(update_dir, "VietSub Studio.exe")
-        try:
-            with zipfile.ZipFile(zip_path) as archive:
-                member = find_update_executable_member(archive)
-                exe_digest = hashlib.sha256()
-                with archive.open(member) as source, open(extracted_exe, "wb") as destination:
-                    while True:
-                        chunk = source.read(1024 * 1024)
-                        if not chunk:
-                            break
-                        exe_digest.update(chunk)
-                        destination.write(chunk)
-                names = {item.filename.replace("\\", "/") for item in archive.infolist() if not item.is_dir()}
-                if "VietSub Studio/SHA256.txt" in names:
-                    inner_text = archive.read("VietSub Studio/SHA256.txt").decode("ascii")
-                    if parse_update_checksum(inner_text, "VietSub Studio.exe") != exe_digest.hexdigest():
-                        raise RuntimeError("SHA256 của file EXE bên trong ZIP không khớp.")
-        except (OSError, UnicodeDecodeError, ValueError, zipfile.BadZipFile) as error:
-            if isinstance(error, RuntimeError):
-                raise
-            raise RuntimeError("Không thể đọc ZIP cập nhật đã tải.") from error
-
-        with open(extracted_exe, "rb") as executable_file:
-            if executable_file.read(2) != b"MZ":
-                raise RuntimeError("File EXE cập nhật không hợp lệ.")
-
-        target_path = os.path.abspath(current_executable)
-        if not os.path.isfile(target_path):
-            raise FileNotFoundError("Không tìm thấy file VietSub Studio.exe hiện tại.")
-        staged_path = os.path.join(
-            os.path.dirname(target_path),
-            f".VietSub Studio.update-{uuid.uuid4().hex}.exe",
+        if resolved_mode == INSTALL_MODE_INSTALLER:
+            package = _stage_installer_update(
+                verified_asset_path, update_dir, current_executable, latest_version
+            )
+            staged_path = package["staged_path"]
+            return package
+        package = _stage_portable_update(
+            verified_asset_path, update_dir, current_executable, latest_version
         )
-        shutil.copy2(extracted_exe, staged_path)
-        return {
-            "version": latest_version,
-            "target_path": target_path,
-            "staged_path": staged_path,
-            "update_dir": update_dir,
-        }
+        staged_path = package["staged_path"]
+        return package
     except Exception:
         if staged_path and os.path.exists(staged_path):
             try:
@@ -659,7 +852,7 @@ def prepare_update_executable(
         raise
 
 
-def launch_update_helper(update_package, *, popen=subprocess.Popen, powershell_exe="powershell.exe"):
+def _build_clean_helper_env():
     # PyInstaller >= 6.9 treats a process started from the same one-file executable
     # as a worker that reuses the parent's unpacked files. The updated app must
     # outlive this process, so it needs a fresh bootloader environment.
@@ -669,6 +862,91 @@ def launch_update_helper(update_package, *, popen=subprocess.Popen, powershell_e
         if not key.upper().startswith("_PYI_") and key.upper() != "_MEIPASS2"
     }
     helper_env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+    return helper_env
+
+
+def _launch_installer_update_helper(
+    update_package,
+    helper_env,
+    *,
+    popen=subprocess.Popen,
+    powershell_exe="powershell.exe",
+):
+    installer_path = str(
+        update_package.get("installer_path") or update_package.get("staged_path") or ""
+    ).strip()
+    if not installer_path:
+        raise ValueError("Thiếu đường dẫn file bộ cài đặt đã xác thực.")
+    helper_env.update({
+        "VIETSUB_UPDATE_PID": str(os.getpid()),
+        "VIETSUB_UPDATE_TARGET": update_package["target_path"],
+        "VIETSUB_UPDATE_INSTALLER": installer_path,
+        "VIETSUB_UPDATE_TEMP": update_package["update_dir"],
+    })
+    helper_script = r"""
+$ErrorActionPreference = 'Stop'
+$appPid = [int]$env:VIETSUB_UPDATE_PID
+$target = $env:VIETSUB_UPDATE_TARGET
+$installer = $env:VIETSUB_UPDATE_INSTALLER
+$updateTemp = $env:VIETSUB_UPDATE_TEMP
+$targetDir = Split-Path -Parent $target
+$installerArgs = @('/SP-', '/SILENT', '/SUPPRESSMSGBOXES', '/CLOSEAPPLICATIONS', '/RESTARTAPPLICATIONS', '/NORESTART')
+Wait-Process -Id $appPid -Timeout 15 -ErrorAction SilentlyContinue
+Start-Sleep -Milliseconds 300
+$exitCode = 1
+try {
+    $proc = Start-Process -FilePath $installer -ArgumentList $installerArgs -Wait -PassThru
+    $exitCode = [int]$proc.ExitCode
+} catch {
+    $exitCode = 1
+} finally {
+    if ($exitCode -eq 0) {
+        Start-Sleep -Seconds 1
+    }
+    $running = Get-CimInstance Win32_Process -Filter "Name='VietSub Studio.exe'" -ErrorAction SilentlyContinue |
+        Where-Object { $_.ExecutablePath -eq $target }
+    if (-not $running -and (Test-Path -LiteralPath $target)) {
+        Start-Process -FilePath $target -WorkingDirectory $targetDir
+    }
+    for ($attempt = 0; $attempt -lt 15; $attempt++) {
+        if (-not (Test-Path -LiteralPath $updateTemp)) { break }
+        Remove-Item -LiteralPath $updateTemp -Recurse -Force -ErrorAction SilentlyContinue
+        if (Test-Path -LiteralPath $updateTemp) { Start-Sleep -Milliseconds 500 }
+    }
+}
+exit $exitCode
+"""
+    creation_flags = (
+        getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+    )
+    return popen(
+        [
+            powershell_exe,
+            "-NoLogo",
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            helper_script,
+        ],
+        env=helper_env,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        close_fds=True,
+        creationflags=creation_flags,
+    )
+
+
+def launch_update_helper(update_package, *, popen=subprocess.Popen, powershell_exe="powershell.exe"):
+    helper_env = _build_clean_helper_env()
+    if update_package.get("install_mode") == INSTALL_MODE_INSTALLER:
+        return _launch_installer_update_helper(
+            update_package,
+            helper_env,
+            popen=popen,
+            powershell_exe=powershell_exe,
+        )
     helper_env.update({
         "VIETSUB_UPDATE_PID": str(os.getpid()),
         "VIETSUB_UPDATE_TARGET": update_package["target_path"],

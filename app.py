@@ -391,7 +391,12 @@ select_latest_release = app_updater.select_latest_release
 
 def reset_update_cache():
     with update_cache_lock:
-        update_cache.update({"checked_at": 0.0, "status": None, "include_prereleases": False})
+        update_cache.update({
+            "checked_at": 0.0,
+            "status": None,
+            "include_prereleases": False,
+            "install_mode": None,
+        })
 
 
 def fetch_latest_release_payload(*, include_prereleases=None):
@@ -409,6 +414,10 @@ def fetch_latest_release_payload(*, include_prereleases=None):
 release_asset_names = app_updater.release_asset_names
 release_signature_name = app_updater.release_signature_name
 signed_release_asset_names = app_updater.signed_release_asset_names
+installer_asset_names = app_updater.installer_asset_names
+installer_signature_name = app_updater.installer_signature_name
+signed_installer_asset_names = app_updater.signed_installer_asset_names
+signed_update_asset_names = app_updater.signed_update_asset_names
 select_update_assets = app_updater.select_update_assets
 
 
@@ -424,6 +433,7 @@ def get_update_status(force=False, *, include_prereleases=None):
         fetch_payload=lambda: fetch_latest_release_payload(include_prereleases=use_prereleases),
         supports_update=supports_in_place_update,
         include_prereleases=use_prereleases,
+        install_mode=detect_install_mode,
     )
 
 
@@ -1066,11 +1076,17 @@ def is_packaged_app():
     return os.name == "nt" and bool(getattr(sys, "frozen", False))
 
 
+def detect_install_mode():
+    packaged = is_packaged_app()
+    return app_updater.detect_install_mode(
+        is_frozen=packaged,
+        executable_path=sys.executable,
+        platform_name="nt" if packaged else os.name,
+    )
+
+
 def supports_in_place_update():
-    if not is_packaged_app():
-        return False
-    executable_dir = os.path.dirname(os.path.abspath(sys.executable))
-    return not os.path.isdir(os.path.join(executable_dir, "_internal"))
+    return detect_install_mode() in app_updater.AUTO_UPDATE_INSTALL_MODES
 
 
 def get_windows_known_folder(csidl, label):
@@ -1178,9 +1194,13 @@ def create_desktop_shortcut():
 
 def ensure_initial_desktop_shortcut():
     # An instance with an explicit config folder (a smoke test, CI, a side-by-side copy) starts with a
-    # fresh config; it must not repoint the user's desktop shortcut at itself. Onedir installer builds
-    # manage their own shortcuts, so skip automatic creation there too. Settings can still create one.
-    if not is_packaged_app() or not supports_in_place_update() or CONFIG_DIR_OVERRIDE:
+    # fresh config; it must not repoint the user's desktop shortcut at itself. Inno Setup installer and
+    # onedir builds manage their own shortcuts, so skip automatic creation there too. Settings can still create one.
+    if (
+        not is_packaged_app()
+        or detect_install_mode() != app_updater.INSTALL_MODE_PORTABLE
+        or CONFIG_DIR_OVERRIDE
+    ):
         return ""
     try:
         config = load_app_config(strict=True)
@@ -1221,6 +1241,7 @@ def prepare_update_executable(payload, *, include_prereleases=None):
         current_executable=sys.executable,
         download_asset=download_release_asset,
         include_prereleases=use_prereleases,
+        install_mode=detect_install_mode,
     )
 
 
