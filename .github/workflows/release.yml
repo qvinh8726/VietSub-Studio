@@ -255,12 +255,12 @@ jobs:
           PYCRYPTODOMEX_SPEC="$(grep -E '^pycryptodomex==' requirements.txt | tr -d '\r')"
           python -m pip install "$PYCRYPTODOMEX_SPEC"
       - name: Download Portable release assets
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           name: VietSub-Studio-Portable-v${{ needs.build-portable.outputs.version }}-release-assets
           path: release-dist
       - name: Download Windows Setup installer assets
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           name: VietSub-Studio-Setup-v${{ needs.build-portable.outputs.version }}-installer-assets
           path: release-dist
