@@ -6,6 +6,24 @@ Mọi thay đổi đáng chú ý của **VietSub Studio** được ghi nhận t�
 
 ## [Unreleased]
 
+## [4.1.1] - 2026-12-14
+
+### Added
+
+- **Tự cập nhật 1-click ngay trong app cho bản cài đặt Windows Setup (`.exe` — Inno Setup) song song bản Portable (`.zip`):**
+  - Bổ sung `detect_install_mode()` trong `vietsub/desktop/updater.py` nhận diện chính xác chế độ `"source"`, `"portable"`, `"installer"` (qua tệp dấu `.vietsub-installer` hoặc `unins000.exe`) và `"onedir"`.
+  - Hỗ trợ kiểm tra, tải về và xác thực fail-closed **HTTPS GitHub chính chủ + SHA-256 + GitHub API digest/size + chữ ký Ed25519 (`.exe.sig`)** bằng `RELEASE_PUBLIC_KEYS` nhúng cứng trước khi chạy bộ cài cập nhật.
+  - Bổ sung luồng khởi chạy helper tách tiến trình (`PYINSTALLER_RESET_ENVIRONMENT=1`, không `shell=True`) đợi tiến trình hiện tại thoát sạch, chạy `Setup.exe` với bộ cờ Inno Setup chuẩn (`/SP- /SILENT /SUPPRESSMSGBOXES /CLOSEAPPLICATIONS /RESTARTAPPLICATIONS /NORESTART`), tự mở lại app phiên bản mới và tự dọn tệp tạm cài đặt.
+  - Nâng cấp công thức Inno Setup (`packaging/installer/VietSubStudio.iss`) với `CloseApplications=force`, `CloseApplicationsFilter=*.exe,*.dll,*.pyd`, `RestartApplications=yes`, `UsePreviousPrivileges=yes` và tệp dấu `.vietsub-installer`.
+  - Cập nhật giao diện banner cập nhật và từ điển song ngữ `vi`/`en` cho cả bản Portable lẫn bản cài đặt Windows Setup.
+- **Tự động hóa 100% khâu ký Ed25519 và phát hành GitHub Release trên CI (`.github/workflows/release.yml`, `tools/sign_release.py`):**
+  - Mở rộng `tools/sign_release.py` tự động nhận diện, ký và xác minh đồng thời cả `VietSub-Studio-Portable-v{ver}.zip` (`.zip.sig`) lẫn `VietSub-Studio-Setup-v{ver}.exe` (`.exe.sig`) với hỗ trợ passphrase qua biến môi trường (`--passphrase-env`) hoặc `stdin` (`--passphrase-stdin`), giữ nguyên chế độ `getpass` khi chạy local và cấm truyền mật khẩu qua tham số CLI.
+  - Thêm job `publish-release` (quyền tối thiểu `contents: write` cô lập riêng job xuất bản, chỉ chạy khi push tag `v*`) tự ký bằng `RELEASE_SIGNING_KEY` + `RELEASE_SIGNING_PASSPHRASE` trong `${{ runner.temp }}`, xác minh lại chữ ký + checksum (`--require-checksum`), xóa vĩnh viễn khóa tạm trong bước `if: always()`, trích xuất ghi chú từ `CHANGELOG.md` và tự tạo/cập nhật GitHub Release kèm trọn bộ 6 tệp đã ký.
+
+### Changed
+
+- **Cập nhật tài liệu phát hành & trang giới thiệu (`RELEASING.md`, `README.md`, `HUONG_DAN_SU_DUNG.txt`, `docs/openapi.json`, `landing-page/`):** Bổ sung song song 2 quy trình phát hành (CI tự động qua GitHub Secrets và ký offline dự phòng) và đồng bộ phiên bản dự án lên `4.1.1`.
+
 ## [4.1.0] - 2026-12-14
 
 ### Added

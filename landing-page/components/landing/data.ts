@@ -1,5 +1,5 @@
 // One source of truth for every download surface.
-export const VERSION = "4.1.0";
+export const VERSION = "4.1.1";
 export const VERSION_SHORT = "4.1";
 export const REPO_URL = "https://github.com/qvinh8726/VietSub-Studio";
 export const BUILD_URL = `${REPO_URL}/actions`;
@@ -38,10 +38,10 @@ export const DOWNLOAD_OPTIONS: DownloadOption[] = [
     title: "Windows Installer (.exe)",
     format: ".exe · onedir",
     description:
-      "Trình cài đặt chuẩn cho Windows 10/11 (64-bit). Tự tạo lối tắt Start Menu, gỡ cài đặt gọn gàng qua Windows Settings, hỗ trợ cập nhật qua bộ cài mới hoặc winget và không dùng nén UPX.",
+      "Trình cài đặt chuẩn cho Windows 10/11 (64-bit). Tự tạo lối tắt Start Menu, gỡ cài đặt gọn gàng qua Windows Settings, hỗ trợ tự cập nhật 1-click xác thực SHA256 & chữ ký Ed25519 (.sig) fail-closed hoặc winget và không dùng nén UPX.",
     cta: `Tải Installer v${VERSION}`,
     href: RELEASE_URL,
-    meta: "Windows 10/11 x64 · GitHub Releases · Kèm checksum SHA256",
+    meta: "Windows 10/11 x64 · GitHub Releases · Kèm SHA256 & Ed25519 (.sig)",
     recommended: true,
   },
   {
@@ -66,11 +66,17 @@ export type ReleaseSummary = {
 
 export const RECENT_RELEASES: ReleaseSummary[] = [
   {
+    version: "v4.1.1",
+    date: "12/2026",
+    summary:
+      "Hỗ trợ tự cập nhật 1-click ngay trong app cho bản cài đặt Windows Setup (.exe) với xác thực SHA-256 + chữ ký Ed25519 fail-closed, tự động hóa 100% ký & phát hành GitHub Release trên CI.",
+    latest: true,
+  },
+  {
     version: "v4.1.0",
     date: "12/2026",
     summary:
       "Tích hợp trọn bộ Sakuga VFX v2 (31/31 Anime-Reactive UI Controls, 38 chữ Katakana SFX, sprite 43-frame), ra mắt Command Palette Ctrl+K, Wind-Smear Swipe Deck, AI Quick Command Bar & Sakuga Motion Lab kèm công tắc bật/tắt tức thì.",
-    latest: true,
   },
   {
     version: "v4.0.1",

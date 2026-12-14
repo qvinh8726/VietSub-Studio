@@ -452,7 +452,7 @@ def _attach_v4_tools(
 def create_server(
     backend: McpBackend | None = None,
     *,
-    version: str = "4.1.0",
+    version: str = "4.1.1",
     v4_runtime: V4McpRuntime | None = None,
     v4_registry: V4ServiceRegistry | None = None,
     v4_llm: LlmProvider | None = None,
