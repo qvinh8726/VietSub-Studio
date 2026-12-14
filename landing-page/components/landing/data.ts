@@ -1,5 +1,5 @@
 // One source of truth for every download surface.
-export const VERSION = "4.1.1";
+export const VERSION = "4.1.2";
 export const VERSION_SHORT = "4.1";
 export const REPO_URL = "https://github.com/qvinh8726/VietSub-Studio";
 export const BUILD_URL = `${REPO_URL}/actions`;
@@ -66,11 +66,17 @@ export type ReleaseSummary = {
 
 export const RECENT_RELEASES: ReleaseSummary[] = [
   {
+    version: "v4.1.2",
+    date: "12/2026",
+    summary:
+      "Hoàn thiện toàn diện bố cục Desktop Pro-App cho Studio v4 (header 1 hàng 48px, Preview + Mini Waveform Timeline hiển thị trọn vẹn, Overdrive Dial đồng bộ số liệu thật, dropdown drop-up không cắt đáy và giữ idle_raf = 0 cùng 100% Sakuga VFX v2).",
+    latest: true,
+  },
+  {
     version: "v4.1.1",
     date: "12/2026",
     summary:
       "Hỗ trợ tự cập nhật 1-click ngay trong app cho bản cài đặt Windows Setup (.exe) với xác thực SHA-256 + chữ ký Ed25519 fail-closed, tự động hóa 100% ký & phát hành GitHub Release trên CI.",
-    latest: true,
   },
   {
     version: "v4.1.0",

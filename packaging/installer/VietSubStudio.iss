@@ -2,17 +2,17 @@
 ; Built via: python tools/build_installer.py  (or build_installer.bat)
 ;
 ; Preprocessor defines can be overridden on the ISCC command line:
-;   /DMyAppVersion=4.1.1
-;   /DMyAppNumericVersion=4.1.1.0
+;   /DMyAppVersion=4.1.2
+;   /DMyAppNumericVersion=4.1.2.0
 ;   /DSourceDir=C:\path\to\dist_installer\VietSub Studio
 ;   /DOutputDir=C:\path\to\release_installer
 ;   /DRepoRoot=C:\path\to\VietSub-Studio
 
 #ifndef MyAppVersion
-  #define MyAppVersion "4.1.1"
+  #define MyAppVersion "4.1.2"
 #endif
 #ifndef MyAppNumericVersion
-  #define MyAppNumericVersion "4.1.1.0"
+  #define MyAppNumericVersion "4.1.2.0"
 #endif
 #ifndef RepoRoot
   #define RepoRoot "..\.."

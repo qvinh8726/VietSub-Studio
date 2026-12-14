@@ -6,6 +6,20 @@ Mọi thay đổi đáng chú ý của **VietSub Studio** được ghi nhận t�
 
 ## [Unreleased]
 
+## [4.1.2] - 2026-12-14
+
+### Fixed
+
+- **Sửa triệt để 6 lỗi bố cục, tỉ lệ & hiển thị trên giao diện Studio v4 (giữ nguyên 100% Sakuga VFX v2 và 0 byte chỉnh sửa vendor `static/v4/vendor/sakuga/`):**
+  - **Thu gọn đầu trang & cố định Header Studio v4 trên 1 hàng (`height: 48px`, `44px` trên màn hình gọn):** Gộp nút `← Về Auto Edit v3` cùng hàng với thanh Tab Studio v4, loại bỏ lặp tên project ở 2 thanh liên tiếp, căn thẳng tâm trục ngang cho toàn bộ `v4.1 STUDIO`, `Agent Status`, `Hồ sơ Series`, `Thao tác ▾`, `Lưu Project`, `Giữ để Render v4`; ẩn các nút demo thừa (`Simulate full charge ►`, `Calm | Turbo | Overdrive ►`) trong workspace chính (vẫn giữ nguyên trong `Sakuga Lab`).
+  - **Sửa trạng thái mặc định `<sakuga-agent-status>` & huy hiệu Tab:** Bỏ qua sự kiện metadata (`v4.project.*`, `v4.series.*`, `v4.style.*`, `v4.connected`, `v4.heartbeat`) để `Agent Status` mặc định ở `idle` (`Sẵn sàng`) thay vì kẹt `Thinking...`, và tab mới hiển thị đúng `Chờ` thay vì `Đang chạy 0%`; chỉ bật `thinking`/`tool`/`streaming` khi thực sự có job chạy.
+  - **Đưa Sakuga VFX v2 về chuẩn Desktop Pro-App qua lớp theme & Shadow DOM adopted stylesheet (`sakuga-v2-theme.css`, `sakuga-v2-csp-patch.js`):** Giảm độ chói viền trắng dày sang viền tối hài hòa `#3b4358` (`1.5px`) bật sáng `#7c6cff`/`#a78bfa` khi hover/focus, thu gọn chiều cao chuẩn về `30–34px`, đồng bộ đầy đủ 4 nhãn tab Inspector không bị cắt chữ.
+  - **Căn thẳng hàng mọi nút `?` (`<sakuga-tooltip>`):** Đưa về `20x20px`, `inline-flex`, `margin: 0` nằm thẳng tâm cạnh `Safe Zone` và tiêu đề `Overdrive Dial`.
+  - **Cân lại tỷ lệ khung chính (`Preview` + `Mini Waveform Timeline` + `Inspector`):** Khung Preview co giãn thông minh theo tỉ lệ khung hình hiển thị trọn vẹn 100% hộp `Safe Zone` và `Blur Dynamic: blur_main`; ghim cố định `Mini Waveform Timeline` (`128–136px`) ngay bên dưới Preview không bị cắt đáy ở cả `1920x1080` và `1366x768`; Inspector cố định độ rộng `402–416px` cuộn dọc độc lập mượt mà.
+  - **Thu gọn card `Overdrive Dial` (`<= 120px`) & đồng bộ số liệu thật:** Chuyển sang bố cục ngang gọn đẹp với mặt đồng hồ `118px` hiển thị chính xác tốc độ TTS (`1.00x · Calm` → `2.00x · MAX`) thay vì lệch `0.0 · Calm`.
+  - **Sửa triệt để `<sakuga-select>` & giữ `idle_raf_callbacks = 0`:** Khóa trạng thái đóng mặc định, nâng `z-index` + tự động đảo hướng `drop-up` khi chạm đáy `#editor-footer` kèm `max-height: 220px` và phím `Escape`/click ngoài để đóng; bổ sung auto-sleep cho `<sakuga-progress>`, `<sakuga-toast>` và chuyển canvas `WaveformTimeline` sang cơ chế vẽ on-demand.
+- **Kiểm chứng hình học tự động bằng Playwright (`tests/v4/test_sakuga_vfx_playwright.py`):** Bổ sung bài kiểm tra bounding-box ở cả `1920x1080` và `1366x768`, xác nhận `idle_raf_callbacks = 0`, 115 legacy DOM IDs, strict CSP và 0 lỗi console/page.
+
 ## [4.1.1] - 2026-12-14
 
 ### Added
