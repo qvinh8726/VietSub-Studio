@@ -29,6 +29,10 @@
         if (!event || typeof event !== 'object') return null;
         const type = String(event.event_type || '');
         const stage = String(event.stage || '').toLowerCase();
+        if (!type || type === 'v4.connected' || type === 'v4.heartbeat'
+            || type.startsWith('v4.project.') || type.startsWith('v4.series.') || type.startsWith('v4.style.')) {
+            return null;
+        }
         const pct = Math.max(0, Math.min(100, Number(event.progress_pct ?? 0)));
 
         let stageId = 'render';

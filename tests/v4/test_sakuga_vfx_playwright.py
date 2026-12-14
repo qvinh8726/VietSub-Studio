@@ -350,6 +350,239 @@ class SakugaVfxV2PlaywrightE2ETests(unittest.TestCase):
 
         context.close()
 
+    def test_studio_v4_pro_layout_geometry_1080p_and_768p(self) -> None:
+        """Verify all 6 Studio v4 Pro-App layout, alignment, sync & auto-sleep invariants at 1920x1080 and 1366x768."""
+        for width, height in ((1920, 1080), (1366, 768)):
+            with self.subTest(viewport=f"{width}x{height}"):
+                context = self._browser.new_context(viewport={"width": width, "height": height})
+                page = context.new_page()
+
+                console_errors: list[str] = []
+                page_errors: list[str] = []
+                page.on(
+                    "console",
+                    lambda msg, errs=console_errors: errs.append(msg.text) if msg.type == "error" else None,
+                )
+                page.on("pageerror", lambda err, errs=page_errors: errs.append(str(err)))
+                page.add_init_script(
+                    """() => {
+                        window.__cspViolations = [];
+                        document.addEventListener('securitypolicyviolation', e => {
+                            window.__cspViolations.push(e.violatedDirective);
+                        });
+                    }"""
+                )
+
+                page.goto(self._base_url, wait_until="load")
+                page.wait_for_function(
+                    "() => Boolean(window.SakugaFX && window.SakugaV2Host && window.VietSubV4Host)",
+                    timeout=10000,
+                )
+                page.evaluate(
+                    "() => { document.getElementById('workspace-editor-tab')?.click(); window.VietSubV4Host.open(); }"
+                )
+                page.wait_for_selector("#v4-studio-host:not([hidden]) .v4-studio-root", timeout=8000)
+
+                page.wait_for_timeout(300)
+                page.evaluate(
+                    """() => {
+                        const hasBlur = Boolean(document.querySelector('#v4-studio-host .v4-zone-blur-dynamic'));
+                        const hasVoiceSelect = document.querySelectorAll('#v4-studio-host .v4-voice-card sakuga-select').length >= 2;
+                        if (!hasBlur || !hasVoiceSelect) {
+                            const newBtn = document.querySelector('#v4-studio-host .v4-tabs-bar-actions button');
+                            if (newBtn) newBtn.click();
+                        }
+                    }"""
+                )
+                page.wait_for_function(
+                    """() => Boolean(
+                        window.VietSubV4Host.getController()?.getState()?.activeProjectId
+                        && document.querySelector('#v4-studio-host .v4-zone-blur-dynamic')
+                        && document.querySelectorAll('#v4-studio-host .v4-voice-card sakuga-select').length >= 2
+                    )""",
+                    timeout=8000,
+                )
+                page.wait_for_timeout(400)
+
+                # Verify idle_raf_callbacks == 0 once initial boot/tab-creation toast & bursts finish
+                page.wait_for_function(
+                    "() => { const t = document.querySelector('#v4-studio-host sakuga-toast'); return !t || (!t.open && !t.state); }",
+                    timeout=6000,
+                )
+                page.wait_for_timeout(2500)
+                idle_raf = page.evaluate(
+                    """() => new Promise(resolve => {
+                        let count = 0;
+                        const orig = window.requestAnimationFrame;
+                        window.requestAnimationFrame = function(cb) {
+                            count++;
+                            return orig.call(window, cb);
+                        };
+                        setTimeout(() => {
+                            window.requestAnimationFrame = orig;
+                            resolve(count);
+                        }, 800);
+                    })"""
+                )
+                self.assertEqual(idle_raf, 0, f"Expected 0 idle RAF callbacks when Studio v4 is idle, got {idle_raf}")
+
+                geom = page.evaluate(
+                    """() => {
+                        const box = el => {
+                            if (!el) return null;
+                            const r = el.getBoundingClientRect();
+                            return {
+                                top: r.top, left: r.left, right: r.right, bottom: r.bottom,
+                                width: r.width, height: r.height, cy: r.top + r.height / 2,
+                            };
+                        };
+                        const header = document.querySelector('#v4-studio-host .v4-shell-header');
+                        const headerItems = {
+                            brand: box(document.querySelector('#v4-studio-host .v4-brand-chip')),
+                            agent: box(document.querySelector('#v4-studio-host .v4-shell-header sakuga-agent-status')),
+                            seriesSlot: box(document.querySelector('#v4-studio-host .v4-shell-series-slot')),
+                            popover: box(document.querySelector('#v4-studio-host .v4-shell-header sakuga-popover')),
+                            saveBtn: box(document.querySelector('#v4-studio-host .v4-shell-header sakuga-button')),
+                            holdBtn: box(document.querySelector('#v4-studio-host .v4-shell-header sakuga-hold-button')),
+                        };
+                        const holdBtn = document.querySelector('#v4-studio-host .v4-shell-header sakuga-hold-button');
+                        const holdDemo = holdBtn?.shadowRoot?.querySelector('.demo-btn');
+                        const holdDemoHidden = !holdDemo
+                            || getComputedStyle(holdDemo).display === 'none'
+                            || holdDemo.getBoundingClientRect().height === 0;
+
+                        const agent = document.querySelector('#v4-studio-host .v4-shell-header sakuga-agent-status');
+                        const agentText = agent?.shadowRoot?.querySelector('.txt')?.textContent?.trim() || '';
+
+                        const dialCard = document.querySelector('#v4-studio-host .sk-dial-card');
+                        const dial = dialCard?.querySelector('sakuga-dial');
+                        const dialReadDefault = dial?.shadowRoot?.querySelector('.read')?.textContent?.trim() || '';
+                        const dialPresets = dial?.shadowRoot?.querySelector('.presets');
+                        const dialPresetsHidden = !dialPresets
+                            || getComputedStyle(dialPresets).display === 'none'
+                            || dialPresets.getBoundingClientRect().height === 0;
+
+                        // Test 1.00x ceiling sync (norm value 0 => must show 1.00x, NEVER 0.0 · Calm)
+                        let dialReadAt1x = '';
+                        if (dial && typeof dial.setValue === 'function') {
+                            dial.setValue(0, false);
+                            dialReadAt1x = dial.shadowRoot?.querySelector('.read')?.textContent?.trim() || '';
+                            dial.setValue(0.7, false);
+                        }
+
+                        const selects = [...document.querySelectorAll('#v4-studio-host sakuga-select')];
+                        const anySelectOpenDefault = selects.some(
+                            s => Boolean(s.open) || !s.shadowRoot?.querySelector('.menu')?.classList.contains('closed')
+                        );
+
+                        return {
+                            header: box(header),
+                            headerItems,
+                            holdDemoHidden,
+                            agentState: agent?.state || '',
+                            agentText,
+                            footer: box(document.querySelector('.editor-footer')),
+                            previewCard: box(document.querySelector('#v4-studio-host .v4-preview-card')),
+                            viewport: box(document.querySelector('#v4-studio-host .v4-video-viewport')),
+                            blurBox: box(document.querySelector('#v4-studio-host .v4-zone-blur-dynamic')),
+                            timelineCard: box(document.querySelector('#v4-studio-host .v4-timeline-card')),
+                            safeSeg: box(document.querySelector('#v4-studio-host .v4-zone-toolbar sakuga-segmented')),
+                            safeTip: box(document.querySelector('#v4-studio-host .v4-zone-toolbar sakuga-tooltip')),
+                            dialCard: box(dialCard),
+                            dialReadDefault,
+                            dialReadAt1x,
+                            dialPresetsHidden,
+                            anySelectOpenDefault,
+                            selectCount: selects.length,
+                        };
+                    }"""
+                )
+
+                # 1. Single-row compact header (<= 64px) & center-Y alignment (<= 8px drift)
+                self.assertIsNotNone(geom["header"])
+                self.assertLessEqual(geom["header"]["height"], 64)
+                centers = [item["cy"] for item in geom["headerItems"].values() if item is not None]
+                self.assertGreaterEqual(len(centers), 5)
+                self.assertLessEqual(max(centers) - min(centers), 8.0, f"Header items misaligned: {geom['headerItems']}")
+
+                # 2. Hidden demo buttons in main workspace
+                self.assertTrue(geom["holdDemoHidden"], "Simulate full charge demo button must be hidden in header")
+                self.assertTrue(geom["dialPresetsHidden"], "Calm/Turbo/Overdrive demo presets must be hidden on dial")
+
+                # 3. Agent Status starts idle ('Sẵn sàng') when no job is running
+                self.assertEqual(geom["agentState"], "idle")
+                self.assertEqual(geom["agentText"], "Sẵn sàng")
+
+                # 4. Preview + Blur Dynamic + Mini Waveform Timeline completely visible above footer
+                footer_top = geom["footer"]["top"]
+                self.assertGreater(geom["viewport"]["height"], 150)
+                self.assertLessEqual(geom["previewCard"]["bottom"], footer_top)
+                self.assertIsNotNone(geom["blurBox"])
+                self.assertLessEqual(geom["blurBox"]["bottom"], geom["viewport"]["bottom"] + 2)
+                self.assertGreaterEqual(geom["timelineCard"]["height"], 110)
+                self.assertLessEqual(geom["timelineCard"]["bottom"], footer_top)
+
+                # 5. Safe Zone '?' tooltip inline & vertically aligned with Safe Zone segmented control
+                self.assertIsNotNone(geom["safeTip"])
+                self.assertIsNotNone(geom["safeSeg"])
+                self.assertLessEqual(geom["safeTip"]["width"], 24)
+                self.assertLessEqual(geom["safeTip"]["height"], 24)
+                self.assertLessEqual(abs(geom["safeTip"]["cy"] - geom["safeSeg"]["cy"]), 8.0)
+
+                # 6. Compact horizontal Overdrive Dial card (<= 150px) & accurate TTS speed readout
+                self.assertIsNotNone(geom["dialCard"])
+                self.assertLessEqual(geom["dialCard"]["height"], 150)
+                self.assertIn("x", geom["dialReadDefault"])
+                self.assertNotEqual(geom["dialReadDefault"], "0.0 · Calm")
+                self.assertIn("1.00x", geom["dialReadAt1x"])
+                self.assertNotEqual(geom["dialReadAt1x"], "0.0 · Calm")
+
+                # 7. All <sakuga-select> closed by default; clicking opens unclipped above footer
+                self.assertGreaterEqual(geom["selectCount"], 2)
+                self.assertFalse(geom["anySelectOpenDefault"])
+                select_open = page.evaluate(
+                    """async () => {
+                        const selects = [...document.querySelectorAll('#v4-studio-host .v4-voice-card sakuga-select')];
+                        const target = selects[selects.length - 1];
+                        if (!target || !target.shadowRoot) return null;
+                        target.scrollIntoView({block: 'end'});
+                        await new Promise(r => setTimeout(r, 80));
+                        target.shadowRoot.querySelector('.trig')?.click();
+                        await new Promise(r => setTimeout(r, 420));
+                        const menu = target.shadowRoot.querySelector('.menu');
+                        const mr = menu.getBoundingClientRect();
+                        const fr = document.querySelector('.editor-footer').getBoundingClientRect();
+                        return {
+                            open: Boolean(target.open),
+                            hidden: menu.classList.contains('closed'),
+                            top: mr.top, bottom: mr.bottom, height: mr.height,
+                            footerTop: fr.top,
+                        };
+                    }"""
+                )
+                self.assertIsNotNone(select_open)
+                self.assertTrue(select_open["open"])
+                self.assertFalse(select_open["hidden"])
+                self.assertGreaterEqual(select_open["height"], 40)
+                self.assertGreaterEqual(select_open["top"], 0)
+                self.assertLessEqual(select_open["bottom"], select_open["footerTop"] + 1)
+
+                # Close select via Escape and confirm it closes cleanly
+                page.keyboard.press("Escape")
+                page.wait_for_timeout(80)
+                still_open = page.evaluate(
+                    """() => [...document.querySelectorAll('#v4-studio-host sakuga-select')]
+                        .some(s => Boolean(s.open) || !s.shadowRoot?.querySelector('.menu')?.classList.contains('closed'))"""
+                )
+                self.assertFalse(still_open, "Pressing Escape must close open <sakuga-select>")
+
+                csp_violations = page.evaluate("() => window.__cspViolations || []")
+                self.assertEqual(csp_violations, [], f"CSP violations detected: {csp_violations}")
+                self.assertEqual(page_errors, [], f"Page errors detected: {page_errors}")
+                self.assertEqual(console_errors, [], f"Console errors detected: {console_errors}")
+
+                context.close()
+
 
 if __name__ == "__main__":
     unittest.main()

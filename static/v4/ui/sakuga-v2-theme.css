@@ -46,12 +46,48 @@ canvas.sakuga-v2-fx {
 }
 
 /* ============================================================================
-   OVERFLOW AUDIT — Prevent clipping of behind-control bursts, splashes & clouds
+   DESKTOP PRO-APP DARK TOKENS (Scoped to workspace; Sakuga Lab keeps showcase)
    ============================================================================ */
 .v4-studio-root {
-    overflow: visible;
+    --sk-pro-border: #3b4358;
+    --sk-pro-border-strong: #475569;
+    --sk-pro-border-hover: #7c6cff;
+    --sk-pro-border-pri: rgba(124, 107, 255, 0.58);
+    --sk-pro-surface: #1b1f2a;
+    --sk-pro-surface-hover: #242938;
+    --sk-pro-well: #13161e;
+    --sk-pro-input: #13161e;
+    --sk-pro-menu-bg: #181c26;
+    --sk-pro-pri-bg: linear-gradient(180deg, rgba(124, 107, 255, 0.26), rgba(90, 79, 216, 0.16));
+    --sk-pro-hold-bg: linear-gradient(180deg, rgba(124, 107, 255, 0.30), rgba(90, 79, 216, 0.20));
+    --sk-pro-sh: 0 1px 4px rgba(0, 0, 0, 0.30);
+    --sk-pro-sh-hover: 0 0 0 1px rgba(167, 139, 250, 0.32), 0 3px 10px rgba(124, 107, 255, 0.22);
+    overflow: hidden;
 }
 
+:root[data-sakuga-theme="classic-paper"] .v4-studio-root {
+    --sk-pro-border: #9aa0bc;
+    --sk-pro-border-strong: #5a4fd8;
+    --sk-pro-border-hover: #5a4fd8;
+    --sk-pro-surface: #ffffff;
+    --sk-pro-surface-hover: #f0efff;
+    --sk-pro-well: #ececf6;
+    --sk-pro-input: #ffffff;
+    --sk-pro-menu-bg: #ffffff;
+    --sk-pro-pri-bg: #ebe9ff;
+    --sk-pro-hold-bg: #e1deff;
+}
+
+:root[data-sakuga-theme="manga-ink"] .v4-studio-root {
+    --sk-pro-border: #43495b;
+    --sk-pro-border-strong: #5a6278;
+    --sk-pro-border-hover: #38e8ff;
+    --sk-pro-border-pri: rgba(56, 232, 255, 0.55);
+}
+
+/* ============================================================================
+   OVERFLOW AUDIT — Prevent clipping of behind-control bursts, splashes & clouds
+   ============================================================================ */
 .v4-shell-header,
 .v4-header-left,
 .v4-header-right,
@@ -80,13 +116,15 @@ canvas.sakuga-v2-fx {
 }
 
 .v4-inspector-column {
-    overflow: visible;
+    overflow: hidden;
+    height: 100%;
+    min-height: 0;
 }
 
 .v4-inspector-body {
     overflow-y: auto;
     overflow-x: visible;
-    padding: 12px 14px 28px;
+    padding: 10px 11px 22px;
 }
 
 .v4-drawer {
@@ -96,15 +134,17 @@ canvas.sakuga-v2-fx {
 .v4-drawer-body {
     overflow-y: auto;
     overflow-x: visible;
-    padding: 16px 18px 28px;
+    padding: 14px 16px 24px;
 }
 
-/* Keep 4-tab Studio v4 Inspector responsive */
+/* Keep 4-tab Studio v4 Inspector compact & crisp */
 .v4-inspector-tabs {
     display: flex;
     flex-direction: column;
-    gap: 6px;
-    padding: 8px 10px;
+    gap: 4px;
+    padding: 6px 8px;
+    flex: 0 0 auto;
+    overflow: visible;
 }
 
 .v4-inspector-tabs-legacy {
@@ -125,16 +165,17 @@ canvas.sakuga-v2-fx {
 }
 
 .sk-btn-compact {
-    --sk-r: 9px;
-    --sk-bw: 2px;
-    --sk-sh: 3px 3px 0 rgba(90, 79, 216, 0.5);
+    --sk-r: 7px;
+    --sk-bw: 1.5px;
+    --sk-sh: none;
     font-size: 12px;
 }
 
 .sk-btn-compact::part(button) {
-    padding: 6px 13px;
-    font-size: 12px;
+    height: 32px;
     min-height: 32px;
+    padding: 0 12px;
+    font-size: 12px;
 }
 
 .sk-hold-compact {
@@ -149,9 +190,10 @@ sakuga-agent-status.sk-agent-header::part(controls) {
 }
 
 sakuga-agent-status.sk-agent-header {
-    --sk-bw: 2px;
-    --sk-sh: 3px 3px 0 rgba(90, 79, 216, 0.45);
+    --sk-bw: 1.5px;
+    --sk-sh: none;
     font-size: 12px;
+    flex-shrink: 0;
 }
 
 /* 43-frame Painted Toggle: compact scale on dense studio cards while preserving full splash */
@@ -160,17 +202,17 @@ sakuga-agent-status.sk-agent-header {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 62px;
-    height: 34px;
-    flex: 0 0 62px;
+    width: 54px;
+    height: 30px;
+    flex: 0 0 54px;
     overflow: visible;
 }
 
 .sk-toggle-slot > sakuga-toggle {
     margin: 0;
-    transform: scale(0.54);
+    transform: scale(0.48);
     transform-origin: center center;
-    filter: drop-shadow(0 0 6px rgba(155, 149, 255, 0.28));
+    filter: drop-shadow(0 0 4px rgba(124, 107, 255, 0.22));
 }
 
 .sk-toggle-full {
@@ -190,9 +232,9 @@ sakuga-agent-status.sk-agent-header {
 .v4-switch-card-sakuga {
     display: flex;
     align-items: center;
-    gap: 10px;
-    padding: 9px 11px;
-    border-radius: 9px;
+    gap: 8px;
+    padding: 7px 9px;
+    border-radius: 8px;
     border: 1px solid var(--v4-border);
     background: var(--v4-surface-2);
     overflow: visible;
@@ -206,27 +248,41 @@ sakuga-agent-status.sk-agent-header {
 .sk-slider-wrap {
     display: flex;
     flex-direction: column;
-    gap: 4px;
-    padding: 4px 2px 8px;
+    gap: 2px;
+    padding: 2px 2px 4px;
     overflow: visible;
 }
 
 .sk-slider-wrap > sakuga-slider {
     width: 100%;
-    --sk-bw: 2px;
+    --sk-bw: 1.5px;
 }
 
 .sk-select-wrap {
     display: block;
     position: relative;
     z-index: 6;
+    min-width: 0;
+    width: 100%;
     overflow: visible;
+}
+
+.v4-series-bar .sk-select-wrap {
+    width: 184px;
+    flex: 0 0 184px;
+}
+
+@media (max-width: 1420px) {
+    .v4-series-bar .sk-select-wrap {
+        width: 162px;
+        flex: 0 0 162px;
+    }
 }
 
 .sk-select-wrap > sakuga-select {
     width: 100%;
-    --sk-bw: 2px;
-    --sk-sh: 3px 3px 0 rgba(90, 79, 216, 0.45);
+    --sk-bw: 1.5px;
+    --sk-sh: none;
 }
 
 .sk-segmented-wrap {
@@ -236,20 +292,22 @@ sakuga-agent-status.sk-agent-header {
 }
 
 .sk-segmented-wrap > sakuga-segmented {
-    --sk-bw: 2px;
-    --sk-sh: 3px 3px 0 rgba(90, 79, 216, 0.45);
+    --sk-bw: 1.5px;
+    --sk-sh: none;
 }
 
 .sk-tabs-wrap {
     display: flex;
     justify-content: flex-start;
+    width: 100%;
     overflow: visible;
-    padding: 4px 2px;
+    padding: 0;
 }
 
 .sk-tabs-wrap > sakuga-tabs {
-    --sk-bw: 2px;
-    --sk-sh: 3px 3px 0 rgba(90, 79, 216, 0.42);
+    width: 100%;
+    --sk-bw: 1.5px;
+    --sk-sh: none;
 }
 
 .sk-progress-wrap {
@@ -272,47 +330,63 @@ sakuga-agent-status.sk-agent-header {
     overflow: visible;
 }
 
+/* Horizontal compact Overdrive Dial card (full row inside .v4-audio-switches, height <= 120px) */
 .sk-dial-card {
+    grid-column: 1 / -1;
     display: flex;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     align-items: center;
     justify-content: space-between;
-    gap: 12px;
-    padding: 14px 14px 10px;
-    border-radius: 10px;
+    gap: 10px;
+    padding: 8px 11px;
+    max-height: 120px;
+    border-radius: 9px;
     border: 1px solid var(--v4-border-strong);
-    background: linear-gradient(155deg, rgba(124, 107, 255, 0.11), rgba(29, 32, 41, 0.92));
+    background: linear-gradient(155deg, rgba(124, 107, 255, 0.10), rgba(25, 28, 37, 0.94));
     overflow: visible;
 }
 
 .sk-dial-copy {
-    flex: 1 1 160px;
+    flex: 1 1 auto;
+    min-width: 0;
     display: flex;
     flex-direction: column;
-    gap: 4px;
+    gap: 3px;
+}
+
+.sk-dial-head {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
 }
 
 .sk-dial-copy strong {
-    font-size: 12.5px;
+    font-size: 12px;
+    line-height: 1.25;
     color: var(--v4-text-1);
 }
 
 .sk-dial-copy small {
-    font-size: 11px;
+    font-size: 10.5px;
+    line-height: 1.3;
     color: var(--v4-text-2);
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
 }
 
 .sk-dial-badge {
     display: inline-flex;
     align-items: center;
     align-self: flex-start;
-    margin-top: 4px;
-    padding: 3px 8px;
+    margin-top: 3px;
+    padding: 2px 8px;
     border-radius: 999px;
-    background: rgba(255, 79, 168, 0.16);
-    border: 1px solid rgba(255, 79, 168, 0.42);
+    background: rgba(255, 79, 168, 0.14);
+    border: 1px solid rgba(255, 79, 168, 0.38);
     color: #ff95cc;
-    font: 700 11px/1.2 var(--v4-mono);
+    font: 700 10.5px/1.2 var(--v4-mono);
 }
 
 /* Global Ctrl+K Command Palette Overlay */

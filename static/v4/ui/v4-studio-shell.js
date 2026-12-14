@@ -53,6 +53,7 @@
         let lastPlayTs = 0;
         let localVideoUrl = '';
         let toastTimer = null;
+        let agentIdleTimer = null;
         let motionLab = null;
 
         const sakugaToastEl = el('sakuga-toast', {attrs: {duration: '2.8'}});
@@ -422,16 +423,33 @@
             if (!evt) return;
             const evType = String(evt.event_type || '');
             const stage = String(evt.stage || '').toLowerCase();
-            if (evType === 'v4.render.completed' || evType === 'v4.qc.completed') {
-                setAgentState('done');
-            } else if (evType === 'v4.error') {
-                setAgentState('idle');
-            } else if (stage === 'render' || stage === 'tts' || stage === 'mix' || evType.includes('progress')) {
-                setAgentState('streaming');
-            } else if (stage === 'ocr' || stage === 'diarize' || stage === 'isolate' || stage === 'mask' || stage === 'autofix') {
-                setAgentState('tool');
-            } else if (evType.startsWith('v4.')) {
-                setAgentState('thinking');
+            const isMetaEvent = !evType
+                || evType === 'v4.connected'
+                || evType === 'v4.heartbeat'
+                || evType.startsWith('v4.project.')
+                || evType.startsWith('v4.series.')
+                || evType.startsWith('v4.style.');
+
+            if (!isMetaEvent) {
+                if (agentIdleTimer) {
+                    clearTimeout(agentIdleTimer);
+                    agentIdleTimer = null;
+                }
+                if (evType === 'v4.render.completed' || evType === 'v4.qc.completed' || evType.endsWith('.completed')) {
+                    setAgentState('done');
+                    agentIdleTimer = setTimeout(() => {
+                        agentIdleTimer = null;
+                        setAgentState('idle');
+                    }, 4200);
+                } else if (evType === 'v4.error' || evType.endsWith('.cancelled') || evType.endsWith('.failed')) {
+                    setAgentState('idle');
+                } else if (stage === 'render' || stage === 'tts' || stage === 'mix' || evType.includes('progress')) {
+                    setAgentState('streaming');
+                } else if (stage === 'ocr' || stage === 'diarize' || stage === 'isolate' || stage === 'mask' || stage === 'autofix') {
+                    setAgentState('tool');
+                } else if (evType.endsWith('.started') || stage === 'qc') {
+                    setAgentState('thinking');
+                }
             }
             batchQueue.handleSseEvent(evt);
             bus.emit('sse:event', evt);
@@ -557,8 +575,9 @@
             })));
 
             const safeModes = ['off', '16:9', '9:16'];
+            const safeIdx = Math.max(0, safeModes.indexOf(state.safeZoneMode));
             const safeSeg = el('sakuga-segmented', {
-                attrs: {options: 'Tắt,16:9,9:16'},
+                attrs: {options: 'Tắt,16:9,9:16', value: String(safeIdx)},
                 on: {
                     change: e => {
                         const idx = Number(e?.detail?.index ?? 0);
@@ -570,6 +589,11 @@
                     },
                 },
             });
+            if (safeIdx > 0 && labMod && typeof labMod.whenUpgraded === 'function') {
+                labMod.whenUpgraded(safeSeg, seg => {
+                    if (typeof seg.select === 'function') seg.select(safeIdx, false);
+                });
+            }
             const safeTip = el('sakuga-tooltip', {
                 attrs: {
                     label: 'Hướng dẫn Safe Zone & Dynamic Blur',
@@ -1089,6 +1113,7 @@
                 state.isPlaying = false;
                 if (playbackRaf) cancelAnimationFrame(playbackRaf);
                 if (toastTimer) clearTimeout(toastTimer);
+                if (agentIdleTimer) clearTimeout(agentIdleTimer);
                 if (localVideoUrl && typeof URL !== 'undefined') URL.revokeObjectURL(localVideoUrl);
                 if (videoEl && typeof videoEl.removeEventListener === 'function') {
                     videoEl.removeEventListener('timeupdate', onVideoTimeUpdate);

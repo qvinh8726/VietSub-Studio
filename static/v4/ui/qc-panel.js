@@ -145,9 +145,10 @@
                     },
                 },
             });
-            if (starsCount === 5 && lab && typeof lab.whenUpgraded === 'function') {
+            if (starsCount > 0 && lab && typeof lab.whenUpgraded === 'function') {
                 lab.whenUpgraded(starRatingEl, sr => {
-                    if (typeof sr.rate === 'function') sr.rate(5, true);
+                    sr._val = starsCount;
+                    if (typeof sr.sync === 'function') sr.sync();
                 });
             }
             const lufsTip = el('sakuga-tooltip', {

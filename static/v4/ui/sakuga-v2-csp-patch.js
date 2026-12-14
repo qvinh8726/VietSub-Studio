@@ -108,24 +108,599 @@ canvas.back{position:absolute;left:-200px;top:-200px;width:calc(100% + 400px);he
     ]);
 
     const sheetCache = new WeakMap();
+    const proSheetCache = new Map();
+    const labFixSheetCache = new Map();
     const hostListeners = new Set();
+    const openSelects = new Set();
+    const openPopovers = new Set();
+    let globalDismissBound = false;
     let v2CanvasEl = null;
     let currentTheme = 'Dark Studio';
+
+    // Desktop Pro-App compact Shadow DOM overrides (applied outside .sk-lab-root so Sakuga Lab keeps full showcase)
+    const PRO_COMPONENT_CSS = Object.freeze({
+        'sakuga-button': `
+            :host { display: inline-flex; align-items: center; vertical-align: middle; }
+            .btn {
+                display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+                height: 32px; min-height: 32px; padding: 0 12px;
+                border: 1.5px solid var(--sk-pro-border-pri, rgba(124, 107, 255, 0.58));
+                border-radius: 7px;
+                background: var(--sk-pro-pri-bg, linear-gradient(180deg, rgba(124, 107, 255, 0.26), rgba(90, 79, 216, 0.16)));
+                color: var(--sk-ink);
+                font: 600 12px/1 "Be Vietnam Pro", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+                font-style: normal; letter-spacing: 0; white-space: nowrap;
+                box-shadow: var(--sk-pro-sh, 0 2px 6px rgba(0, 0, 0, 0.32));
+                transition: border-color .14s ease, background-color .14s ease, box-shadow .14s ease;
+            }
+            .btn:hover:not(:disabled), .btn:focus-visible:not(:disabled) {
+                border-color: var(--sk-pro-border-hover, #a78bfa);
+                box-shadow: var(--sk-pro-sh-hover, 0 0 0 1px rgba(167, 139, 250, 0.32), 0 3px 10px rgba(124, 107, 255, 0.24));
+            }
+            .btn.alt {
+                border-color: var(--sk-pro-border, #3b4358);
+                background: var(--sk-pro-surface, #1b1f2a);
+                box-shadow: var(--sk-pro-sh, 0 1px 4px rgba(0, 0, 0, 0.28));
+            }
+            .btn.alt:hover:not(:disabled), .btn.alt:focus-visible:not(:disabled) {
+                border-color: var(--sk-pro-border-hover, #7c6cff);
+                background: var(--sk-pro-surface-hover, #242938);
+            }
+            .btn.inv { background: var(--sk-ink); color: var(--sk-card); box-shadow: none; }
+            .ok { width: calc(var(--ok, 0) * 16px); height: 13px; margin-left: calc(var(--ok, 0) * 4px); stroke-width: 3.4; }
+        `,
+        'sakuga-hold-button': `
+            :host { display: inline-flex; align-items: center; vertical-align: middle; }
+            .wrap { gap: 0; flex-direction: row; align-items: center; }
+            .btn {
+                min-width: 136px; height: 32px; padding: 0 14px;
+                border: 1.5px solid var(--sk-pro-border-pri, rgba(124, 107, 255, 0.65));
+                border-radius: 7px;
+                background: var(--sk-pro-hold-bg, linear-gradient(180deg, rgba(124, 107, 255, 0.30), rgba(90, 79, 216, 0.20)));
+                color: #f4f5ff;
+                box-shadow: var(--sk-pro-sh, 0 2px 6px rgba(0, 0, 0, 0.34));
+                font: 700 12px/1 "Be Vietnam Pro", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+                white-space: nowrap;
+                transition: border-color .14s ease, box-shadow .14s ease;
+            }
+            .btn:hover, .btn:focus-visible {
+                border-color: var(--sk-pro-border-hover, #a78bfa);
+                box-shadow: var(--sk-pro-sh-hover, 0 0 0 1px rgba(167, 139, 250, 0.36), 0 3px 10px rgba(124, 107, 255, 0.28));
+            }
+            .btn.inv { background: var(--sk-ink); color: var(--sk-card); }
+            .lbl { gap: 6px; }
+            .chk { width: 15px; height: 12px; stroke-width: 3.6; }
+            .tri { width: 12px; height: 12px; }
+            .demo-btn { display: none !important; }
+        `,
+        'sakuga-agent-status': `
+            :host { display: inline-flex; align-items: center; vertical-align: middle; }
+            .box { gap: 0; }
+            .pill {
+                min-width: 96px; height: 30px; padding: 0 11px; gap: 7px;
+                border: 1.5px solid var(--sk-pro-border, #3b4358);
+                border-radius: 999px;
+                background: var(--sk-pro-surface, #1b1f2a);
+                color: var(--sk-ink);
+                font: 600 12px/1 "Be Vietnam Pro", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+                box-shadow: var(--sk-pro-sh, 0 1px 4px rgba(0, 0, 0, 0.28));
+                white-space: nowrap;
+            }
+            .ic { width: 12px; height: 12px; }
+            .dot-h { width: 9px; height: 9px; border: 2px solid #34c785; background: rgba(52, 199, 133, 0.2); }
+            .dot-l { width: 9px; height: 9px; }
+            .dot-p { width: 9px; height: 9px; border-radius: 3px; }
+            .chk { width: 14px; height: 11px; stroke-width: 3.4; }
+            .nav { display: none !important; }
+        `,
+        'sakuga-popover': `
+            :host { display: inline-flex; align-items: center; vertical-align: middle; width: auto; position: relative; z-index: 30; }
+            .wrap { display: inline-flex; flex-direction: column; align-items: flex-end; position: relative; }
+            .trig {
+                height: 32px; padding: 0 11px; gap: 6px;
+                border: 1.5px solid var(--sk-pro-border, #3b4358);
+                border-radius: 7px;
+                background: var(--sk-pro-surface, #1b1f2a);
+                color: var(--sk-ink);
+                font: 600 12px/1 "Be Vietnam Pro", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+                box-shadow: var(--sk-pro-sh, 0 1px 4px rgba(0, 0, 0, 0.28));
+                white-space: nowrap;
+                transition: border-color .14s ease, background-color .14s ease;
+            }
+            .trig:hover, .trig:focus-visible, .trig[aria-expanded="true"] {
+                border-color: var(--sk-pro-border-hover, #7c6cff);
+                background: var(--sk-pro-surface-hover, #242938);
+            }
+            .pop {
+                position: absolute; top: calc(100% + 8px); right: 0; left: auto;
+                margin-top: 0; z-index: 450; width: 176px;
+                border: 1.5px solid var(--sk-pro-border-strong, #475569);
+                border-radius: 10px;
+                background: var(--sk-pro-menu-bg, #181c26);
+                box-shadow: 0 14px 32px rgba(0, 0, 0, 0.62);
+                padding: 4px 0;
+            }
+            .pop::before {
+                left: auto; right: 18px; top: -6px; width: 10px; height: 10px; margin-left: 0;
+                background: var(--sk-pro-menu-bg, #181c26);
+                border-left: 1.5px solid var(--sk-pro-border-strong, #475569);
+                border-top: 1.5px solid var(--sk-pro-border-strong, #475569);
+            }
+            .item {
+                padding: 8px 12px;
+                font: 600 12px/1.25 "Be Vietnam Pro", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+                color: var(--sk-ink);
+            }
+            .item:hover, .item.active { background: rgba(124, 107, 255, 0.22); color: #ffffff; }
+        `,
+        'sakuga-segmented': `
+            :host { display: inline-flex; align-items: center; vertical-align: middle; }
+            .bar {
+                height: 30px; padding: 3px 5px; gap: 2px;
+                border: 1.5px solid var(--sk-pro-border, #3b4358);
+                border-radius: 999px;
+                background: var(--sk-pro-well, #13161e);
+                box-shadow: none;
+                transition: border-color .14s ease;
+            }
+            .bar:hover { border-color: var(--sk-pro-border-hover, #7c6cff); }
+            .ghost, .thumb { top: 3px; left: 5px; height: calc(100% - 6px); }
+            .thumb path { fill: var(--sk-pri, #7c6bff); }
+            button {
+                height: 22px; padding: 0 10px;
+                font: 600 11.5px/1 "Be Vietnam Pro", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+                color: #aeb6c8;
+            }
+            button[aria-pressed="true"] { color: #ffffff; }
+            .bar.dashing button[aria-pressed="true"] { color: var(--sk-ink); }
+        `,
+        'sakuga-tooltip': `
+            :host {
+                display: inline-flex !important; align-items: center; justify-content: center;
+                vertical-align: middle; margin: 0 !important;
+                width: 20px; height: 20px; flex: 0 0 20px;
+            }
+            .help {
+                width: 20px; height: 20px; padding: 0;
+                border: 1.5px solid var(--sk-pro-border, #475569);
+                border-radius: 50%;
+                background: var(--sk-pro-surface, #1b1f2a);
+                color: #b8c0d4;
+                box-shadow: none;
+                font: 700 11px/1 "Be Vietnam Pro", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+                transition: border-color .14s ease, color .14s ease, background-color .14s ease;
+            }
+            .help:hover, .help:focus-visible {
+                border-color: var(--sk-pro-border-hover, #7c6cff);
+                background: rgba(124, 107, 255, 0.22);
+                color: #ffffff;
+            }
+            .tip {
+                z-index: 700; bottom: calc(100% + 10px);
+                max-width: 230px; min-width: 130px; padding: 7px 10px;
+                border: 1.5px solid var(--sk-pro-border-strong, #475569);
+                border-radius: 8px;
+                background: var(--sk-pro-menu-bg, #181c26);
+                color: var(--sk-ink);
+                box-shadow: 0 10px 26px rgba(0, 0, 0, 0.62);
+                font-size: 11.5px; font-weight: 500; line-height: 1.35;
+            }
+            .tip::after { margin-left: -6px; border: 6px solid transparent; border-top: 8px solid var(--sk-pro-border-strong, #475569); }
+            .tip::before { top: calc(100% - 2.5px); margin-left: -4.5px; border: 4.5px solid transparent; border-top: 6px solid var(--sk-pro-menu-bg, #181c26); }
+        `,
+        'sakuga-select': `
+            :host { display: block; position: relative; width: 100%; min-width: 0; }
+            .sel { position: relative; width: 100%; }
+            .trig {
+                height: 32px; min-height: 32px; padding: 0 10px; gap: 6px;
+                border: 1.5px solid var(--sk-pro-border, #3b4358);
+                border-radius: 7px;
+                background: var(--sk-pro-input, #13161e);
+                color: var(--sk-ink);
+                font: 500 12px/1.15 "Be Vietnam Pro", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+                box-shadow: none;
+                transition: border-color .14s ease, box-shadow .14s ease;
+            }
+            .trig:hover, .trig:focus-visible, .sel.open .trig {
+                border-color: var(--sk-pro-border-hover, #7c6cff);
+                box-shadow: 0 0 0 2px rgba(124, 107, 255, 0.20);
+            }
+            .lbl { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
+            .chev { width: 10px; height: 10px; flex: 0 0 10px; fill: #9ba3b0; }
+            .menu {
+                position: fixed; z-index: 1500; margin-top: 0;
+                max-height: 220px; overflow-y: auto; overscroll-behavior: contain;
+                border: 1.5px solid var(--sk-pro-border-strong, #475569);
+                border-radius: 9px;
+                background: var(--sk-pro-menu-bg, #181c26);
+                box-shadow: 0 14px 36px rgba(0, 0, 0, 0.72);
+                scrollbar-width: thin;
+            }
+            .menu.drop-up { transform-origin: 50% 100%; }
+            .opt {
+                padding: 8px 11px; gap: 8px;
+                border-top: 1px solid rgba(255, 255, 255, 0.07);
+                background: transparent; color: var(--sk-ink);
+                font: 500 12px/1.25 "Be Vietnam Pro", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+            }
+            .opt span { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+            .opt:hover, .opt:focus-visible { background: rgba(124, 107, 255, 0.22); color: #ffffff; }
+            .opt[aria-selected="true"] { background: rgba(124, 107, 255, 0.30); color: #ffffff; font-weight: 600; }
+            .chk { width: 14px; height: 11px; flex: 0 0 14px; stroke-width: 3.4; }
+        `,
+        'sakuga-dial': `
+            :host { display: inline-flex; align-items: center; justify-content: center; width: 118px; flex: 0 0 118px; }
+            .wrap { gap: 0; }
+            .gauge { width: 118px; height: 96px; }
+            .arc-sh { stroke: rgba(124, 107, 255, 0.32); stroke-width: 9; }
+            .arc-out { stroke: var(--sk-pro-border-strong, #556078); stroke-width: 2.6; }
+            .ticks line { stroke: #9ca3c9; }
+            .needle, .hub { fill: var(--sk-ink); }
+            .read {
+                bottom: 2px;
+                font: 800 9.5px/1 "JetBrains Mono", "Consolas", monospace;
+                letter-spacing: -0.25px;
+                color: var(--sk-ink);
+                white-space: nowrap;
+            }
+            .read.hot { color: var(--sk-acc); }
+            .presets { display: none !important; }
+        `,
+        'sakuga-tabs': `
+            :host { display: block; width: 100%; margin-top: 0; }
+            .tabs {
+                width: 100%;
+                border: 1.5px solid var(--sk-pro-border, #3b4358);
+                border-radius: 8px;
+                background: var(--sk-pro-well, #13161e);
+                box-shadow: none;
+            }
+            .ind {
+                top: -3px; bottom: -1px;
+                border: 1.5px solid var(--sk-pro-border-hover, #7c6cff);
+                border-bottom: 0; border-radius: 8px 8px 0 0;
+                background: #202534;
+                margin-left: -1.5px;
+            }
+            button {
+                flex: 1 1 auto; min-width: 0; padding: 7px 5px;
+                border-left: 1px solid rgba(255, 255, 255, 0.08);
+                font: 600 11px/1.2 "Be Vietnam Pro", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+                color: #9ba3b0; overflow: hidden; text-overflow: ellipsis;
+            }
+            button:hover { color: var(--sk-ink); }
+            button[aria-selected=true] { color: #ffffff; font-weight: 700; translate: 0 -2px; }
+        `,
+        'sakuga-slider': `
+            :host { display: block; width: 100%; margin: 2px 0 0; }
+            .sld { width: 100%; height: 24px; }
+            .trk { top: 8px; height: 8px; border: 1.5px solid var(--sk-pro-border, #3b4358); border-radius: 999px; background: var(--sk-pro-input, #13161e); }
+            .th { top: 2px; left: 3px; width: 19px; height: 19px; border: 2px solid var(--sk-pro-border-hover, #7c6cff); background: #eef0ff; }
+            .val {
+                top: -22px; left: -5px; min-width: 36px; padding: 2px 5px;
+                border: 1.5px solid var(--sk-pro-border-strong, #475569);
+                border-radius: 6px; background: var(--sk-pro-menu-bg, #181c26); color: var(--sk-ink);
+                font: 700 10px/1.1 "JetBrains Mono", "Consolas", monospace;
+                opacity: 0; pointer-events: none; transition: opacity .12s ease;
+            }
+            .sld:hover .val, .sld:focus-within .val { opacity: 1; }
+            .val::after { margin-left: -4px; border: 4px solid transparent; border-top: 5px solid var(--sk-pro-border-strong, #475569); }
+        `,
+        'sakuga-star-rating': `
+            .pill {
+                padding: 4px 10px; gap: 2px;
+                border: 1.5px solid var(--sk-pro-border, #3b4358);
+                background: var(--sk-pro-surface, #1b1f2a);
+                box-shadow: none;
+            }
+            .star { width: 24px; height: 24px; }
+            .star svg { width: 20px; height: 20px; }
+            .star path { stroke: #64748b; stroke-width: 2; }
+        `,
+        'sakuga-composer': `
+            :host { display: block; width: 100%; }
+            .wrap { gap: 0; }
+            .bar {
+                height: 36px; padding: 0 5px 0 12px;
+                border: 1.5px solid var(--sk-pro-border, #3b4358);
+                background: var(--sk-pro-input, #13161e);
+                box-shadow: none;
+            }
+            .bar:focus-within { border-color: var(--sk-pro-border-hover, #7c6cff); }
+            input { font-size: 12.5px; font-weight: 500; }
+            .socket, .send { width: 26px; height: 26px; }
+            .socket { background: rgba(124, 107, 255, 0.16); }
+            .send svg { width: 14px; height: 14px; }
+            .demo-btn { display: none !important; }
+        `,
+        'sakuga-dialog': `
+            :host { display: inline-flex; width: auto; }
+            .stage { min-height: 0; width: auto; }
+            .trig {
+                height: 32px; padding: 0 12px;
+                border: 1.5px solid var(--sk-pro-border-pri, rgba(124, 107, 255, 0.58));
+                border-radius: 7px;
+                background: var(--sk-pro-pri-bg, rgba(124, 107, 255, 0.22));
+                color: var(--sk-ink);
+                font: 600 12px/1 "Be Vietnam Pro", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+                box-shadow: var(--sk-pro-sh, 0 2px 6px rgba(0, 0, 0, 0.32));
+            }
+            .trig:hover { border-color: var(--sk-pro-border-hover, #a78bfa); }
+            .modal { position: fixed; left: 50%; top: 50%; translate: -50% -50%; z-index: 1400; }
+        `,
+        'sakuga-stepper': `
+            .step {
+                border: 1.5px solid var(--sk-pro-border, #3b4358);
+                border-radius: 8px;
+                background: var(--sk-pro-input, #13161e);
+                box-shadow: none;
+            }
+            .step button { width: 28px; height: 28px; font-size: 14px; }
+            .step button:hover { background: rgba(124, 107, 255, 0.22); }
+        `,
+        'sakuga-copy': `
+            .pill {
+                height: 30px; padding: 0 10px;
+                border: 1.5px solid var(--sk-pro-border, #3b4358);
+                border-radius: 7px;
+                background: var(--sk-pro-surface, #1b1f2a);
+                box-shadow: none; font-size: 11.5px;
+            }
+            .pill:hover { border-color: var(--sk-pro-border-hover, #7c6cff); }
+        `,
+    });
+
+    // Minimal dark-mode contrast fixes kept inside Sakuga Motion Lab (preserves full showcase scale & demo controls)
+    const LAB_DARK_FIX_CSS = Object.freeze({
+        'sakuga-select': `
+            .opt:hover, .opt:focus-visible { background: rgba(124, 107, 255, 0.24); color: #ffffff; }
+            .menu { max-height: 220px; overflow-y: auto; }
+        `,
+        'sakuga-popover': `
+            .item:hover, .item.active { background: rgba(124, 107, 255, 0.24); color: #ffffff; }
+        `,
+        'sakuga-tooltip': `
+            :host { margin-top: 0; display: inline-flex; align-items: center; vertical-align: middle; }
+        `,
+        'sakuga-hold-button': `
+            .demo-btn:hover { background: rgba(124, 107, 255, 0.24); color: #ffffff; }
+        `,
+        'sakuga-dial': `
+            .presets button:hover { background: rgba(124, 107, 255, 0.24); color: #ffffff; }
+        `,
+        'sakuga-composer': `
+            .demo-btn:hover { background: rgba(124, 107, 255, 0.24); color: #ffffff; }
+        `,
+    });
+
+    function buildConstructedSheet(cssText) {
+        if (!cssText || typeof CSSStyleSheet !== 'function') return null;
+        try {
+            const sheet = new CSSStyleSheet();
+            sheet.replaceSync(cssText);
+            return sheet;
+        } catch (_) {
+            return null;
+        }
+    }
 
     function getSheetForCtor(ctor) {
         if (sheetCache.has(ctor)) return sheetCache.get(ctor);
         const cssText = `${BASE_CSS}\n${ctor.css || ''}`;
-        let sheet = null;
-        if (typeof CSSStyleSheet === 'function') {
-            try {
-                sheet = new CSSStyleSheet();
-                sheet.replaceSync(cssText);
-            } catch (_) {
-                sheet = null;
-            }
-        }
+        const sheet = buildConstructedSheet(cssText);
         sheetCache.set(ctor, sheet);
         return sheet;
+    }
+
+    function getOverrideSheet(tag, inLab) {
+        const cache = inLab ? labFixSheetCache : proSheetCache;
+        const table = inLab ? LAB_DARK_FIX_CSS : PRO_COMPONENT_CSS;
+        if (cache.has(tag)) return cache.get(tag);
+        const sheet = buildConstructedSheet(table[tag] || '');
+        cache.set(tag, sheet);
+        return sheet;
+    }
+
+    function ensureGlobalDismissHandlers() {
+        if (globalDismissBound || !doc) return;
+        globalDismissBound = true;
+        doc.addEventListener('pointerdown', e => {
+            const path = typeof e.composedPath === 'function' ? e.composedPath() : [];
+            for (const sel of [...openSelects]) {
+                if (!sel.isConnected || !sel.open) { openSelects.delete(sel); continue; }
+                if (!path.includes(sel)) {
+                    try { sel.close(false); } catch (_) { /* ignore */ }
+                    openSelects.delete(sel);
+                }
+            }
+            for (const pop of [...openPopovers]) {
+                if (!pop.isConnected || !pop._open) { openPopovers.delete(pop); continue; }
+                if (!path.includes(pop)) {
+                    try { pop.close(); } catch (_) { /* ignore */ }
+                    openPopovers.delete(pop);
+                }
+            }
+        }, true);
+        doc.addEventListener('keydown', e => {
+            if (e.key !== 'Escape') return;
+            for (const sel of [...openSelects]) {
+                if (sel.open) try { sel.close(false); } catch (_) { /* ignore */ }
+                openSelects.delete(sel);
+            }
+            for (const pop of [...openPopovers]) {
+                if (pop._open) try { pop.close(); } catch (_) { /* ignore */ }
+                openPopovers.delete(pop);
+            }
+        }, true);
+        if (typeof root.addEventListener === 'function') {
+            root.addEventListener('resize', () => {
+                for (const sel of [...openSelects]) {
+                    if (sel.open) try { sel.close(false); } catch (_) { /* ignore */ }
+                    openSelects.delete(sel);
+                }
+            }, {passive: true});
+        }
+    }
+
+    function positionFloatingSelectMenu(selEl) {
+        if (!selEl || !selEl.trig || !selEl.menu) return;
+        const trigRect = selEl.trig.getBoundingClientRect();
+        if (trigRect.width <= 0 && trigRect.height <= 0) return;
+
+        const vh = root.innerHeight || 900;
+        const vw = root.innerWidth || 1280;
+        const footerEl = doc ? (doc.querySelector('.editor-footer') || doc.querySelector('.console-dock')) : null;
+        let bottomBound = vh - 8;
+        if (footerEl) {
+            const fr = footerEl.getBoundingClientRect();
+            if (fr.height > 0 && fr.top > 120) {
+                bottomBound = Math.min(bottomBound, fr.top - 6);
+            }
+        }
+        const optCount = Math.max(1, (selEl.opts && selEl.opts.length) || 3);
+        const estMenuH = Math.min(220, optCount * 32 + 10);
+        const spaceBelow = bottomBound - trigRect.bottom;
+        const spaceAbove = trigRect.top - 10;
+        const dropUp = spaceBelow < estMenuH && spaceAbove > spaceBelow;
+
+        const menuW = Math.max(Math.round(trigRect.width), 156);
+        const clampedLeft = Math.max(8, Math.min(vw - menuW - 8, Math.round(trigRect.left)));
+        const maxH = Math.max(92, Math.min(220, Math.floor((dropUp ? spaceAbove : spaceBelow) - 8)));
+
+        const m = selEl.menu;
+        m.style.left = `${clampedLeft}px`;
+        m.style.width = `${menuW}px`;
+        m.style.maxHeight = `${maxH}px`;
+        if (dropUp) {
+            m.classList.add('drop-up');
+            m.style.top = 'auto';
+            m.style.bottom = `${Math.max(8, Math.round(vh - trigRect.top + 6))}px`;
+        } else {
+            m.classList.remove('drop-up');
+            m.style.bottom = 'auto';
+            m.style.top = `${Math.round(trigRect.bottom + 6)}px`;
+        }
+    }
+
+    function enhanceComponentInstance(el, tag, inLab) {
+        if (el._skInstanceEnhanced) return;
+        el._skInstanceEnhanced = true;
+
+        if (tag === 'sakuga-agent-status') {
+            const origSetState = typeof el.setState === 'function' ? el.setState.bind(el) : null;
+            const applyIdleLabel = () => {
+                if (el.txt && String(el.state || 'idle') === 'idle') {
+                    el.txt.textContent = 'Sẵn sàng';
+                }
+            };
+            if (origSetState) {
+                el.setState = function patchedSetState(st) {
+                    const res = origSetState(st);
+                    applyIdleLabel();
+                    return res;
+                };
+            }
+            applyIdleLabel();
+        } else if (tag === 'sakuga-dial') {
+            const dMin = Number(el.getAttribute('data-display-min'));
+            const dMax = Number(el.getAttribute('data-display-max'));
+            const dUnit = el.getAttribute('data-display-unit') || '';
+            if (Number.isFinite(dMin) && Number.isFinite(dMax) && dMax > dMin) {
+                el.tagFor = v => {
+                    const norm = Math.max(0, Math.min(2, Number(v) || 0));
+                    const mapped = dMin + (norm / 2) * (dMax - dMin);
+                    const numStr = `${mapped.toFixed(2)}${dUnit}`;
+                    if (norm >= 1.95) return `${numStr} · MAX`;
+                    if (norm >= 1.4) return `${numStr} · Turbo`;
+                    if (norm >= 1.0) return `${numStr} · Rev`;
+                    return `${numStr} · Calm`;
+                };
+            }
+            const rawAttr = el.getAttribute('value');
+            const initVal = rawAttr !== null && Number.isFinite(Number(rawAttr))
+                ? Math.max(0, Math.min(2, Number(rawAttr)))
+                : el._val;
+            el._val = initVal;
+            if (typeof el.valToAng === 'function') {
+                const initAng = el.valToAng(initVal);
+                if (el.ang) { el.ang.x = initAng; el.ang.to = initAng; el.ang.v = 0; }
+                el.trailAng = initAng;
+                if (el.ptr) el.ptr.setAttribute('transform', `translate(88 88) rotate(${initAng.toFixed(2)})`);
+            }
+            if (el.read && typeof el.tagFor === 'function') el.read.textContent = el.tagFor(initVal);
+            if (el.gauge) el.gauge.setAttribute('aria-valuenow', String(initVal));
+            if (typeof el.updateRedArc === 'function') el.updateRedArc(initVal);
+        } else if (tag === 'sakuga-select' && !inLab) {
+            ensureGlobalDismissHandlers();
+            // Guarantee strictly closed default state
+            el.open = false;
+            if (el.sel) el.sel.classList.remove('open');
+            if (el.menu) el.menu.classList.add('closed');
+            if (el.trig) el.trig.setAttribute('aria-expanded', 'false');
+
+            const origOpenMenu = typeof el.openMenu === 'function' ? el.openMenu.bind(el) : null;
+            const origClose = typeof el.close === 'function' ? el.close.bind(el) : null;
+            let boundScrollParent = null;
+            const onAncestorScroll = () => {
+                if (el.open) {
+                    try { el.close(false); } catch (_) { /* ignore */ }
+                }
+            };
+            if (origOpenMenu) {
+                el.openMenu = function patchedOpenMenu(...args) {
+                    for (const other of [...openSelects]) {
+                        if (other !== el && other.open) {
+                            try { other.close(false); } catch (_) { /* ignore */ }
+                        }
+                        openSelects.delete(other);
+                    }
+                    positionFloatingSelectMenu(el);
+                    openSelects.add(el);
+                    boundScrollParent = el.closest?.('.v4-inspector-body, .v4-drawer-body') || null;
+                    if (boundScrollParent) {
+                        boundScrollParent.addEventListener('scroll', onAncestorScroll, {passive: true, once: true});
+                    }
+                    const result = origOpenMenu(...args);
+                    // Re-sync coordinates right before menu unhides after 140ms Katana slash
+                    setTimeout(() => {
+                        if (el.open) positionFloatingSelectMenu(el);
+                    }, 125);
+                    return result;
+                };
+            }
+            if (origClose) {
+                el.close = function patchedClose(...args) {
+                    openSelects.delete(el);
+                    if (boundScrollParent) {
+                        boundScrollParent.removeEventListener('scroll', onAncestorScroll);
+                        boundScrollParent = null;
+                    }
+                    return origClose(...args);
+                };
+            }
+        } else if (tag === 'sakuga-popover' && !inLab) {
+            ensureGlobalDismissHandlers();
+            const origOpen = typeof el.open === 'function' ? el.open.bind(el) : null;
+            const origClose = typeof el.close === 'function' ? el.close.bind(el) : null;
+            if (origOpen) {
+                el.open = function patchedPopOpen(...args) {
+                    for (const other of [...openPopovers]) {
+                        if (other !== el && other._open) {
+                            try { other.close(); } catch (_) { /* ignore */ }
+                        }
+                        openPopovers.delete(other);
+                    }
+                    openPopovers.add(el);
+                    return origOpen(...args);
+                };
+            }
+            if (origClose) {
+                el.close = function patchedPopClose(...args) {
+                    openPopovers.delete(el);
+                    return origClose(...args);
+                };
+            }
+        }
     }
 
     function parseShadowFragment(markup) {
@@ -138,7 +713,7 @@ canvas.back{position:absolute;left:-200px;top:-200px;width:calc(100% + 400px);he
     // 1. Patch SakugaFX.Base.prototype.connectedCallback cleanly (zero vendor edits, zero `<style>` tags, zero idle RAF)
     const awakeElements = new Set();
     const WAKE_METHODS = [
-        'cutIn', 'done', 'show', 'open', 'close', 'push', 'setState', 'trigger',
+        'cutIn', 'done', 'show', 'hide', 'open', 'openMenu', 'close', 'push', 'set', 'setState', 'setValue', 'trigger',
         'fire', 'reset', 'refresh', 'toggle', 'select', 'swipe', 'clearAll',
     ];
     let wakeElementFn = () => {};
@@ -165,14 +740,22 @@ canvas.back{position:absolute;left:-200px;top:-200px;width:calc(100% + 400px);he
             if (el._skPointerActive) return true;
             const tag = String(el.tagName || '').toLowerCase();
             if (tag === 'sakuga-agent-status' && isElementVisible(el)) {
-                const st = String(el.getAttribute('state') || el.state || 'idle').toLowerCase();
-                if (st !== 'idle') return true;
+                const st = String(el.state || el.getAttribute('state') || 'idle').toLowerCase();
+                if (st === 'thinking' || st === 'streaming') return true;
+            }
+            if (tag === 'sakuga-toast' && el.state && el.state > 0) {
+                return true;
             }
             return false;
         };
 
         const sleepElement = el => {
-            if (!el || !el._skTickActive) return;
+            if (!el) return;
+            if (el.layer && typeof el.layer === 'object') {
+                el.layer.dead = true;
+                el.layer = null;
+            }
+            if (!el._skTickActive) return;
             el._skTickActive = false;
             awakeElements.delete(el);
             if (typeof origDisconnected === 'function') {
@@ -189,6 +772,10 @@ canvas.back{position:absolute;left:-200px;top:-200px;width:calc(100% + 400px);he
             const target = nowMs + Math.max(0, Number(durationMs) || 0);
             if (!el._skWakeUntil || target > el._skWakeUntil) {
                 el._skWakeUntil = target;
+            }
+            const tag = String(el.tagName || '').toLowerCase();
+            if (tag === 'sakuga-progress' && !el.layer && typeof el.paint === 'function' && fx && typeof fx.persist === 'function' && isElementVisible(el)) {
+                el.layer = fx.persist((k, tt, dt) => el.paint(tt, dt));
             }
             if (!el._skTickActive) {
                 el._skTickActive = true;
@@ -249,18 +836,28 @@ canvas.back{position:absolute;left:-200px;top:-200px;width:calc(100% + 400px);he
             if (!this.ready && this.constructor.fromChildren && doc && doc.readyState === 'loading') {
                 return origConnected.call(this);
             }
+            const tag = String(this.tagName || '').toLowerCase();
+            const inLab = Boolean(this.closest && this.closest('.sk-lab-root'));
             if (!this.ready) {
                 this.ready = true;
+                this._skInLab = inLab;
                 const sheet = getSheetForCtor(this.constructor);
-                if (sheet && this.root && 'adoptedStyleSheets' in this.root) {
-                    this.root.adoptedStyleSheets = [sheet];
+                const overrideSheet = getOverrideSheet(tag, inLab);
+                if (this.root && 'adoptedStyleSheets' in this.root) {
+                    this.root.adoptedStyleSheets = [sheet, overrideSheet].filter(Boolean);
                 }
                 const frag = parseShadowFragment(this.render());
                 if (frag && this.root) {
                     this.root.replaceChildren(frag);
                 }
                 this.setup();
+                enhanceComponentInstance(this, tag, inLab);
                 bindWakeHooks(this);
+            } else if (this.root && 'adoptedStyleSheets' in this.root && inLab !== this._skInLab) {
+                this._skInLab = inLab;
+                const sheet = getSheetForCtor(this.constructor);
+                const overrideSheet = getOverrideSheet(tag, inLab);
+                this.root.adoptedStyleSheets = [sheet, overrideSheet].filter(Boolean);
             }
             if (!this._skWrappedTick) {
                 this._skWrappedTick = true;
@@ -278,6 +875,14 @@ canvas.back{position:absolute;left:-200px;top:-200px;width:calc(100% + 400px);he
                 wakeElement(this, 180);
             } else {
                 try { this.frame(0.016); } catch (_) { /* initial hidden paint */ }
+                if (tag === 'sakuga-progress' && typeof queueMicrotask === 'function') {
+                    queueMicrotask(() => {
+                        if (!this._skTickActive && this.layer && typeof this.layer === 'object') {
+                            this.layer.dead = true;
+                            this.layer = null;
+                        }
+                    });
+                }
             }
         };
 
@@ -286,6 +891,8 @@ canvas.back{position:absolute;left:-200px;top:-200px;width:calc(100% + 400px);he
                 this._skPointerActive = false;
                 this._skTickActive = false;
                 awakeElements.delete(this);
+                openSelects.delete(this);
+                openPopovers.delete(this);
                 return origDisconnected.call(this);
             };
         }

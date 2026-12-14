@@ -14,6 +14,7 @@
         function getNodes() {
             if (typeof document === 'undefined') return null;
             return {
+                workspace: document.getElementById('workspace-editor'),
                 toggleBtn: document.getElementById('editor-v4-mode-btn'),
                 host: document.getElementById('v4-studio-host'),
                 legacyProject: document.getElementById('editor-project'),
@@ -62,6 +63,10 @@
             const nodes = getNodes();
             if (!nodes || !nodes.host || !nodes.legacyProject) return false;
             isV4Open = Boolean(openV4);
+            if (nodes.workspace) {
+                nodes.workspace.classList.toggle('is-v4-mode', isV4Open);
+                nodes.workspace.dataset.v4Open = isV4Open ? 'true' : 'false';
+            }
             nodes.host.hidden = !isV4Open;
             nodes.legacyProject.hidden = isV4Open;
             if (nodes.legacyHeader) {

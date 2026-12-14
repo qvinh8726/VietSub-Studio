@@ -319,7 +319,12 @@
                 text: speedCeiling >= 1.95 ? `OVERDRIVE ${speedCeiling.toFixed(2)}x` : `Trần TTS: ${speedCeiling.toFixed(2)}x`,
             });
             const overdriveDial = el('sakuga-dial', {
-                attrs: {value: String(dialNorm)},
+                attrs: {
+                    value: String(dialNorm),
+                    'data-display-min': '1.0',
+                    'data-display-max': '2.0',
+                    'data-display-unit': 'x',
+                },
                 on: {
                     change: e => {
                         const raw = Number(e?.detail?.value ?? overdriveDial.value ?? dialNorm);
@@ -340,11 +345,11 @@
             });
             this.audioSwitchesEl.appendChild(el('div', {className: 'sk-dial-card'}, [
                 el('div', {className: 'sk-dial-copy'}, [
-                    el('div', {className: 'sk-inline-wrap'}, [
+                    el('div', {className: 'sk-dial-head'}, [
                         el('strong', {text: 'Trần Tốc Độ TTS (Overdrive Dial)'}),
                         dialHelpTip,
                     ]),
-                    el('small', {text: 'Vượt ngưỡng sẽ tự kích hoạt nén câu hoặc cảnh báo QC (đỏ ở 2.0x MAX).'}),
+                    el('small', {text: 'Vượt ngưỡng sẽ tự nén câu hoặc cảnh báo QC (đỏ ở 2.0x MAX).'}),
                     speedBadge,
                 ]),
                 overdriveDial,

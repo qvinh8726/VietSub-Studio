@@ -526,7 +526,12 @@
             // Card E: Overdrive Tachometer Dial (Max TTS Speed Ceiling)
             const dialStatus = el('div', {className: 'sk-lab-status', text: 'Trần tốc độ TTS: 1.35x'});
             const dialEl = el('sakuga-dial', {
-                attrs: {value: String(Math.max(0, Math.min(2, ((this._maxTtsSpeed || 1.35) - 1.0) * 2)))},
+                attrs: {
+                    value: String(Math.max(0, Math.min(2, ((this._maxTtsSpeed || 1.35) - 1.0) * 2))),
+                    'data-display-min': '1.0',
+                    'data-display-max': '2.0',
+                    'data-display-unit': 'x',
+                },
                 on: {
                     change: e => {
                         const raw = Number(e?.detail?.value ?? dialEl.value ?? 0.7);

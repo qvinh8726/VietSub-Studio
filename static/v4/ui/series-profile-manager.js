@@ -157,12 +157,13 @@
                 on: {change: () => { this.selectedProfileId = this.selectorEl.value; }},
             });
             this.applyBtn = el('button', {
-                type: 'button', className: 'v4-btn-secondary v4-btn-sm', text: 'Áp dụng Hồ sơ',
+                type: 'button', className: 'v4-btn-secondary v4-btn-sm', text: 'Áp dụng',
                 title: 'Nạp 1-click toàn bộ vùng OCR, Blur, Style, Glossary và Voice Cast từ Hồ sơ Series',
                 on: {click: () => this.applySelectedProfile()},
             });
             this.manageBtn = el('button', {
-                type: 'button', className: 'v4-btn-ghost v4-btn-sm', text: '⚙ Quản lý Hồ sơ',
+                type: 'button', className: 'v4-btn-ghost v4-btn-sm', text: '⚙ Quản lý',
+                title: 'Quản lý Hồ sơ Series, Style Preset, Từ điển & Continuity Memory',
                 on: {click: () => this.openDrawer()},
             });
             this.katanaSeriesSlot = el('div', {className: 'sk-select-wrap'});

@@ -15,12 +15,12 @@
     const MIN_PX_PER_SEC = 18;
     const MAX_PX_PER_SEC = 360;
     const DEFAULT_PX_PER_SEC = 90;
-    const RULER_H = 22;
-    const WAVE_H = 44;
-    const BLUR_BAR_H = 12;
-    const LANE_H = 38;
-    const LANE_GAP = 5;
-    const TOP_PAD = 6;
+    const RULER_H = 13;
+    const WAVE_H = 19;
+    const BLUR_BAR_H = 8;
+    const LANE_H = 24;
+    const LANE_GAP = 3;
+    const TOP_PAD = 2;
     const EDGE_HIT_PX = 8;
 
     function getUtils() { return modules.utils; }
@@ -372,7 +372,7 @@
             this._laneLayout = {laneMap: new Map(), laneCount: 1, overlapIds: new Set(), sameSpeakerOverlapIds: new Set()};
             this._blockRects = [];
             this._drag = null;
-            this._dirty = true;
+            this._isDirty = true;
             this._rafId = null;
             this._audioEl = null;
             this._audioUrl = '';
@@ -972,20 +972,30 @@
             textInput.focus();
         }
 
-        _startLoop() {
-            const tick = () => {
+        get _dirty() {
+            return Boolean(this._isDirty);
+        }
+
+        set _dirty(val) {
+            this._isDirty = Boolean(val);
+            if (this._isDirty) this._scheduleRender();
+        }
+
+        _scheduleRender() {
+            if (this._destroyed || this._rafId !== null) return;
+            if (typeof requestAnimationFrame !== 'function') return;
+            this._rafId = requestAnimationFrame(() => {
+                this._rafId = null;
                 if (this._destroyed) return;
-                if (this._dirty) {
-                    this._dirty = false;
+                if (this._isDirty) {
+                    this._isDirty = false;
                     this.renderCanvas();
                 }
-                if (typeof requestAnimationFrame === 'function') {
-                    this._rafId = requestAnimationFrame(tick);
-                }
-            };
-            if (typeof requestAnimationFrame === 'function') {
-                this._rafId = requestAnimationFrame(tick);
-            }
+            });
+        }
+
+        _startLoop() {
+            this._scheduleRender();
         }
 
         renderCanvas() {
@@ -995,7 +1005,9 @@
             const dpr = (typeof window !== 'undefined' && window.devicePixelRatio) || 1;
             const laneCount = Math.max(1, Math.min(4, this._laneLayout.laneCount || 1));
             const cssWidth = Math.max(300, this.canvasWrap.clientWidth || 720);
-            const cssHeight = RULER_H + WAVE_H + BLUR_BAR_H + TOP_PAD + laneCount * (LANE_H + LANE_GAP) + 12;
+            const contentHeight = RULER_H + WAVE_H + BLUR_BAR_H + TOP_PAD + laneCount * (LANE_H + LANE_GAP) + 1;
+            const wrapHeight = Math.max(0, this.canvasWrap.clientHeight || 0);
+            const cssHeight = Math.max(contentHeight, wrapHeight);
 
             const targetW = Math.round(cssWidth * dpr);
             const targetH = Math.round(cssHeight * dpr);
@@ -1028,7 +1040,7 @@
 
             const stepSec = this.pxPerSec >= 140 ? 1 : this.pxPerSec >= 60 ? 2 : 5;
             const firstTick = Math.floor(viewStartMs / (stepSec * 1000)) * stepSec * 1000;
-            ctx.font = '500 10px "JetBrains Mono", Consolas, monospace';
+            ctx.font = '500 9.5px "JetBrains Mono", Consolas, monospace';
             ctx.fillStyle = '#8a92a1';
             for (let t = firstTick; t <= viewEndMs + stepSec * 1000; t += stepSec * 1000) {
                 if (t < 0) continue;
@@ -1036,10 +1048,10 @@
                 if (tx < -40 || tx > cssWidth + 40) continue;
                 ctx.strokeStyle = 'rgba(255,255,255,0.12)';
                 ctx.beginPath();
-                ctx.moveTo(tx, RULER_H - 6);
+                ctx.moveTo(tx, RULER_H - 4);
                 ctx.lineTo(tx, RULER_H);
                 ctx.stroke();
-                ctx.fillText(getUtils().msToTimecode(t, {compact: true}), tx + 3, 14);
+                ctx.fillText(getUtils().msToTimecode(t, {compact: true}), tx + 3, 11);
             }
 
             // 2. Dual Waveform Band
@@ -1079,11 +1091,11 @@
                 const bx = Math.max(0, x1);
                 const bw = Math.max(2, Math.min(cssWidth, x2) - bx);
                 ctx.fillStyle = 'rgba(56, 189, 248, 0.75)';
-                ctx.fillRect(bx, blurY + 3, bw, BLUR_BAR_H - 6);
+                ctx.fillRect(bx, blurY + 2, bw, Math.max(2, BLUR_BAR_H - 4));
             }
             ctx.fillStyle = 'rgba(155, 163, 176, 0.65)';
-            ctx.font = '600 9px "Be Vietnam Pro", sans-serif';
-            ctx.fillText('BLUR', 5, blurY + 9);
+            ctx.font = '600 8.5px "Be Vietnam Pro", sans-serif';
+            ctx.fillText('BLUR', 5, blurY + 7);
 
             // 4. Multi-Lane Cue Blocks
             this._blockRects = [];
@@ -1124,43 +1136,43 @@
                 // Play button area inside block
                 let playBtn = null;
                 if (w >= 46) {
-                    playBtn = {x: x1 + 7, y: y + 8, w: 20, h: 20};
+                    playBtn = {x: x1 + 6, y: y + 4, w: 17, h: 17};
                     ctx.fillStyle = isPlaying ? '#34c785' : 'rgba(255,255,255,0.12)';
                     ctx.fillRect(playBtn.x, playBtn.y, playBtn.w, playBtn.h);
                     ctx.fillStyle = isPlaying ? '#0a0b0d' : '#eceef2';
-                    ctx.font = '700 10px sans-serif';
-                    ctx.fillText(isPlaying ? '■' : '▶', playBtn.x + 6, playBtn.y + 14);
+                    ctx.font = '700 9px sans-serif';
+                    ctx.fillText(isPlaying ? '■' : '▶', playBtn.x + 5, playBtn.y + 12);
                 }
 
                 // Inline 1-click AI Shorten button on red danger cues
                 let shortenBtn = null;
                 if (status.showAiShorten && w >= 120) {
-                    const sw = 74;
-                    shortenBtn = {x: x1 + w - sw - 5, y: y + 7, w: sw, h: 22};
+                    const sw = 70;
+                    shortenBtn = {x: x1 + w - sw - 4, y: y + 3, w: sw, h: 19};
                     ctx.fillStyle = '#e55b5b';
                     ctx.fillRect(shortenBtn.x, shortenBtn.y, shortenBtn.w, shortenBtn.h);
                     ctx.fillStyle = '#ffffff';
-                    ctx.font = '600 10px "Be Vietnam Pro", sans-serif';
-                    ctx.fillText('Rút gọn AI', shortenBtn.x + 8, shortenBtn.y + 14);
+                    ctx.font = '600 9.5px "Be Vietnam Pro", sans-serif';
+                    ctx.fillText('Rút gọn AI', shortenBtn.x + 7, shortenBtn.y + 13);
                 }
 
                 // Label text (clipped cleanly inside block)
                 ctx.save();
-                const textLeft = playBtn ? playBtn.x + playBtn.w + 6 : x1 + 7;
-                const textRight = shortenBtn ? shortenBtn.x - 4 : x1 + w - 6;
+                const textLeft = playBtn ? playBtn.x + playBtn.w + 5 : x1 + 6;
+                const textRight = shortenBtn ? shortenBtn.x - 4 : x1 + w - 5;
                 if (textRight > textLeft + 10) {
                     ctx.beginPath();
                     ctx.rect(textLeft, y, textRight - textLeft, LANE_H);
                     ctx.clip();
                     ctx.fillStyle = spkColor.badge;
-                    ctx.font = '600 10px "JetBrains Mono", monospace';
+                    ctx.font = '600 9px "JetBrains Mono", monospace';
                     const spkLabel = cue.character_name || cue.speaker_id || `#${cue.index}`;
                     const head = status.badgeText ? `${spkLabel} · ${status.badgeText}` : spkLabel;
-                    ctx.fillText(head, textLeft, y + 13);
+                    ctx.fillText(head, textLeft, y + 10);
 
                     ctx.fillStyle = '#eceef2';
-                    ctx.font = '400 11px "Be Vietnam Pro", sans-serif';
-                    ctx.fillText(cue.translated_text || cue.raw_text || '(Trống)', textLeft, y + 29);
+                    ctx.font = '400 10px "Be Vietnam Pro", sans-serif';
+                    ctx.fillText(cue.translated_text || cue.raw_text || '(Trống)', textLeft, y + 21);
                 }
                 ctx.restore();
 
